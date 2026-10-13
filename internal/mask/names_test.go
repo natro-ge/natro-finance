@@ -32,8 +32,16 @@ func TestNames(t *testing.T) {
 	if got := n.Replace("to JOHN SMITH"); got != "to PERSON-4" {
 		t.Errorf("labelled english name = %q", got)
 	}
+	n.LearnLabelled("ჩარიცხვა: 25.00 ლარი\nვისგან: ლაშა ბერიძე\n05.07.2024")
+	if got := n.Replace("ვისგან: ლაშა ბერიძე"); got == "ვისგან: ლაშა ბერიძე" {
+		t.Errorf("ვისგან label not learned: %q", got)
+	}
+	n.LearnLabelled("ბერიძე თამარ გირიცხავს თანხას: 10 ლარი")
+	if got := n.Replace("ბერიძე თამარ გირიცხავს"); got == "ბერიძე თამარ გირიცხავს" {
+		t.Errorf("'is sending you' name not learned: %q", got)
+	}
 	n.LearnLabelled("POS wallet - p/e ana kapanadze, 31.00 GEL, Sep 19 2026")
-	if got := n.Replace("POS wallet - p/e ana kapanadze, 31.00 GEL"); got != "POS wallet - p/e PERSON-5, 31.00 GEL" {
+	if got := n.Replace("POS wallet - p/e ana kapanadze, 31.00 GEL"); got != "POS wallet - p/e PERSON-7, 31.00 GEL" {
 		t.Errorf("sole trader = %q", got)
 	}
 	if got := n.Replace("შპს რაღაც კომპანია"); got != "შპს რაღაც კომპანია" {

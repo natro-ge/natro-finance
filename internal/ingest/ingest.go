@@ -222,7 +222,8 @@ func DetectSource(p Payload) string {
 		switch {
 		case strings.Contains(s, "TBC"):
 			return "tbc_sms"
-		case strings.Contains(s, "BOG") || strings.Contains(s, "BANK OF GEORGIA") || strings.Contains(s, "BANKOFGEORGIA"):
+		case strings.Contains(s, "BOG") || strings.Contains(s, "BANK OF GEORGIA") || strings.Contains(s, "BANKOFGEORGIA") ||
+			strings.TrimSpace(s) == "4444": // BoG's SMS short code
 			return "bog_sms"
 		}
 	case "notification":

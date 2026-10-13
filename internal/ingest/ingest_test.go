@@ -172,15 +172,16 @@ func fakeParser(m parse.Message) (*parse.Event, error) {
 func TestProcessMergeAndConfirm(t *testing.T) {
 	ctx := context.Background()
 	db, h, p := setup(t)
-	parse.RegisterMessageParser("tbc_sms", fakeParser)
-	parse.RegisterMessageParser("bog_sms", fakeParser)
-	parse.RegisterMessageParser("gwallet", func(m parse.Message) (*parse.Event, error) {
+	// Stand-ins with a trivial format, so the test exercises the pipeline, not the bank parsers.
+	prevTBC := parse.RegisterMessageParser("tbc_sms", fakeParser)
+	prevBOG := parse.RegisterMessageParser("bog_sms", fakeParser)
+	prevWallet := parse.RegisterMessageParser("gwallet", func(m parse.Message) (*parse.Event, error) {
 		return &parse.Event{Merchant: "WOLT", CardLast4: "1234", Type: store.TypePurchase}, nil // no amount
 	})
 	t.Cleanup(func() {
-		parse.RegisterMessageParser("tbc_sms", nil)
-		parse.RegisterMessageParser("bog_sms", nil)
-		parse.RegisterMessageParser("gwallet", nil)
+		parse.RegisterMessageParser("tbc_sms", prevTBC)
+		parse.RegisterMessageParser("bog_sms", prevBOG)
+		parse.RegisterMessageParser("gwallet", prevWallet)
 	})
 	var created []int64
 	p.OnTransaction = func(ctx context.Context, id int64, isNew bool) {

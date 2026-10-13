@@ -22,16 +22,23 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 
 	"tuxa.ge/finance/internal/mask"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
 )
 
 func main() {
 	inspect := flag.Bool("inspect", false, "print how the parser reads the file (masked), instead of writing a copy")
+	smsFile := flag.Bool("sms", false, "with -inspect: the file is an SMS Backup & Restore .xml; print message templates per sender")
+	smsParse := flag.Bool("parse", false, "with -inspect -sms: run the SMS parsers and print outcome counts and failed templates")
+	dbPath := flag.String("db", "finance.db", "with -sms: database whose owner and counterparty names are hidden")
+	since := flag.String("since", "", "with -sms: only messages from this date (YYYY-MM-DD)")
+	minWords := flag.Int("min", 0, "with -sms: show words that appear in at least this many messages (default: 2% of a sender's messages, at least 8)")
 	me := flag.String("me", "", "your own names, comma-separated (Latin and Georgian), replaced by ME")
 	namesFile := flag.String("names", "", "optional file with more names to hide, one per line")
 	bank := flag.String("bank", "auto", "for -inspect: auto, tbc or bog")
@@ -53,6 +60,22 @@ func main() {
 	}
 
 	switch {
+	case *inspect && *smsFile && *smsParse && flag.NArg() == 1:
+		if err := smsParseStats(flag.Arg(0), *dbPath); err != nil {
+			fail(err)
+		}
+	case *inspect && *smsFile && flag.NArg() == 1:
+		var from time.Time
+		if *since != "" {
+			t, err := time.ParseInLocation("2006-01-02", *since, store.Tbilisi)
+			if err != nil {
+				fail(fmt.Errorf("-since: %w", err))
+			}
+			from = t
+		}
+		if err := smsInspect(flag.Arg(0), *dbPath, from, *minWords); err != nil {
+			fail(err)
+		}
 	case *inspect && flag.NArg() == 1:
 		if err := inspectFile(flag.Arg(0), *bank, names, *all); err != nil {
 			fail(err)

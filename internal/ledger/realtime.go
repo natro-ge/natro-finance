@@ -118,6 +118,22 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			Status:       store.StatusPending,
 			Sources:      bit,
 		}
+		// Money from one of the owner's own cards: name that card's account, so
+		// transfer detection pairs it with the other side.
+		if ev.CounterpartyCard != "" {
+			var iban string
+			err := tx.QueryRowContext(ctx, `SELECT a.iban_masked FROM cards c JOIN accounts a ON a.id = c.account_id
+				WHERE c.last4 = ? AND a.id != ? LIMIT 1`, ev.CounterpartyCard, accID).Scan(&iban)
+			switch {
+			case err == nil:
+				t.CounterpartyAccount = iban
+			case !errors.Is(err, sql.ErrNoRows):
+				return err
+			}
+			if t.Counterparty == "" {
+				t.Counterparty = "Card ••••" + ev.CounterpartyCard
+			}
+		}
 		switch {
 		case ev.Declined:
 			t.Status = store.StatusDeclined
@@ -141,6 +157,11 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			return err
 		}
 		res.TxID, res.Created = t.ID, true
+		if t.Type == store.TypeTransferIn || t.Type == store.TypeTransferOut || t.Type == store.TypeFX {
+			if _, err := detectTransfers(ctx, tx, eng, ev.At, ev.At); err != nil {
+				return err
+			}
+		}
 		return recordBalance(ctx, tx, accID, ev)
 	})
 	return res, err

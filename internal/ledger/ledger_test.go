@@ -264,6 +264,35 @@ func TestSalaryAccount(t *testing.T) {
 	}
 }
 
+// A TBC card-to-card transfer seen by SMS, and its arrival on BoG "from card
+// ***1234": both become one own transfer.
+func TestRealtimeOwnCardTransfer(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	for _, sheets := range [][]parse.Sheet{parse.FixtureTBC(), parse.FixtureBOG()} {
+		if _, err := Import(ctx, db, mustParse(t, sheets)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, 10, 14, 13, 0, 0, 0, store.Tbilisi)
+	out, err := AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: at, Amount: -3000, Currency: "GEL",
+		Type: store.TypeTransferOut, Counterparty: "JSC BOG P2P TRANSFER", CardLast4: "1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := AddRealtime(ctx, db, &parse.Event{Source: "bog_sms", At: at.Add(time.Minute), Amount: 3000, Currency: "GEL",
+		Type: store.TypeTransferIn, CounterpartyCard: "1234", AccountIBAN: "GE••BG••••6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, _ := store.GetTransaction(ctx, db, out.TxID)
+	i, _ := store.GetTransaction(ctx, db, in.TxID)
+	if !o.IsInternalTransfer || !i.IsInternalTransfer || o.TransferPairID.Int64 != i.ID {
+		t.Errorf("not paired: out internal=%v pair=%v, in internal=%v counterparty_account=%q",
+			o.IsInternalTransfer, o.TransferPairID, i.IsInternalTransfer, i.CounterpartyAccount)
+	}
+}
+
 func tx0() time.Time { return time.Date(2026, 9, 1, 0, 0, 0, 0, store.Tbilisi) }
 func tx1() time.Time { return time.Date(2026, 10, 31, 0, 0, 0, 0, store.Tbilisi) }
 

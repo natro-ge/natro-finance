@@ -25,11 +25,14 @@ type Event struct {
 	Type         string
 	Merchant     string
 	Counterparty string
-	CardLast4    string
-	AccountIBAN  string // masked, if the message names the account
-	Balance      *int64 // available balance after the transaction, if stated
-	BalanceCcy   string
-	Declined     bool
+	// CounterpartyCard is the other side's card when money came from a card
+	// ("Card: ***0847-დან"); if it's one of the owner's cards, it's an own transfer.
+	CounterpartyCard string
+	CardLast4        string
+	AccountIBAN      string // masked, if the message names the account
+	Balance          *int64 // available balance after the transaction, if stated
+	BalanceCcy       string
+	Declined         bool
 }
 
 var (
@@ -46,13 +49,15 @@ type MessageParser func(m Message) (*Event, error)
 var messageParsers = map[string]MessageParser{}
 
 // RegisterMessageParser installs the parser for a source (tbc_sms, bog_sms, …).
-// A nil parser removes the source's parser.
-func RegisterMessageParser(source string, p MessageParser) {
+// A nil parser removes the source's parser. It returns the previous parser (for tests).
+func RegisterMessageParser(source string, p MessageParser) MessageParser {
+	prev := messageParsers[source]
 	if p == nil {
 		delete(messageParsers, source)
-		return
+	} else {
+		messageParsers[source] = p
 	}
-	messageParsers[source] = p
+	return prev
 }
 
 // MessageParserVersion is bumped whenever a message parser changes, so
@@ -73,6 +78,9 @@ func ParseMessage(m Message) (*Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ev.Amount == 0 && m.Source != "gwallet" {
+		return nil, ErrNotTransaction // "0.00 GEL" notices
+	}
 	ev.Source = m.Source
 	if ev.At.IsZero() {
 		ev.At = m.ReceivedAt
@@ -81,10 +89,13 @@ func ParseMessage(m Message) (*Event, error) {
 }
 
 var (
-	otpRe = regexp.MustCompile(`(?i)(?:\b(?:code|kodi|otp|password|parol[i]?|verification|3d ?secure)\b|კოდი|კოდს|პაროლი|ერთჯერადი|დადასტურების)`)
+	otpRe = regexp.MustCompile(`(?i)(?:\b(?:code|kodi|otp|password|parol[i]?|verification|3d ?secure)\b|კოდი|კოდს|პაროლი|ერთჯერადი|დადასტურების|დარწმუნდი)`)
 	// A 4–8 digit number on its own, typical of one-time codes.
 	otpNumberRe = regexp.MustCompile(`(?:^|\D)\d{4,8}(?:\D|$)`)
 	noiseRe     = regexp.MustCompile(`(?i)(?:\blog ?in\b|\bsign ?in\b|შესვლა|ავტორიზაცია|აქცია|ფასდაკლება|\bpromo\b|\boffer\b|\bdiscount\b|გილოცავთ|შეთავაზება)`)
+	// BoG marketing ends with an opt-out code ("# OFF 12345"); links mean a notice or an ad.
+	// TBC's "<date> მდგომარეობით ანგარიშზე … დაფიქსირდა გადახარჯვა" is an overdraft notice.
+	marketingRe = regexp.MustCompile(`(?i)#\s*OFF\s*\d{3,6}|https?://|გამარჯობა,|დაფიქსირდა გადახარჯვა|მდგომარეობით`)
 )
 
 // IsOTPOrNoise recognizes one-time codes (including 3-D Secure codes that
@@ -93,6 +104,9 @@ var (
 func IsOTPOrNoise(body string) bool {
 	b := textutil.Fold(body)
 	if otpRe.MatchString(b) && otpNumberRe.MatchString(b) {
+		return true
+	}
+	if marketingRe.MatchString(body) && !cardRefRe.MatchString(body) {
 		return true
 	}
 	return noiseRe.MatchString(b) && !amountCcyRe.MatchString(b)

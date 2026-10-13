@@ -110,7 +110,10 @@ func (n *Names) Replace(s string) string {
 
 // personLabelRe finds people named inside description text, e.g. BoG's
 // "ჩარიცხვა - …; გადმომრიცხავი: <name>; ანგარიში: …".
-var personLabelRe = regexp.MustCompile(`(?i)(?:გადმომრიცხავი|გამგზავნი|მიმღები|ბენეფიციარი|გადამხდელი|მომგზავნი|ანგარიშის მფლობელი|sender|receiver|recipient|beneficiary|payer|remitter|account holder)(?:'s)?(?: name)?\s*[:\-]\s*([^;|\n,]+)`)
+var personLabelRe = regexp.MustCompile(`(?i)(?:გადმომრიცხავი|გამგზავნი|მიმღები|ბენეფიციარი|გადამხდელი|მომგზავნი|ვისგან|ვის|ანგარიშის მფლობელი|sender|receiver|recipient|beneficiary|payer|remitter|account holder|from)(?:'s)?(?: name)?\s*[:\-]\s*([^;|\n,]+)`)
+
+// BoG SMS: "<surname> <name> გირიცხავს თანხას" ("… is sending you money").
+var sendingYouRe = regexp.MustCompile(`(\p{L}+\s+\p{L}+)\s+გირიცხავს`)
 
 // soleTraderRe finds individual entrepreneurs, whose business name is a
 // person's name: "p/e ana beridze", "ი/მ ნინო ბერიძე".
@@ -123,6 +126,9 @@ func (n *Names) LearnLabelled(s string) {
 		if v := strings.TrimSpace(m[1]); v != "" && !IsCompany(v) && hasLetters(v) {
 			n.AddPerson(v)
 		}
+	}
+	for _, m := range sendingYouRe.FindAllStringSubmatch(s, -1) {
+		n.AddPerson(strings.TrimSpace(m[1]))
 	}
 	for _, m := range soleTraderRe.FindAllStringSubmatch(s, -1) {
 		if v := strings.TrimSpace(m[1]); len([]rune(v)) >= 3 {
