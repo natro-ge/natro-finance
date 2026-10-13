@@ -397,14 +397,15 @@ finance/
 ✅ 13 Oct 2026: 595 transactions (Jul–Oct), 99% categorized, 130 internal transfers/exchanges excluded.
 
 ### Phase 2: Real time
-- [ ] VPS: systemd, deploy script, encrypted nightly backups (scripts in `deploy/`; see `docs/GO-LIVE.md`)
-- [ ] Cloudflare: tunnel + `fin.tuxa.ge` route, Bot Fight Mode off, WAF + rate-limit rules (section 12.1) (steps in `docs/GO-LIVE.md`)
+- [x] VPS: systemd service and deploy script on `natro-vps` (live 14 Oct 2026, data copied over)
+- [ ] Encrypted nightly backups to R2 (`deploy/backup.sh` ready; GO-LIVE.md step 9)
+- [x] Cloudflare: tunnel + `fin.tuxa.ge` route, Always Use HTTPS, Bot Fight Mode off, WAF rule (section 12.1). Checked from outside on 14 Oct: GET /ingest blocked, origin ports closed
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
 - [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)
-- [ ] Parsers: BoG push, Google Wallet (from MacroDroid's raw log once it runs)
+- [ ] Parsers: BoG push (package `ge.bog.mobilebank` confirmed), Google Wallet: built from the first real notifications once several kinds have arrived
 - [x] Multi-source merge
-- [ ] MacroDroid macros (guide in `docs/GO-LIVE.md`)
+- [x] MacroDroid macros: SMS and app notifications reach `/ingest` (14 Oct; first real payment still to confirm)
 - [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
 - [x] Statement reconciliation (pending → confirmed)
 - [x] AI category suggestions + confirm flow
