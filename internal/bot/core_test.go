@@ -63,6 +63,20 @@ func TestTxMessage(t *testing.T) {
 	}
 }
 
+func TestAISuggestionMessage(t *testing.T) {
+	ctx := context.Background()
+	c, db := setup(t, time.Date(2026, 9, 30, 12, 0, 0, 0, store.Tbilisi))
+	id := txByRef(t, db, "T1")
+	db.Exec(`UPDATE transactions SET category_origin = 'ai' WHERE id = ?`, id)
+	r, err := c.TxMessage(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "🤖 Groceries?") || r.Keyboard[0][0].Text != "✓ Confirm" || !strings.HasPrefix(r.Keyboard[0][0].Data, "s:") {
+		t.Errorf("AI message = %s %+v", r.Text, r.Keyboard)
+	}
+}
+
 func TestCategoryFlowAndUndo(t *testing.T) {
 	ctx := context.Background()
 	c, db := setup(t, time.Date(2026, 9, 30, 12, 0, 0, 0, store.Tbilisi))

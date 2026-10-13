@@ -105,6 +105,7 @@ type Merchant struct {
 	ID             int64
 	NormalizedName string
 	CategoryID     sql.NullInt64
+	AICategoryID   sql.NullInt64 // suggestion awaiting confirmation
 	Confirmed      bool
 }
 
@@ -252,8 +253,8 @@ func DeleteRule(ctx context.Context, q Querier, id int64) error {
 // EnsureMerchant returns the merchant row for a normalized name, creating it if needed.
 func EnsureMerchant(ctx context.Context, q Querier, name string) (Merchant, error) {
 	m := Merchant{NormalizedName: name}
-	err := q.QueryRowContext(ctx, `SELECT id, category_id, confirmed FROM merchants WHERE normalized_name = ?`, name).
-		Scan(&m.ID, &m.CategoryID, &m.Confirmed)
+	err := q.QueryRowContext(ctx, `SELECT id, category_id, ai_suggested_category_id, confirmed FROM merchants WHERE normalized_name = ?`, name).
+		Scan(&m.ID, &m.CategoryID, &m.AICategoryID, &m.Confirmed)
 	if err == nil {
 		return m, nil
 	}

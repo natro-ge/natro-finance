@@ -11,6 +11,29 @@
   <div class="tile"><div class="tile-label">Internal transfers</div><div class="tile-value">{{.Coverage.Internal}}</div><div class="tile-delta muted">excluded from totals</div></div>
 </section>
 
+{{if .AI}}
+<section class="card">
+  <div class="card-head"><h2>🤖 AI suggestions to confirm</h2><small class="muted">confirming creates a rule</small></div>
+  <table class="simple review">
+    <tbody>
+    {{range .AI}}{{$sel := .CategoryID}}
+      <tr>
+        <td><a href="/transactions?merchant={{.MerchantID}}"><strong>{{.Merchant}}</strong></a><small class="muted"> {{plural .Count "transaction"}}</small></td>
+        <td>
+          <form class="inline" method="post" action="/merchants/{{.MerchantID}}/category">
+            <select name="category" aria-label="Category for {{.Merchant}}">
+              {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{if eq64 .ID $sel}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}{{end}}
+            </select>
+            <button type="submit" class="primary">Confirm</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
 <section class="card">
   <div class="card-head"><h2>Merchants without a category</h2><small class="muted">busiest first · saving creates a rule</small></div>
   {{if .Review}}

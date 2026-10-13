@@ -535,6 +535,7 @@ func (s *Server) importConfirm(w http.ResponseWriter, r *http.Request) {
 
 type rulesData struct {
 	Rules      []store.RuleView
+	AI         []store.AISuggestion
 	Review     []store.MerchantView
 	Categories []store.Category
 	Coverage   store.Coverage
@@ -545,6 +546,10 @@ func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
 	var d rulesData
 	var err error
 	if d.Rules, err = store.RuleViews(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.AI, err = store.AISuggestions(ctx, s.DB, 50); err != nil {
 		s.fail(w, err)
 		return
 	}

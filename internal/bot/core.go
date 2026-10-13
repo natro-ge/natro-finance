@@ -98,6 +98,8 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 		b.WriteString("🔄 own transfer (not counted)")
 	case v.CategoryName == "":
 		b.WriteString("❓ Uncategorized")
+	case v.CategoryOrigin == "ai":
+		b.WriteString("🤖 " + esc(v.CategoryName) + "?")
 	default:
 		b.WriteString(esc(v.CategoryIcon + " " + v.CategoryName))
 	}
@@ -110,6 +112,12 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 		return Reply{Text: b.String(), ForceText: true}, nil
 	}
 	id := strconv.FormatInt(txID, 10)
+	if v.CategoryOrigin == "ai" && v.CategoryID.Valid {
+		return Reply{Text: b.String(), Keyboard: [][]Button{
+			{{"✓ Confirm", "s:" + id + ":" + strconv.FormatInt(v.CategoryID.Int64, 10)}, {"Change", "c:" + id}},
+			{{"Add note", "n:" + id}, {"Ignore", "i:" + id}},
+		}}, nil
+	}
 	label := "Change category"
 	if v.CategoryName == "" {
 		label = "Choose category"

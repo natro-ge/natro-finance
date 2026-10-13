@@ -21,6 +21,7 @@ type Input struct {
 	Amount             int64
 	MerchantCategoryID int64  // merchant cache (0 = unknown)
 	MCC                string // card merchant category code, if any
+	AICategoryID       int64  // unconfirmed AI suggestion for the merchant (0 = none)
 }
 
 // Result is the chosen category (CategoryID 0 = uncategorized).
@@ -131,6 +132,9 @@ func (e *Engine) Categorize(in Input) Result {
 		if id := e.catByName[name]; id != 0 {
 			return Result{CategoryID: id, Origin: "rule"}
 		}
+	}
+	if in.AICategoryID != 0 && in.Type != store.TypeTransferIn && in.Type != store.TypeTransferOut {
+		return Result{CategoryID: in.AICategoryID, Origin: "ai"}
 	}
 	switch in.Type {
 	case store.TypeTransferIn:

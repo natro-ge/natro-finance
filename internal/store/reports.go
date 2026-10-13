@@ -476,6 +476,36 @@ func MerchantsNeedingReview(ctx context.Context, q Querier, limit int) ([]Mercha
 	return out, rows.Err()
 }
 
+// AISuggestion is a merchant whose category came from the AI and awaits confirmation.
+type AISuggestion struct {
+	MerchantID   int64
+	Merchant     string
+	CategoryID   int64
+	CategoryName string
+	CategoryIcon string
+	Count        int
+}
+
+func AISuggestions(ctx context.Context, q Querier, limit int) ([]AISuggestion, error) {
+	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, c.id, c.name, c.icon,
+			(SELECT COUNT(*) FROM transactions t WHERE t.merchant_id = m.id AND t.category_origin = 'ai')
+		FROM merchants m JOIN categories c ON c.id = m.ai_suggested_category_id
+		WHERE m.category_id IS NULL ORDER BY 6 DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AISuggestion
+	for rows.Next() {
+		var a AISuggestion
+		if err := rows.Scan(&a.MerchantID, &a.Merchant, &a.CategoryID, &a.CategoryName, &a.CategoryIcon, &a.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // RuleView is a rule with its category name and how many transactions it covers.
 type RuleView struct {
 	Rule

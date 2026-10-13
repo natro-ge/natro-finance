@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"tuxa.ge/finance/internal/ai"
 	"tuxa.ge/finance/internal/auth"
 	"tuxa.ge/finance/internal/bot"
 	"tuxa.ge/finance/internal/fx"
@@ -75,6 +76,27 @@ func main() {
 		fmt.Println(genToken())
 	case "backup":
 		err = backupCmd(ctx, args)
+	case "ai-suggest":
+		err = withDB(ctx, args, func(db *store.DB) error {
+			key := os.Getenv("ANTHROPIC_API_KEY")
+			if key == "" {
+				return errors.New("set ANTHROPIC_API_KEY")
+			}
+			w := ai.NewWorker(db, ai.New(key))
+			total := 0
+			for {
+				n, err := w.RunOnce(ctx)
+				if err != nil {
+					return err
+				}
+				total += n
+				if n == 0 {
+					break
+				}
+			}
+			fmt.Printf("looked at %d merchants\n", total)
+			return nil
+		})
 	case "auth-reset":
 		err = withDB(ctx, args, func(db *store.DB) error {
 			if err := auth.Reset(ctx, db); err != nil {
@@ -107,6 +129,7 @@ commands:
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
   stats             categorization coverage and uncategorized merchants
   gen-token         print a random secret for FINANCE_INGEST_TOKEN
+  ai-suggest        ask Claude for categories of unknown merchants (needs ANTHROPIC_API_KEY)
   backup -out FILE  write a consistent snapshot of the database (safe while serving)
   auth-reset        remove the dashboard password and 2FA (e.g. phone and recovery codes lost)
   demo              create demo.db with six months of made-up data to explore the dashboard
@@ -184,6 +207,13 @@ func serve(ctx context.Context, args []string) error {
 		srv.Ingest = &ingest.Handler{DB: db, Token: tok, ClientIP: srv.ClientIP, Notify: proc.Notify}
 	}
 
+	// AI category suggestions: enabled when ANTHROPIC_API_KEY is set.
+	var aiWorker *ai.Worker
+	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
+		aiWorker = ai.NewWorker(db, ai.New(key))
+		log.Printf("AI category suggestions on (%s; only merchant names are sent)", ai.Model)
+	}
+
 	// Telegram bot: enabled when TELEGRAM_BOT_TOKEN and TELEGRAM_USER_ID are set.
 	if tok := os.Getenv("TELEGRAM_BOT_TOKEN"); tok != "" {
 		uid, _ := strconv.ParseInt(os.Getenv("TELEGRAM_USER_ID"), 10, 64)
@@ -196,6 +226,11 @@ func serve(ctx context.Context, args []string) error {
 		sched := &bot.Scheduler{Core: core, Send: b.SendText}
 		proc.OnTransaction = b.NotifyTransaction
 		proc.OnFailure = sched.ParseFailure
+		if aiWorker != nil {
+			aiWorker.OnSuggested = func(ctx context.Context, ids []int64) {
+				b.SendText(ctx, fmt.Sprintf("🤖 Suggested a category for %d transactions. Confirm or change them on the dashboard's Rules page.", len(ids)))
+			}
+		}
 		srv.BotOn = true
 		go b.Start(ctx)
 		go sched.Run(ctx)
@@ -205,6 +240,9 @@ func serve(ctx context.Context, args []string) error {
 	}
 	srv.OnRetry = proc.Notify
 	go proc.Run(ctx)
+	if aiWorker != nil {
+		go aiWorker.Run(ctx)
+	}
 
 	allowed := []string{"localhost", "127.0.0.1", "::1"}
 	if host != "" && host != "0.0.0.0" && host != "::" {

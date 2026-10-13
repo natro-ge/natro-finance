@@ -15,7 +15,7 @@ import (
 // applyCategory normalizes the merchant, links it, and picks a category for t
 // (unless the user or transfer detection already decided).
 func applyCategory(ctx context.Context, q store.Querier, eng *categorize.Engine, t *store.Transaction) error {
-	var merchantCat int64
+	var merchantCat, aiCat int64
 	normalized := ""
 	if t.MerchantRaw != "" {
 		normalized = categorize.Normalize(t.MerchantRaw)
@@ -26,6 +26,9 @@ func applyCategory(ctx context.Context, q store.Querier, eng *categorize.Engine,
 		t.MerchantID = sql.NullInt64{Int64: m.ID, Valid: true}
 		if m.CategoryID.Valid {
 			merchantCat = m.CategoryID.Int64
+		}
+		if m.AICategoryID.Valid {
+			aiCat = m.AICategoryID.Int64
 		}
 	}
 	if t.CategoryOrigin == "user" {
@@ -46,6 +49,7 @@ func applyCategory(ctx context.Context, q store.Querier, eng *categorize.Engine,
 		Amount:             t.AmountMinor,
 		MerchantCategoryID: merchantCat,
 		MCC:                t.MCC,
+		AICategoryID:       aiCat,
 	})
 	t.CategoryID = sql.NullInt64{Int64: res.CategoryID, Valid: res.CategoryID != 0}
 	t.CategoryOrigin = res.Origin

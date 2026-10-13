@@ -1,4 +1,4 @@
-{{define "catbadge"}}{{if .CategoryName}}<span class="badge kind-{{.CategoryKind}}">{{.CategoryIcon}} {{.CategoryName}}</span>{{else}}<span class="badge uncat">❓ Uncategorized</span>{{end}}{{end}}
+{{define "catbadge"}}{{if .CategoryName}}<span class="badge kind-{{.CategoryKind}}{{if eq .CategoryOrigin "ai"}} ai{{end}}"{{if eq .CategoryOrigin "ai"}} title="AI suggestion: confirm it on the Rules page or by editing"{{end}}>{{if eq .CategoryOrigin "ai"}}🤖 {{else}}{{.CategoryIcon}} {{end}}{{.CategoryName}}{{if eq .CategoryOrigin "ai"}}?{{end}}</span>{{else}}<span class="badge uncat">❓ Uncategorized</span>{{end}}{{end}}
 
 {{define "amount"}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{if and (ne .Currency "GEL") .AmountGELMinor.Valid}}<small class="muted">≈ {{gel (nullInt .AmountGELMinor)}}</small>{{end}}{{if .OriginalCurrency.Valid}}<small class="muted">{{money (nullInt .OriginalAmountMinor) (nullStr .OriginalCurrency)}}</small>{{end}}{{end}}
 
