@@ -71,6 +71,8 @@ func main() {
 		err = demoCmd(ctx, args)
 	case "gen-token":
 		fmt.Println(genToken())
+	case "backup":
+		err = backupCmd(ctx, args)
 	case "auth-reset":
 		err = withDB(ctx, args, func(db *store.DB) error {
 			if err := auth.Reset(ctx, db); err != nil {
@@ -103,6 +105,7 @@ commands:
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
   stats             categorization coverage and uncategorized merchants
   gen-token         print a random secret for FINANCE_INGEST_TOKEN
+  backup -out FILE  write a consistent snapshot of the database (safe while serving)
   auth-reset        remove the dashboard password and 2FA (e.g. phone and recovery codes lost)
   demo              create demo.db with six months of made-up data to explore the dashboard
 
