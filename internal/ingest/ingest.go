@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/ingest":
 		var p Payload
+		var err error
 		if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
 			r.Body = http.MaxBytesReader(w, r.Body, maxSingle)
 			if err := r.ParseForm(); err != nil {
@@ -98,7 +100,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p = Payload{ClientEventID: r.PostForm.Get("client_event_id"), Type: r.PostForm.Get("type"),
 				Sender: r.PostForm.Get("sender"), Package: r.PostForm.Get("package"), Title: r.PostForm.Get("title"),
 				Text: r.PostForm.Get("text"), Body: r.PostForm.Get("body"), ReceivedAt: r.PostForm.Get("received_at")}
-		} else if err := decode(w, r, maxSingle, &p); err != nil {
+		} else if p, err = decodePayload(w, r); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -156,6 +158,96 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
 		}
 	}
 	return nil
+}
+
+// decodePayload reads one event. Besides valid JSON it accepts what a
+// MacroDroid template produces: message text pasted in unescaped, so raw
+// newlines and double quotes (BoG's შპს "…" names) can sit inside strings.
+func decodePayload(w http.ResponseWriter, r *http.Request) (Payload, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSingle))
+	if err != nil {
+		return Payload{}, errors.New("body too large or unreadable")
+	}
+	for _, b := range [][]byte{body, escapeControlChars(body)} {
+		var p Payload
+		if json.Unmarshal(b, &p) == nil {
+			return p, nil
+		}
+	}
+	if p, ok := flatPayload(body); ok {
+		return p, nil
+	}
+	return Payload{}, errors.New("body must be JSON")
+}
+
+// payloadKeyRe finds `"key":"` for the fields a template can contain.
+var payloadKeyRe = regexp.MustCompile(`"(client_event_id|type|sender|package|title|text|body|received_at)"\s*:\s*"`)
+
+// valueEndRe is the end of a value followed by the next field: `", `.
+var valueEndRe = regexp.MustCompile(`"\s*,\s*$`)
+
+// flatPayload parses {"key":"value",…} whose values may hold unescaped
+// quotes: a value runs to the quote that closes it right before the next
+// known key, or before the closing brace. Values are taken as raw text.
+func flatPayload(b []byte) (Payload, bool) {
+	s := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(s, "{") || !strings.HasSuffix(s, "}") {
+		return Payload{}, false
+	}
+	s = strings.TrimSpace(s[1 : len(s)-1])
+	type field struct {
+		name       string
+		start, end int // value bounds in s
+	}
+	var fields []field
+	for _, m := range payloadKeyRe.FindAllStringSubmatchIndex(s, -1) {
+		if len(fields) == 0 {
+			if m[0] != 0 {
+				return Payload{}, false
+			}
+		} else {
+			last := &fields[len(fields)-1]
+			sep := valueEndRe.FindStringIndex(s[last.start:m[0]])
+			if sep == nil {
+				continue // the key text is inside a value
+			}
+			last.end = last.start + sep[0]
+		}
+		fields = append(fields, field{name: s[m[2]:m[3]], start: m[1]})
+	}
+	if len(fields) == 0 {
+		return Payload{}, false
+	}
+	last := &fields[len(fields)-1]
+	tail := strings.TrimRight(s[last.start:], " \t\r\n")
+	if !strings.HasSuffix(tail, `"`) {
+		return Payload{}, false
+	}
+	last.end = last.start + len(tail) - 1
+
+	var p Payload
+	for _, f := range fields {
+		v := s[f.start:f.end]
+		switch f.name {
+		case "client_event_id":
+			p.ClientEventID = v
+		case "type":
+			p.Type = v
+		case "sender":
+			p.Sender = v
+		case "package":
+			p.Package = v
+		case "title":
+			p.Title = v
+		case "text":
+			p.Text = v
+		case "body":
+			p.Body = v
+		case "received_at":
+			p.ReceivedAt = v
+		}
+	}
+	return p, true
 }
 
 // escapeControlChars escapes raw newlines/tabs/CRs and other control

@@ -133,6 +133,25 @@ func TestLenientBodies(t *testing.T) {
 	if body != "Payment 8.40 GEL\nSPAR\nBalance 100 GEL" {
 		t.Errorf("body = %q", body)
 	}
+	// Unescaped quotes too: BoG writes company names as შპს "…".
+	quoted := "{\"type\":\"sms\",\"sender\":\"4444\",\"body\":\"Payment: GEL 5.00\nშპს \"ნიკორა\", \"x\"\n13.10.2026\",\"received_at\":\"2026-10-13 14:00:00\"}"
+	json.Unmarshal(post(h, "/ingest", token, quoted).Body.Bytes(), &res)
+	if res.Status != "stored" {
+		t.Fatalf("quoted JSON = %+v", res)
+	}
+	var sender, received string
+	db.QueryRow(`SELECT body, sender_or_package, received_at FROM raw_events WHERE id = ?`, res.ID).Scan(&body, &sender, &received)
+	if body != "Payment: GEL 5.00\nშპს \"ნიკორა\", \"x\"\n13.10.2026" || sender != "4444" || !strings.HasPrefix(received, "2026-10-13T14:00") {
+		t.Errorf("quoted body = %q, sender %q, received %q", body, sender, received)
+	}
+	notif := `{"type":"notification","package":"com.google.android.apps.walletnfcrel","title":"Paid "SPAR"","text":"₾8.40 with Visa "x""}`
+	json.Unmarshal(post(h, "/ingest", token, notif).Body.Bytes(), &res)
+	if res.Status != "stored" {
+		t.Errorf("quoted notification = %+v", res)
+	}
+	if rec := post(h, "/ingest", token, `{"type":"sms","body":"unterminated}`); rec.Code != 400 {
+		t.Errorf("broken body = %d", rec.Code)
+	}
 	// Form-encoded.
 	r := httptest.NewRequest("POST", "/ingest", strings.NewReader("type=sms&sender=TBC&body=12.00+GEL+NIKORA"))
 	r.Header.Set("X-Token", token)

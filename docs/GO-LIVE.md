@@ -131,15 +131,18 @@ Battery → **Unrestricted**).
 **Macro 2: BoG app and Google Wallet notifications**
 1. Trigger: *Notification Received* → apps **Bank of Georgia** and **Google
    Wallet**.
-2. Action: the same HTTP Request, with body:
+2. Action: the same HTTP Request as Macro 1 (method **POST**, the same URL,
+   the same `X-Token` header, body type **JSON**). Only the body differs:
    ```json
    {"type":"notification","package":"APP_PACKAGE","title":"TITLE","text":"TEXT","received_at":"TIME"}
    ```
    using the magic text for the app's package name, the notification title
    and the notification text.
 
-If MacroDroid offers a **form / URL-encoded** body instead of JSON, that
-works too, with the same field names.
+Message text can contain quotes and line breaks (BoG writes company names
+as შპს "…"). The server accepts them as MacroDroid pastes them. If
+MacroDroid offers a **form / URL-encoded** body instead of JSON, that works
+too, with the same field names.
 
 ## 8. Test (2 min)
 
