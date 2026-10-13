@@ -382,40 +382,42 @@ finance/
   - [ ] outgoing transfer
   - [ ] refund
   - [ ] declined payment
-- [ ] Export 2–3 months of statements (.xlsx) from both banks
-- [ ] Mask card numbers, IBANs, and people's names (keep amounts, merchants, dates, exact wording)
-- [ ] Choose the project folder; install Go and Git
+- [x] Export 2–3 months of statements (.xlsx) from both banks (Jul–Oct 2026)
+- [x] Mask card numbers, IBANs, and people's names (keep amounts, merchants, dates, exact wording): `cmd/mask`
+- [x] Choose the project folder; install Go and Git
 
 ### Phase 1: Foundation (runs locally on Windows)
-- [ ] Go module, SQLite schema + migrations
-- [ ] TBC and BoG statement importers (+ golden tests)
-- [ ] Merchant normalization, seed categories and rules
-- [ ] Own-transfer detection
-- [ ] Dashboard v1: Overview, Transactions (edit), Trends, Import
+- [x] Go module, SQLite schema + migrations
+- [x] TBC and BoG statement importers (+ golden tests)
+- [x] Merchant normalization, seed categories and rules (+ MCC fallback)
+- [x] Own-transfer detection (+ salary accounts at untracked banks)
+- [x] Dashboard v1: Overview, Transactions (edit), Trends, Import
 
 **Done when:** 3 months of history are imported, ≥ 90% are auto-categorized after rule tweaks, and internal transfers are excluded.
+✅ 13 Oct 2026: 595 transactions (Jul–Oct), 99% categorized, 130 internal transfers/exchanges excluded.
 
 ### Phase 2: Real time
-- [ ] VPS: firewall (443 from Cloudflare only), systemd, deploy script, encrypted nightly backups
-- [ ] Cloudflare: `fin.tuxa.ge` record, Full (strict), origin certificate, Bot Fight Mode off, WAF + rate-limit rules (section 12.1)
-- [ ] Dashboard login: password + TOTP 2FA, recovery codes
-- [ ] `/ingest` endpoint + `raw_events`
-- [ ] Parsers: TBC SMS, BoG SMS (+ BoG push, Google Wallet if useful) with golden tests
-- [ ] Multi-source merge
-- [ ] MacroDroid macros
-- [ ] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
-- [ ] Statement reconciliation (pending → confirmed)
-- [ ] AI category suggestions + confirm flow
-- [ ] Parser-failure and source-silence alerts
-- [ ] Dashboard as an installable web app (PWA): manifest, icon, service worker
-- [ ] App-ready groundwork: `/ingest/batch` with client event IDs, `devices` table + QR pairing, signed requests, `/api/summary` (section 10.1)
+- [ ] VPS: firewall (443 from Cloudflare only), systemd, deploy script, encrypted nightly backups (scripts ready in `deploy/`; waiting for the server, see `docs/GO-LIVE.md`)
+- [ ] Cloudflare: `fin.tuxa.ge` record, Full (strict), origin certificate, Bot Fight Mode off, WAF + rate-limit rules (section 12.1) (steps in `docs/GO-LIVE.md`)
+- [x] Dashboard login: password + TOTP 2FA, recovery codes
+- [x] `/ingest` endpoint + `raw_events`
+- [ ] Parsers: TBC SMS, BoG SMS (+ BoG push, Google Wallet if useful) with golden tests (waiting for the SMS export; the pipeline around them is done)
+- [x] Multi-source merge
+- [ ] MacroDroid macros (guide in `docs/GO-LIVE.md`)
+- [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
+- [x] Statement reconciliation (pending → confirmed)
+- [x] AI category suggestions + confirm flow
+- [x] Parser-failure and source-silence alerts
+- [x] Dashboard as an installable web app (PWA): manifest, icon, service worker
+- [x] App-ready groundwork: `/ingest/batch` with client event IDs, `/api/summary`, `devices` table
+- [ ] App-ready groundwork: QR pairing, signed requests (section 10.1); only needed if Phase 4 happens
 
 **Done when:**
 - a card payment appears in Telegram within ~10 seconds,
 - after the weekly import every pending transaction is confirmed or flagged.
 
 ### Phase 3: Insights
-- [ ] NBG FX rates, GEL conversion everywhere
+- [x] NBG FX rates, GEL conversion everywhere (done early, in Phase 1)
 - [ ] Balance snapshots, net worth page, `/balance`
 - [ ] Gap detection + missing-amount prompts
 - [ ] Budgets + 80/100% alerts, `/budget`
