@@ -41,6 +41,7 @@ func setup(t *testing.T) (*store.DB, http.Handler) {
 		t.Fatal(err)
 	}
 	srv.Now = func() time.Time { return time.Date(2026, 9, 29, 12, 0, 0, 0, store.Tbilisi) }
+	srv.NoAuth = true
 	return db, srv.Handler([]string{"localhost", "example.com"})
 }
 

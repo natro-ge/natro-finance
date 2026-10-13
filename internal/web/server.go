@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"tuxa.ge/finance/internal/auth"
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/parse"
@@ -37,6 +38,15 @@ type Server struct {
 	FX  *fx.Client
 	Now func() time.Time
 
+	// Auth guards every page. NoAuth (local development on loopback only)
+	// skips it. TrustCloudflare takes the client IP from CF-Connecting-IP,
+	// which is only safe when the firewall admits Cloudflare alone.
+	Auth            *auth.Manager
+	NoAuth          bool
+	TrustCloudflare bool
+	// Ingest, when set, serves the phone-capture endpoints.
+	Ingest http.Handler
+
 	pages map[string]*template.Template
 
 	mu       sync.Mutex
@@ -50,7 +60,7 @@ type pendingImport struct {
 
 // New parses templates and returns a ready server.
 func New(db *store.DB, fxc *fx.Client) (*Server, error) {
-	s := &Server{DB: db, FX: fxc, Now: time.Now, previews: map[string]*pendingImport{}}
+	s := &Server{DB: db, FX: fxc, Now: time.Now, Auth: auth.New(db), previews: map[string]*pendingImport{}}
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
 	}
@@ -182,10 +192,12 @@ func (s *Server) parseTemplates() error {
 
 // page is what every full page template receives.
 type page struct {
-	Title  string
-	Active string
-	Flash  string
-	D      any
+	Title      string
+	Active     string
+	Flash      string
+	Bare       bool // login/setup: no navigation
+	ShowLogout bool
+	D          any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p page) {
@@ -197,6 +209,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p p
 	if p.Flash == "" {
 		p.Flash = r.URL.Query().Get("flash")
 	}
+	p.ShowLogout = !p.Bare && !s.NoAuth
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.fail(w, err)
@@ -224,10 +237,29 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 
 // Handler returns the full HTTP handler with security middleware.
 func (s *Server) Handler(allowedHosts []string) http.Handler {
-	mux := http.NewServeMux()
+	// Public: login, first-run setup, static files, the PWA files and /ingest.
+	root := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	root.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	root.HandleFunc("GET /static/icon-192.png", s.iconPNG(192))
+	root.HandleFunc("GET /static/icon-512.png", s.iconPNG(512))
+	root.HandleFunc("GET /manifest.webmanifest", s.manifest)
+	root.HandleFunc("GET /sw.js", s.serviceWorker)
+	root.HandleFunc("GET /login", s.loginPage)
+	root.HandleFunc("POST /login", s.loginPost)
+	root.HandleFunc("GET /setup", s.setupPage)
+	root.HandleFunc("POST /setup", s.setupPost)
+	if s.Ingest != nil {
+		root.Handle("/ingest", s.Ingest)
+		root.Handle("/ingest/", s.Ingest)
+	}
 
+	// Everything else needs a session.
+	mux := http.NewServeMux()
+	root.Handle("/", s.requireAuth(mux))
+	mux.HandleFunc("POST /logout", s.logout)
+	mux.HandleFunc("POST /settings/recovery", s.recoveryRegenerate)
+	mux.HandleFunc("POST /settings/logout-all", s.logoutAll)
 	mux.HandleFunc("GET /{$}", s.overview)
 	mux.HandleFunc("GET /transactions", s.transactions)
 	mux.HandleFunc("GET /transactions/{id}/row", s.txRow)
@@ -251,7 +283,7 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("POST /settings/detect-transfers", s.detectTransfers)
 	mux.HandleFunc("POST /settings/fx", s.fetchFX)
 
-	var h http.Handler = mux
+	var h http.Handler = root
 	h = http.NewCrossOriginProtection().Handler(h)
 	h = securityHeaders(h)
 	h = hostCheck(allowedHosts, h)

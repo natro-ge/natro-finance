@@ -59,6 +59,18 @@
   {{else}}<p class="muted">No untracked accounts in your name have sent money yet.</p>{{end}}
 </section>
 
+{{if .AuthOn}}
+<section class="card">
+  <div class="card-head"><h2>Security</h2></div>
+  <p>{{.RecoveryLeft}} of 10 recovery codes left.</p>
+  <div class="actions-row">
+    <form method="post" action="/settings/recovery"><button type="submit" class="ghost">Make new recovery codes</button></form>
+    <form method="post" action="/settings/logout-all"><button type="submit" class="ghost danger">Log out everywhere</button></form>
+  </div>
+  <p class="muted small">New codes replace all old ones. “Log out everywhere” ends every session, including this one (e.g. after losing a phone).</p>
+</section>
+{{end}}
+
 <section class="card">
   <div class="card-head"><h2>Maintenance</h2></div>
   <div class="actions-row">

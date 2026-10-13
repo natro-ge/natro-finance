@@ -82,6 +82,11 @@
   }
 
   document.addEventListener("DOMContentLoaded", drawTrends);
+
+  // Installable web app: the worker only provides an offline notice.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(function () {});
+  }
   // Redraw in the other theme's colours when the OS theme flips.
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawTrends);
 })();

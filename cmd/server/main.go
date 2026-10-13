@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"tuxa.ge/finance/internal/auth"
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/parse"
@@ -65,6 +66,14 @@ func main() {
 		})
 	case "demo":
 		err = demoCmd(ctx, args)
+	case "auth-reset":
+		err = withDB(ctx, args, func(db *store.DB) error {
+			if err := auth.Reset(ctx, db); err != nil {
+				return err
+			}
+			fmt.Println("login reset: restart the server and open the setup link it prints")
+			return nil
+		})
 	case "stats":
 		err = withDB(ctx, args, func(db *store.DB) error { return statsCmd(ctx, db) })
 	case "help", "-h", "--help":
@@ -88,6 +97,7 @@ commands:
   detect-transfers  re-run own-transfer detection over all history
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
   stats             categorization coverage and uncategorized merchants
+  auth-reset        remove the dashboard password and 2FA (e.g. phone and recovery codes lost)
   demo              create demo.db with six months of made-up data to explore the dashboard
 
 run "finance <command> -h" for flags`)
@@ -116,9 +126,27 @@ func withDB(ctx context.Context, args []string, fn func(*store.DB) error) error 
 func serve(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dbPath := dbFlag(fs)
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address")
+	addr := fs.String("addr", envOr("FINANCE_ADDR", "127.0.0.1:8080"), "listen address (env FINANCE_ADDR)")
 	useFX := fs.Bool("fx", true, "fetch NBG exchange rates after imports")
+	noAuth := fs.Bool("no-auth", false, "skip the login (only allowed when listening on 127.0.0.1/localhost)")
+	cloudflare := fs.Bool("cloudflare", os.Getenv("FINANCE_CLOUDFLARE") == "1",
+		"trust CF-Connecting-IP for the client IP (only behind Cloudflare with a Cloudflare-only firewall; env FINANCE_CLOUDFLARE=1)")
+	tlsCert := fs.String("tls-cert", os.Getenv("FINANCE_TLS_CERT"), "TLS certificate (Cloudflare origin certificate; env FINANCE_TLS_CERT)")
+	tlsKey := fs.String("tls-key", os.Getenv("FINANCE_TLS_KEY"), "TLS private key (env FINANCE_TLS_KEY)")
+	publicURL := fs.String("public-url", os.Getenv("FINANCE_PUBLIC_URL"), "public base URL for links, e.g. https://fin.tuxa.ge (env FINANCE_PUBLIC_URL)")
 	fs.Parse(args)
+
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil {
+		return fmt.Errorf("bad -addr: %w", err)
+	}
+	loopback := host == "localhost" || net.ParseIP(host).IsLoopback()
+	if *noAuth && !loopback {
+		return errors.New("-no-auth is only allowed when listening on 127.0.0.1 or localhost")
+	}
+	if (*tlsCert == "") != (*tlsKey == "") {
+		return errors.New("give both -tls-cert and -tls-key, or neither")
+	}
 
 	db, err := store.Open(ctx, *dbPath)
 	if err != nil {
@@ -134,11 +162,8 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	srv.NoAuth, srv.TrustCloudflare = *noAuth, *cloudflare
 
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil {
-		return fmt.Errorf("bad -addr: %w", err)
-	}
 	allowed := []string{"localhost", "127.0.0.1", "::1"}
 	if host != "" && host != "0.0.0.0" && host != "::" {
 		allowed = append(allowed, host)
@@ -153,6 +178,8 @@ func serve(ctx context.Context, args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 	go func() {
 		<-ctx.Done()
@@ -160,13 +187,44 @@ func serve(ctx context.Context, args []string) error {
 		defer cancel()
 		httpSrv.Shutdown(shutdown)
 	}()
+
+	scheme := "http"
+	if *tlsCert != "" {
+		scheme = "https"
+	}
+	base := strings.TrimSuffix(*publicURL, "/")
+	if base == "" {
+		base = scheme + "://" + displayAddr(*addr)
+	}
 	abs, _ := filepath.Abs(*dbPath)
 	log.Printf("database %s", abs)
-	log.Printf("dashboard on http://%s", displayAddr(*addr))
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	log.Printf("dashboard on %s", base)
+	switch configured, err := srv.Auth.Configured(ctx); {
+	case err != nil:
+		return err
+	case *noAuth:
+		log.Printf("WARNING: login disabled (-no-auth)")
+	case !configured:
+		log.Printf("login isn't set up yet. Open this one-time link to set it up:")
+		log.Printf("    %s/setup?token=%s", base, srv.Auth.SetupToken())
+	}
+
+	if *tlsCert != "" {
+		err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
+	} else {
+		err = httpSrv.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
 
 func displayAddr(addr string) string {

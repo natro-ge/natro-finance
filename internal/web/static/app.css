@@ -190,6 +190,19 @@ form.edit { display: flex; flex-direction: column; gap: 10px; }
 details { margin: 8px 0; }
 summary { cursor: pointer; color: var(--accent-ink); font-size: 0.9rem; }
 
+/* Login & setup */
+body.bare main { max-width: 460px; padding-top: 8vh; }
+.auth-card h1 { margin-bottom: 4px; }
+.auth-card form.stack button { align-self: stretch; justify-content: center; }
+.steps { padding-left: 20px; display: flex; flex-direction: column; gap: 12px; }
+.qr { margin: 10px 0; }
+.qr img { background: #fff; padding: 8px; border-radius: 8px; }
+.secret { word-break: break-all; }
+.codes { columns: 2; font-size: 1.05rem; padding-left: 24px; }
+.codes code { letter-spacing: 0.05em; }
+.topbar .logout { margin-left: auto; }
+.topbar .logout button { padding: 5px 10px; font-size: 0.85rem; }
+
 /* Charts */
 .chart-box { position: relative; height: 340px; }
 .table-view { margin-top: 12px; }

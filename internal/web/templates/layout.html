@@ -2,16 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
+<meta name="theme-color" content="#2a78d6">
+<meta name="referrer" content="no-referrer">
 <title>{{.Title}} · Finance</title>
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/vendor/htmx.min.js" defer></script>
 <script src="/static/vendor/chart.umd.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
-<body>
+<body{{if .Bare}} class="bare"{{end}}>
+{{if not .Bare}}
 <header class="topbar">
   <a class="brand" href="/">₾ Finance</a>
   <nav>
@@ -22,7 +27,9 @@
     <a href="/rules" {{if eq .Active "rules"}}aria-current="page"{{end}}>Rules</a>
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
   </nav>
+  {{if .ShowLogout}}<form class="logout" method="post" action="/logout"><button type="submit" class="ghost">Log out</button></form>{{end}}
 </header>
+{{end}}
 <main>
   {{with .Flash}}<div class="flash" role="status">{{.}}</div>{{end}}
   {{template "content" .D}}

@@ -728,6 +728,9 @@ type settingsData struct {
 	Accounts   []store.Account
 	Types      []string
 	Inflows    []store.InflowAccount
+
+	AuthOn       bool
+	RecoveryLeft int
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -746,6 +749,10 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if d.Inflows, err = store.OwnInflowAccounts(ctx, s.DB); err != nil {
 		s.fail(w, err)
 		return
+	}
+	d.AuthOn = !s.NoAuth
+	if d.AuthOn {
+		d.RecoveryLeft = s.Auth.RecoveryCodesLeft(ctx)
 	}
 	s.render(w, r, "settings", page{Title: "Settings", Active: "settings", D: d})
 }
