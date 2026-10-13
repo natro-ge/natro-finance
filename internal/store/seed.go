@@ -15,6 +15,7 @@ const (
 	CatSalary        = "Income: Salary"
 	CatIncomeOther   = "Income: Other"
 	CatSubscriptions = "Subscriptions"
+	CatTransfersOut  = "Transfers to people"
 )
 
 type seedCategory struct {
@@ -80,9 +81,24 @@ var seedRulesV2 = []struct {
 	{"Mobile & Internet", []string{"მაგთიკომი", "სილქნეტი", "სელფი", "ჯეოსელი"}},
 }
 
+// seedCategoriesV3 fill gaps seen in real statements.
+var seedCategoriesV3 = []seedCategory{
+	{CatTransfersOut, "👥", "expense"},
+	{"Personal care", "💇", "expense"},
+	{"Government & fees", "🏛️", "expense"},
+}
+
+var seedRulesV3 = []struct {
+	category string
+	patterns []string
+}{
+	{"Shopping", []string{"GLOBALBLUE", "GLOBAL BLUE"}}, // tax-free VAT refunds on shopping
+	{"Government & fees", []string{"SA.GOV", "SAMKHARAULI", "SAMKHARAULIS", "PSH.GOV", "MY.GOV", "სახელმწიფო სერვისების"}},
+}
+
 // seedVersion is bumped when seed data changes; each version's additions run
 // once, so rules the user deleted don't come back on every start.
-const seedVersion = 2
+const seedVersion = 3
 
 func (db *DB) seed(ctx context.Context) error {
 	cur, err := Setting(ctx, db, "seed_version")
@@ -107,6 +123,17 @@ func (db *DB) seed(ctx context.Context) error {
 		}
 		if have < 2 {
 			if err := insertSeedRules(ctx, tx, seedRulesV2); err != nil {
+				return err
+			}
+		}
+		if have < 3 {
+			for _, c := range seedCategoriesV3 {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
+					c.name, c.icon, c.kind); err != nil {
+					return err
+				}
+			}
+			if err := insertSeedRules(ctx, tx, seedRulesV3); err != nil {
 				return err
 			}
 		}

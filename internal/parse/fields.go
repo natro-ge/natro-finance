@@ -46,7 +46,8 @@ func (f field) String() string { return fieldNames[f] }
 // commonAliases are header texts (normalized with normHeader) seen in Georgian
 // bank exports, in English and Georgian. Bank profiles can add their own.
 //
-// TODO(samples): confirm against real TBC / BoG exports in testdata/samples/.
+// Bank-specific headers live in the profiles (tbc_xlsx.go, bog_xlsx.go); these
+// cover other exports and older formats.
 var commonAliases = map[field][]string{
 	fDate: {"date", "transaction date", "operation date", "date of operation", "trn date", "თარიღი",
 		"ოპერაციის თარიღი", "ტრანზაქციის თარიღი", "გატარების თარიღი"},

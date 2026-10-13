@@ -65,6 +65,8 @@ func main() {
 		})
 	case "demo":
 		err = demoCmd(ctx, args)
+	case "stats":
+		err = withDB(ctx, args, func(db *store.DB) error { return statsCmd(ctx, db) })
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -85,6 +87,7 @@ commands:
   recategorize      re-run categorization rules on all transactions
   detect-transfers  re-run own-transfer detection over all history
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
+  stats             categorization coverage and uncategorized merchants
   demo              create demo.db with six months of made-up data to explore the dashboard
 
 run "finance <command> -h" for flags`)

@@ -132,8 +132,13 @@ func (e *Engine) Categorize(in Input) Result {
 			return Result{CategoryID: id, Origin: "rule"}
 		}
 	}
-	if in.Type == store.TypeTransferIn {
+	switch in.Type {
+	case store.TypeTransferIn:
 		if id := e.catByName[store.CatIncomeOther]; id != 0 {
+			return Result{CategoryID: id, Origin: "type"}
+		}
+	case store.TypeTransferOut:
+		if id := e.catByName[store.CatTransfersOut]; id != 0 {
 			return Result{CategoryID: id, Origin: "type"}
 		}
 	}

@@ -1,9 +1,24 @@
 # Phase 0: what I need from you
 
-The app is built and works on demo data. To make it work on **your** data, the
-parsers have to learn the exact format of your banks' exports and SMS. The
-column names, wording and date formats in the code right now are educated
-guesses, marked `TODO(samples)` in `internal/parse/`.
+## Status (13 Oct 2026)
+
+- [x] TBC and BoG statements (Jul–Oct 2026) exported into `private/`
+- [x] Parsers fitted to the real formats (`internal/parse/tbc_xlsx.go`, `bog_xlsx.go`)
+- [x] Masked samples + golden tests in `testdata/samples/` (git-ignored)
+- [x] Imported into `finance.db`: 595 transactions, 99% categorized
+- [ ] SMS / push / Google Wallet samples (section 4, for Phase 2)
+- [ ] Your answer on the Liberty Bank account (see below)
+
+**Open question:** about 630–783 GEL arrives roughly monthly from an account
+in your own name at **Liberty Bank** (`GE••LB…`). It's treated as a transfer
+between your own accounts, so it isn't counted as income. If that money starts
+out as income (a stipend or salary paid into Liberty), either import Liberty
+statements too, or mark those transfers as income.
+
+When you export new statements, drop them in `private/` and import them from
+the dashboard's Import page. The rest of this guide is kept for reference.
+
+---
 
 You'll do four things, roughly in this order:
 

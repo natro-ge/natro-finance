@@ -46,13 +46,14 @@ func TestImportCategorizeAndDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.New != 9 || res.Duplicates != 0 || res.AccountsCreated != 1 || res.Uncategorized != 1 {
+	if res.New != 9 || res.Duplicates != 0 || res.AccountsCreated != 1 || res.Uncategorized != 0 {
 		t.Fatalf("first import: %+v", res)
 	}
 
 	want := map[string]string{
 		"T1": "Groceries", "T2": "Taxi", "T3": "Subscriptions", "T4": "Cash withdrawals",
-		"T6": "Income: Salary", "T7": "Fees & Interest", "T8": "Income: Other", "T9": store.CatInternal,
+		"T5": store.CatTransfersOut, "T6": "Income: Salary", "T7": "Fees & Interest", "T8": "Income: Other",
+		"T9": store.CatInternal,
 	}
 	for ref, cat := range want {
 		if got := categoryOf(t, db, `t.statement_ref = ?`, ref); got != cat {

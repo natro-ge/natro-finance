@@ -4,8 +4,8 @@ A personal finance tracker for TBC Bank and Bank of Georgia: statement imports,
 automatic categorization, own-transfer detection, and a web dashboard. One Go
 binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 
-**Status:** Phase 1 (local). It works end to end on demo data. Bank-specific
-statement formats are waiting on real samples; see
+**Status:** Phase 1 (local). Real TBC and BoG statement exports import end to end
+(Jul–Oct 2026 imported, 99% categorized). Next steps are in
 [docs/PHASE0.md](docs/PHASE0.md).
 
 ## Run

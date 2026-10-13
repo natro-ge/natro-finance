@@ -42,6 +42,14 @@ var mccCategories = map[string]string{
 	"8211": "Education", "8220": "Education", "8241": "Education", "8244": "Education", "8249": "Education", "8299": "Education",
 	// Gifts
 	"5947": "Gifts", "5992": "Gifts",
+	// More shopping and leisure seen in real statements
+	"5946": "Shopping", "7394": "Shopping", "7032": "Entertainment", "7911": "Entertainment",
+	// Personal care
+	"7210": "Personal care", "7211": "Personal care", "7216": "Personal care", "7217": "Personal care",
+	"7230": "Personal care", "7297": "Personal care", "7298": "Personal care",
+	// Government
+	"9211": "Government & fees", "9222": "Government & fees", "9311": "Government & fees",
+	"9399": "Government & fees", "9402": "Government & fees", "9405": "Government & fees",
 }
 
 // MCCCategory returns the seed category name for an MCC ("" if none).

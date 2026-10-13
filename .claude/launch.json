@@ -2,10 +2,16 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "finance",
+      "runtimeExecutable": "./finance.exe",
+      "runtimeArgs": ["serve", "-db", "finance.db", "-addr", "127.0.0.1:8080"],
+      "port": 8080
+    },
+    {
       "name": "finance-demo",
       "runtimeExecutable": "./finance.exe",
-      "runtimeArgs": ["serve", "-db", "demo.db", "-addr", "127.0.0.1:8080"],
-      "port": 8080
+      "runtimeArgs": ["serve", "-db", "demo.db", "-addr", "127.0.0.1:8081"],
+      "port": 8081
     }
   ]
 }
