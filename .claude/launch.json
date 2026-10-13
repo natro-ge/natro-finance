@@ -4,7 +4,7 @@
     {
       "name": "finance",
       "runtimeExecutable": "./finance.exe",
-      "runtimeArgs": ["serve", "-db", "finance.db", "-addr", "127.0.0.1:8080", "-no-auth"],
+      "runtimeArgs": ["serve", "-db", "finance.db", "-addr", "127.0.0.1:8080", "-no-auth", "-hosts", "tuxa-asus.tail5baa40.ts.net,tuxa-asus,100.105.212.20"],
       "port": 8080
     },
     {

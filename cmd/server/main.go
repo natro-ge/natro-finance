@@ -168,6 +168,7 @@ func serve(ctx context.Context, args []string) error {
 	tlsCert := fs.String("tls-cert", os.Getenv("FINANCE_TLS_CERT"), "TLS certificate (Cloudflare origin certificate; env FINANCE_TLS_CERT)")
 	tlsKey := fs.String("tls-key", os.Getenv("FINANCE_TLS_KEY"), "TLS private key (env FINANCE_TLS_KEY)")
 	publicURL := fs.String("public-url", os.Getenv("FINANCE_PUBLIC_URL"), "public base URL for links, e.g. https://fin.tuxa.ge (env FINANCE_PUBLIC_URL)")
+	hosts := fs.String("hosts", os.Getenv("FINANCE_HOSTS"), "extra host names to accept, comma-separated, e.g. a Tailscale name (env FINANCE_HOSTS)")
 	fs.Parse(args)
 
 	host, _, err := net.SplitHostPort(*addr)
@@ -248,8 +249,10 @@ func serve(ctx context.Context, args []string) error {
 	if host != "" && host != "0.0.0.0" && host != "::" {
 		allowed = append(allowed, host)
 	}
-	if extra := os.Getenv("FINANCE_HOSTS"); extra != "" {
-		allowed = append(allowed, strings.Split(extra, ",")...)
+	for _, h := range strings.Split(*hosts, ",") {
+		if h = strings.TrimSuffix(strings.TrimSpace(h), "."); h != "" {
+			allowed = append(allowed, h)
+		}
 	}
 
 	httpSrv := &http.Server{
