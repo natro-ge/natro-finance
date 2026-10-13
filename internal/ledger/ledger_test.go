@@ -187,11 +187,11 @@ func TestDifferentCounterpartyNotPaired(t *testing.T) {
 func TestOwnerNameMarksOneSidedTransfer(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)
-	store.SetSetting(ctx, db, store.SettingOwnerNames, "Nikoloz Example, ნიკოლოზ")
+	store.SetSetting(ctx, db, store.SettingOwnerNames, "Giorgi Example, გიორგი")
 	sheets := []parse.Sheet{{Name: "S", Rows: [][]string{
 		{"GE29TB7894545082100008GEL"},
 		{"Date", "Description", "Amount", "Beneficiary"},
-		{"10.09.2026", "Transfer", "-70.00", "NIKOLOZ EXAMPLE"},
+		{"10.09.2026", "Transfer", "-70.00", "GIORGI EXAMPLE"},
 	}}}
 	res, err := Import(ctx, db, mustParse(t, sheets))
 	if err != nil {

@@ -1,0 +1,48 @@
+{{define "content"}}
+<div class="page-head"><h1>Settings</h1></div>
+
+<section class="card">
+  <div class="card-head"><h2>Your name on statements</h2></div>
+  <form class="stack" method="post" action="/settings">
+    <label>Names, comma-separated
+      <input type="text" name="owner_names" value="{{.OwnerNames}}" placeholder="e.g. GIORGI BERIDZE, გიორგი ბერიძე">
+    </label>
+    <p class="muted small">Transfers to or from these names are treated as moves between your own accounts and left out of spending and income. Write them the way the banks print them (Latin and Georgian).</p>
+    <button type="submit" class="primary">Save</button>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Accounts</h2><small class="muted">created automatically by imports</small></div>
+  {{if .Accounts}}
+  <table class="simple">
+    <thead><tr><th>Bank</th><th>Account</th><th>Currency</th><th>Name &amp; type</th></tr></thead>
+    <tbody>
+    {{range .Accounts}}
+      <tr>
+        <td>{{.Bank}}</td>
+        <td><code>{{if .IBANMasked}}{{.IBANMasked}}{{else}}(unknown){{end}}</code></td>
+        <td>{{.Currency}}</td>
+        <td>
+          <form class="inline" method="post" action="/settings/accounts/{{.ID}}">
+            <input type="text" name="name" value="{{.Name}}" placeholder="e.g. TBC salary card" aria-label="Account name">
+            <select name="type" aria-label="Account type">{{$t := .Type}}{{range $.Types}}<option value="{{.}}" {{if eq . $t}}selected{{end}}>{{.}}</option>{{end}}</select>
+            <button type="submit" class="ghost">Save</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">No accounts yet. Import a statement first.</p>{{end}}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Maintenance</h2></div>
+  <div class="actions-row">
+    <form method="post" action="/settings/detect-transfers"><button type="submit" class="ghost">Detect own transfers again</button></form>
+    <form method="post" action="/settings/fx"><button type="submit" class="ghost">Fetch NBG exchange rates</button></form>
+  </div>
+  <p class="muted small">Exchange rates come from the National Bank of Georgia's official daily rates and are fetched only for days you have foreign-currency transactions.</p>
+</section>
+{{end}}

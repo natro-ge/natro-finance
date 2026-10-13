@@ -1,0 +1,183 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xuri/excelize/v2"
+
+	"tuxa.ge/finance/internal/ledger"
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+)
+
+func setup(t *testing.T) (*store.DB, http.Handler) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, sheets := range [][]parse.Sheet{parse.FixtureTBC(), parse.FixtureBOG()} {
+		st, err := parse.ParseSheets(sheets, "fixture.xlsx", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ledger.Import(ctx, db, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv, err := New(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Now = func() time.Time { return time.Date(2026, 9, 29, 12, 0, 0, 0, store.Tbilisi) }
+	return db, srv.Handler([]string{"localhost", "example.com"})
+}
+
+func do(t *testing.T, h http.Handler, method, target string, body io.Reader, contentType string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, body)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestPagesRender(t *testing.T) {
+	_, h := setup(t)
+	pages := map[string]string{
+		"/":                           "Spent this month",
+		"/transactions":               "NIKORA",
+		"/transactions?category=none": "Transactions",
+		"/transactions?q=bolt&from=2026-09-01&to=2026-09-30": "BOLT.EU",
+		"/trends":                     "trend-data",
+		"/trends?category=1&months=6": "Monthly spending",
+		"/import":                     "Statement file",
+		"/rules":                      "All rules",
+		"/settings":                   "GE••TB••••0008",
+		"/transactions/1/edit":        "Use this category for every transaction",
+		"/transactions/1/row":         "tx-1",
+	}
+	for path, want := range pages {
+		rec := do(t, h, "GET", path, nil, "")
+		if rec.Code != 200 {
+			t.Errorf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+			continue
+		}
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("GET %s: missing %q", path, want)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("GET %s: Cache-Control = %q", path, cc)
+		}
+	}
+}
+
+func TestSecurityChecks(t *testing.T) {
+	_, h := setup(t)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = "evil.test"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 404 {
+		t.Errorf("foreign Host header: %d", rec.Code)
+	}
+
+	req = httptest.NewRequest("POST", "/recategorize", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site POST: %d", rec.Code)
+	}
+}
+
+func TestEditCreatesRule(t *testing.T) {
+	db, h := setup(t)
+	ctx := context.Background()
+	var id int64
+	db.QueryRow(`SELECT id FROM transactions WHERE statement_ref = 'T1'`).Scan(&id) // NIKORA
+	gifts, _ := store.CategoryIDByName(ctx, db, "Gifts")
+
+	form := url.Values{"category": {store.Itoa(gifts)}, "note": {"birthday cake"}, "apply": {"on"}}
+	rec := do(t, h, "POST", "/transactions/"+store.Itoa(id), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Gifts") || !strings.Contains(rec.Body.String(), "birthday cake") {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body.String())
+	}
+	var rules int
+	db.QueryRow(`SELECT COUNT(*) FROM rules WHERE origin = 'user' AND pattern = 'NIKORA'`).Scan(&rules)
+	if rules != 1 {
+		t.Errorf("user rules = %d", rules)
+	}
+	tx, _ := store.GetTransaction(ctx, db, id)
+	if tx.CategoryOrigin != "user" {
+		t.Errorf("origin = %s", tx.CategoryOrigin)
+	}
+
+	// Marking it internal via the same form.
+	form = url.Values{"category": {store.Itoa(gifts)}, "internal": {"on"}}
+	do(t, h, "POST", "/transactions/"+store.Itoa(id), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	tx, _ = store.GetTransaction(ctx, db, id)
+	if !tx.IsInternalTransfer || tx.InternalOrigin != "user" {
+		t.Errorf("internal = %v %s", tx.IsInternalTransfer, tx.InternalOrigin)
+	}
+}
+
+func TestImportUploadFlow(t *testing.T) {
+	db, h := setup(t)
+
+	f := excelize.NewFile()
+	f.SetCellValue("Sheet1", "A1", "Bank of Georgia GE60BG0000000123456789GEL")
+	f.SetSheetRow("Sheet1", "A3", &[]any{"Date", "Description", "Amount"})
+	f.SetSheetRow("Sheet1", "A4", &[]any{"20.09.2026", "Payment - GLOVO", "-18.40"})
+	var xlsx bytes.Buffer
+	f.Write(&xlsx)
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	mw.WriteField("bank", "auto")
+	fw, _ := mw.CreateFormFile("file", "bog-sept.xlsx")
+	fw.Write(xlsx.Bytes())
+	mw.Close()
+
+	rec := do(t, h, "POST", "/import/preview", &body, mw.FormDataContentType())
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "GLOVO") {
+		t.Fatalf("preview = %d %s", rec.Code, rec.Body.String())
+	}
+	html := rec.Body.String()
+	i := strings.Index(html, `name="token" value="`)
+	if i < 0 {
+		t.Fatal("no token in preview")
+	}
+	token := html[i+len(`name="token" value="`):]
+	token = token[:strings.Index(token, `"`)]
+
+	var before int
+	db.QueryRow(`SELECT COUNT(*) FROM transactions`).Scan(&before)
+	rec = do(t, h, "POST", "/import/confirm", strings.NewReader("token="+token), "application/x-www-form-urlencoded")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Imported BOG statement") {
+		t.Fatalf("confirm = %d %s", rec.Code, rec.Body.String())
+	}
+	var after int
+	db.QueryRow(`SELECT COUNT(*) FROM transactions`).Scan(&after)
+	if after != before+1 {
+		t.Errorf("transactions %d -> %d", before, after)
+	}
+	// The token is single-use.
+	rec = do(t, h, "POST", "/import/confirm", strings.NewReader("token="+token), "application/x-www-form-urlencoded")
+	if !strings.Contains(rec.Body.String(), "expired") {
+		t.Error("token reused")
+	}
+}

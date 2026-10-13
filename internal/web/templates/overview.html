@@ -1,0 +1,102 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>{{.Month}}</h1>
+  <a class="button ghost" href="/transactions?from={{.MonthFrom}}">All transactions this month →</a>
+</div>
+
+{{if not .HasData}}
+<section class="card empty">
+  <h2>No transactions yet</h2>
+  <p>Export a statement (.xlsx) from TBC or Bank of Georgia internet banking and import it. Instructions are in <code>docs/PHASE0.md</code>.</p>
+  <a class="button primary" href="/import">Import a statement</a>
+</section>
+{{else}}
+
+<section class="tiles">
+  <div class="tile">
+    <div class="tile-label">Spent this month</div>
+    <div class="tile-value">{{gel .This.Spending}}</div>
+    <div class="tile-delta">
+      {{$d := sub64 .This.Spending .PrevSamePoint.Spending}}
+      {{if gt .PrevSamePoint.Spending 0}}
+        <span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}}</span>
+        vs {{.PrevMonth}} at this point
+      {{else}}<span class="muted">nothing to compare yet</span>{{end}}
+    </div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Income this month</div>
+    <div class="tile-value">{{gel .This.Income}}</div>
+    <div class="tile-delta muted">{{.PrevMonth}}: {{gel .Prev.Income}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">{{.PrevMonth}} spending</div>
+    <div class="tile-value">{{gel .Prev.Spending}}</div>
+    <div class="tile-delta muted">net {{gelSigned (sub64 .Prev.Income .Prev.Spending)}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Auto-categorized</div>
+    <div class="tile-value">{{.Coverage.Percent}}%</div>
+    <div class="tile-delta">
+      {{if gt .Coverage.Uncategorized 0}}<a href="/transactions?category=none&amp;internal=no">{{.Coverage.Uncategorized}} need a category →</a>
+      {{else}}<span class="better">everything categorized</span>{{end}}
+    </div>
+  </div>
+</section>
+
+{{if gt .This.Unconverted 0}}
+<p class="notice">{{.This.Unconverted}} foreign-currency transactions this month have no GEL amount yet and are left out of totals. <a href="/settings">Fetch NBG rates</a>.</p>
+{{end}}
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Top categories</h2><a href="/trends">Trends →</a></div>
+    {{if .Categories}}
+    <ul class="barlist">
+      {{$max := .MaxCategory}}{{$from := .MonthFrom}}
+      {{range .Categories}}
+      <li>
+        <a class="barlist-label" href="/transactions?from={{$from}}&amp;category={{if eq .CategoryID 0}}none{{else}}{{.CategoryID}}{{end}}">{{.Icon}} {{.Name}}</a>
+        <span class="barlist-value">{{gel .Amount}}</span>
+        <span class="bar" aria-hidden="true"><span style="width: {{widthPct .Amount $max}}"></span></span>
+        <small class="muted barlist-sub">{{plural .Count "transaction"}}{{if gt .Prev 0}} · {{gel .Prev}} last month{{end}}</small>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}<p class="muted">No spending yet this month.</p>{{end}}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Balances</h2><small class="muted">latest statement</small></div>
+    {{if .Balances}}
+    <table class="simple">
+      <tbody>
+      {{range .Balances}}
+        <tr><td>{{.Label}}</td><td class="muted">{{dateLong .At}}</td><td class="num">{{money .Balance .Currency}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+    <p class="muted small">Net worth across currencies arrives in Phase 3.</p>
+    {{else}}<p class="muted">Statements with a balance column will show balances here.</p>{{end}}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Latest transactions</h2><a href="/transactions">All →</a></div>
+  <div class="table-wrap">
+  <table class="tx">
+    <tbody>
+    {{range .Latest}}
+      <tr class="{{if .IsInternalTransfer}}internal{{end}}">
+        <td class="when"><span>{{date .OccurredAt}}</span></td>
+        <td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}</strong><small class="muted desc">{{.AccountLabel}}</small></td>
+        <td class="cat">{{template "catbadge" .}}</td>
+        <td class="num">{{template "amount" .}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+{{end}}

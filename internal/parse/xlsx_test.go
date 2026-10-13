@@ -58,7 +58,7 @@ func TestParseTBCFixture(t *testing.T) {
 			t.Errorf("row %d type = %s, want %s", i+1, st.Rows[i].Type, w)
 		}
 	}
-	if r := st.Rows[4]; r.CounterpartyAccount != "GE••BG••••6789" || r.Counterparty != "Nikoloz Example" || r.Merchant != "" {
+	if r := st.Rows[4]; r.CounterpartyAccount != "GE••BG••••6789" || r.Counterparty != "Giorgi Example" || r.Merchant != "" {
 		t.Errorf("transfer = %q %q %q", r.CounterpartyAccount, r.Counterparty, r.Merchant)
 	}
 	if st.Rows[5].Amount != 300000 {

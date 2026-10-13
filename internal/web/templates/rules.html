@@ -1,0 +1,99 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Rules &amp; merchants</h1>
+  <form method="post" action="/recategorize"><button class="ghost" type="submit">Re-run categorization</button></form>
+</div>
+
+<section class="tiles">
+  <div class="tile"><div class="tile-label">Auto-categorized</div><div class="tile-value">{{.Coverage.Percent}}%</div><div class="tile-delta muted">goal for Phase 1: 90%</div></div>
+  <div class="tile"><div class="tile-label">Uncategorized</div><div class="tile-value">{{.Coverage.Uncategorized}}</div><div class="tile-delta"><a href="/transactions?category=none&amp;internal=no">review →</a></div></div>
+  <div class="tile"><div class="tile-label">Set by you</div><div class="tile-value">{{.Coverage.ByUser}}</div><div class="tile-delta muted">transactions</div></div>
+  <div class="tile"><div class="tile-label">Internal transfers</div><div class="tile-value">{{.Coverage.Internal}}</div><div class="tile-delta muted">excluded from totals</div></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Merchants without a category</h2><small class="muted">busiest first · saving creates a rule</small></div>
+  {{if .Review}}
+  <table class="simple review">
+    <tbody>
+    {{range .Review}}
+      <tr>
+        <td><a href="/transactions?merchant={{.ID}}"><strong>{{.Name}}</strong></a><small class="muted"> {{.Uncategorized}} of {{.Count}} uncategorized</small></td>
+        <td>
+          <form class="inline" method="post" action="/merchants/{{.ID}}/category">
+            <select name="category" aria-label="Category for {{.Name}}">
+              <option value="">Choose…</option>
+              {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}">{{.Icon}} {{.Name}}</option>{{end}}{{end}}
+            </select>
+            <button type="submit" class="primary">Save</button>
+          </form>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">Every merchant has a category. 🎉</p>{{end}}
+</section>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Add a rule</h2></div>
+    <form class="stack" method="post" action="/rules">
+      <label>When
+        <select name="field">
+          <option value="merchant">merchant</option>
+          <option value="description">description</option>
+          <option value="counterparty">counterparty (transfers)</option>
+        </select>
+      </label>
+      <label>Match
+        <select name="match">
+          <option value="contains">contains the word(s)</option>
+          <option value="equals">equals</option>
+          <option value="regex">matches regex</option>
+        </select>
+      </label>
+      <label>Text <input type="text" name="pattern" required placeholder="e.g. GLOVO"></label>
+      <label>Category
+        <select name="category" required>
+          <option value="">Choose…</option>
+          {{range .Categories}}<option value="{{.ID}}">{{.Icon}} {{.Name}}</option>{{end}}
+        </select>
+      </label>
+      <button type="submit" class="primary">Add rule</button>
+      <p class="muted small">Your rules always win over the built-in ones. “Contains” matches whole words, so SPAR won’t match SPARK.</p>
+    </form>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Add a category</h2></div>
+    <form class="stack" method="post" action="/categories">
+      <label>Name <input type="text" name="name" required placeholder="e.g. Pets"></label>
+      <label>Icon (emoji) <input type="text" name="icon" maxlength="8" placeholder="🐶"></label>
+      <label>Kind
+        <select name="kind"><option value="expense">expense</option><option value="income">income</option><option value="transfer">transfer</option></select>
+      </label>
+      <button type="submit" class="primary">Add category</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>All rules</h2><small class="muted">{{len .Rules}} rules</small></div>
+  <div class="table-wrap">
+  <table class="simple">
+    <thead><tr><th>Origin</th><th>When</th><th>Pattern</th><th>Category</th><th></th></tr></thead>
+    <tbody>
+    {{range .Rules}}
+      <tr>
+        <td><span class="badge origin-{{.Origin}}">{{.Origin}}</span></td>
+        <td class="muted">{{.Field}} {{.MatchType}}</td>
+        <td><code>{{.Pattern}}</code></td>
+        <td>{{.CategoryIcon}} {{.CategoryName}}</td>
+        <td class="num"><form method="post" action="/rules/{{.ID}}/delete"><button class="ghost danger" type="submit" aria-label="Delete rule {{.Pattern}}">Delete</button></form></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}

@@ -1,0 +1,322 @@
+// Package web serves the dashboard: server-rendered html/template pages with
+// htmx for inline edits and Chart.js for trends, all embedded in the binary.
+package web
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"tuxa.ge/finance/internal/fx"
+	"tuxa.ge/finance/internal/money"
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// Server is the dashboard HTTP handler.
+type Server struct {
+	DB  *store.DB
+	FX  *fx.Client
+	Now func() time.Time
+
+	pages map[string]*template.Template
+
+	mu       sync.Mutex
+	previews map[string]*pendingImport
+}
+
+type pendingImport struct {
+	st      *parse.Statement
+	created time.Time
+}
+
+// New parses templates and returns a ready server.
+func New(db *store.DB, fxc *fx.Client) (*Server, error) {
+	s := &Server{DB: db, FX: fxc, Now: time.Now, previews: map[string]*pendingImport{}}
+	if err := s.parseTemplates(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+var funcs = template.FuncMap{
+	"money": money.FormatCurrency,
+	"gel":   func(minor int64) string { return money.FormatCurrency(minor, "GEL") },
+	"gelSigned": func(minor int64) string {
+		return money.FormatSigned(minor) + " ₾"
+	},
+	"amountClass": func(minor int64) string {
+		if minor > 0 {
+			return "pos"
+		}
+		return "neg"
+	},
+	"date":     fmtDate,
+	"dateLong": fmtDateLong,
+	"clock":    fmtClock,
+	"sources":  store.SourceLabel,
+	"typeLabel": func(t string) string {
+		return typeLabels[t]
+	},
+	"pct": func(part, whole int64) int64 {
+		if whole <= 0 {
+			return 0
+		}
+		return part * 100 / whole
+	},
+	"widthPct": func(part, max int64) string { // bar width, at least a sliver
+		if max <= 0 || part <= 0 {
+			return "0%"
+		}
+		p := float64(part) * 100 / float64(max)
+		if p < 1 {
+			p = 1
+		}
+		return fmt.Sprintf("%.1f%%", p)
+	},
+	"nullInt": func(v sql.NullInt64) int64 { return v.Int64 },
+	"nullStr": func(v sql.NullString) string { return v.String },
+	"add":     func(a, b int) int { return a + b },
+	"sub":     func(a, b int) int { return a - b },
+	"neg":     func(a int64) int64 { return -a },
+	"sub64":   func(a, b int64) int64 { return a - b },
+	"abs64": func(a int64) int64 {
+		if a < 0 {
+			return -a
+		}
+		return a
+	},
+	"eq64": func(a, b int64) bool { return a == b },
+	"itoa": store.Itoa,
+	"plural": func(n int, word string) string {
+		if n == 1 {
+			return "1 " + word
+		}
+		return strconv.Itoa(n) + " " + word + "s"
+	},
+	"monthLabel": func(ym string) string {
+		t, err := time.Parse("2006-01", ym)
+		if err != nil {
+			return ym
+		}
+		return t.Format("Jan 2006")
+	},
+}
+
+var typeLabels = map[string]string{
+	store.TypePurchase: "Purchase", store.TypeATM: "ATM", store.TypeTransferIn: "Transfer in",
+	store.TypeTransferOut: "Transfer out", store.TypeFX: "Exchange", store.TypeFee: "Fee",
+	store.TypeInterest: "Interest", store.TypeRefund: "Refund", store.TypeSalary: "Salary", store.TypeOther: "Other",
+}
+
+func fmtDate(s string) string {
+	t, err := store.ParseTime(s)
+	if err != nil {
+		return s
+	}
+	return t.Format("02 Jan")
+}
+
+func fmtDateLong(s string) string {
+	t, err := store.ParseTime(s)
+	if err != nil {
+		return s
+	}
+	return t.Format("02 Jan 2006")
+}
+
+// fmtClock shows the time of day, or nothing when the source had only a date.
+func fmtClock(s string) string {
+	t, err := store.ParseTime(s)
+	if err != nil || (t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0) {
+		return ""
+	}
+	return t.Format("15:04")
+}
+
+func (s *Server) parseTemplates() error {
+	base, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html")
+	if err != nil {
+		return err
+	}
+	s.pages = map[string]*template.Template{}
+	entries, err := fs.ReadDir(templateFS, "templates")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == "layout.html" || name == "partials.html" {
+			continue
+		}
+		t, err := base.Clone()
+		if err != nil {
+			return err
+		}
+		if _, err := t.ParseFS(templateFS, "templates/"+name); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		s.pages[strings.TrimSuffix(name, ".html")] = t
+	}
+	s.pages["partials"] = base
+	return nil
+}
+
+// page is what every full page template receives.
+type page struct {
+	Title  string
+	Active string
+	Flash  string
+	D      any
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p page) {
+	t, ok := s.pages[name]
+	if !ok {
+		http.Error(w, "no template "+name, http.StatusInternalServerError)
+		return
+	}
+	if p.Flash == "" {
+		p.Flash = r.URL.Query().Get("flash")
+	}
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
+// renderPartial renders a named template from partials.html (htmx swaps).
+func (s *Server) renderPartial(w http.ResponseWriter, name string, data any) {
+	var buf bytes.Buffer
+	if err := s.pages["partials"].ExecuteTemplate(&buf, name, data); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	log.Printf("web: %v", err)
+	http.Error(w, "Something went wrong: "+err.Error(), http.StatusInternalServerError)
+}
+
+// Handler returns the full HTTP handler with security middleware.
+func (s *Server) Handler(allowedHosts []string) http.Handler {
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(staticFS, "static")
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+
+	mux.HandleFunc("GET /{$}", s.overview)
+	mux.HandleFunc("GET /transactions", s.transactions)
+	mux.HandleFunc("GET /transactions/{id}/row", s.txRow)
+	mux.HandleFunc("GET /transactions/{id}/edit", s.txEdit)
+	mux.HandleFunc("POST /transactions/{id}", s.txSave)
+	mux.HandleFunc("POST /transactions/bulk", s.txBulk)
+	mux.HandleFunc("GET /trends", s.trends)
+	mux.HandleFunc("GET /import", s.importPage)
+	mux.HandleFunc("POST /import/preview", s.importPreview)
+	mux.HandleFunc("POST /import/confirm", s.importConfirm)
+	mux.HandleFunc("GET /rules", s.rulesPage)
+	mux.HandleFunc("POST /rules", s.ruleCreate)
+	mux.HandleFunc("POST /rules/{id}/delete", s.ruleDelete)
+	mux.HandleFunc("POST /merchants/{id}/category", s.merchantCategory)
+	mux.HandleFunc("POST /categories", s.categoryCreate)
+	mux.HandleFunc("POST /recategorize", s.recategorize)
+	mux.HandleFunc("GET /settings", s.settingsPage)
+	mux.HandleFunc("POST /settings", s.settingsSave)
+	mux.HandleFunc("POST /settings/accounts/{id}", s.accountSave)
+	mux.HandleFunc("POST /settings/detect-transfers", s.detectTransfers)
+	mux.HandleFunc("POST /settings/fx", s.fetchFX)
+
+	var h http.Handler = mux
+	h = http.NewCrossOriginProtection().Handler(h)
+	h = securityHeaders(h)
+	h = hostCheck(allowedHosts, h)
+	return h
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		if !strings.HasPrefix(r.URL.Path, "/static/") {
+			h.Set("Cache-Control", "no-store") // never cache financial data
+		}
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// hostCheck rejects requests whose Host header isn't ours, which blocks DNS
+// rebinding attacks against the local dashboard.
+func hostCheck(allowed []string, next http.Handler) http.Handler {
+	ok := map[string]bool{}
+	for _, h := range allowed {
+		ok[strings.ToLower(h)] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if len(ok) > 0 && !ok[strings.ToLower(host)] {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func newToken() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (s *Server) putPreview(st *parse.Statement) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, p := range s.previews {
+		if time.Since(p.created) > 30*time.Minute {
+			delete(s.previews, k)
+		}
+	}
+	tok := newToken()
+	s.previews[tok] = &pendingImport{st: st, created: time.Now()}
+	return tok
+}
+
+func (s *Server) takePreview(tok string) *parse.Statement {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.previews[tok]
+	delete(s.previews, tok)
+	if p == nil || time.Since(p.created) > 30*time.Minute {
+		return nil
+	}
+	return p.st
+}

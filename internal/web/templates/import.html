@@ -1,0 +1,113 @@
+{{define "content"}}
+<div class="page-head"><h1>Import a statement</h1></div>
+
+{{with .Error}}<div class="flash error" role="alert">{{.}}</div>{{end}}
+
+{{with .Result}}
+<section class="card result">
+  <h2>Imported {{.Bank}} statement</h2>
+  <ul class="stats">
+    <li><strong>{{.New}}</strong> new</li>
+    <li><strong>{{.Matched}}</strong> confirmed real-time</li>
+    <li><strong>{{.Duplicates}}</strong> already imported</li>
+    <li><strong>{{.InternalMarked}}</strong> marked internal</li>
+    <li><strong>{{.Uncategorized}}</strong> uncategorized</li>
+    {{if .Failed}}<li class="bad"><strong>{{.Failed}}</strong> unreadable rows</li>{{end}}
+    {{if .StalePending}}<li><strong>{{.StalePending}}</strong> holds not in statement</li>{{end}}
+  </ul>
+  {{with $.FXNote}}<p class="muted">{{.}}</p>{{end}}
+  <p>
+    <a class="button primary" href="/transactions?from={{.PeriodFrom.Format "2006-01-02"}}&amp;to={{.PeriodTo.Format "2006-01-02"}}">Review these transactions</a>
+    {{if .Uncategorized}}<a class="button ghost" href="/rules">Categorize merchants</a>{{end}}
+  </p>
+</section>
+{{end}}
+
+{{if .St}}
+<section class="card">
+  <div class="card-head">
+    <h2>Preview: {{.St.Filename}}</h2>
+    <small class="muted">{{.St.Bank}} · {{.St.PeriodFrom.Format "02 Jan 2006"}} – {{.St.PeriodTo.Format "02 Jan 2006"}}</small>
+  </div>
+  <ul class="stats">
+    <li><strong>{{.Counts.New}}</strong> new</li>
+    <li><strong>{{.Counts.Match}}</strong> will confirm real-time</li>
+    <li><strong>{{.Counts.Dupe}}</strong> already imported</li>
+    <li><strong>{{.Counts.Uncat}}</strong> new without category</li>
+    {{if .St.Errors}}<li class="bad"><strong>{{len .St.Errors}}</strong> unreadable rows</li>{{end}}
+  </ul>
+  {{range .St.Warnings}}<p class="notice">⚠ {{.}}</p>{{end}}
+
+  <details>
+    <summary>How the file was read</summary>
+    {{range .St.Sheets}}
+      <p><strong>Sheet “{{.Name}}”</strong>: header on row {{.HeaderRow}}, {{.Rows}} rows{{with .IBAN}}, account {{.}}{{end}}{{with .Currency}} {{.}}{{end}}</p>
+      <table class="simple"><tbody>{{range $h, $f := .Columns}}<tr><td>{{$h}}</td><td class="muted">→ {{$f}}</td></tr>{{end}}</tbody></table>
+    {{end}}
+    {{if .St.Errors}}
+      <p><strong>Unreadable rows</strong></p>
+      <ul class="small">{{range .St.Errors}}<li>{{.Sheet}} row {{.Line}}: {{.Err}}</li>{{end}}</ul>
+    {{end}}
+  </details>
+
+  <form method="post" action="/import/confirm" class="confirm">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <button type="submit" class="primary">Import {{.Counts.New}} new{{if .Counts.Match}} + confirm {{.Counts.Match}}{{end}}</button>
+    <a class="button ghost" href="/import">Cancel</a>
+  </form>
+
+  <div class="table-wrap">
+  <table class="tx preview">
+    <thead><tr><th>Date</th><th>Description</th><th>Merchant</th><th>Type</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead>
+    <tbody>
+    {{range .Preview}}
+      <tr class="{{if .Duplicate}}dupe{{end}}">
+        <td class="when">{{.Date.Format "02 Jan"}}</td>
+        <td class="what"><small class="desc" title="{{.Description}}">{{.Description}}</small>{{with .Counterparty}}<small class="muted">{{.}}</small>{{end}}</td>
+        <td>{{with .Normalized}}<strong>{{.}}</strong>{{else}}<span class="muted">—</span>{{end}}</td>
+        <td><small>{{typeLabel .Type}}</small></td>
+        <td>{{if .Category}}<span class="badge">{{.Category}}</span>{{else}}<span class="badge uncat">❓</span>{{end}}</td>
+        <td class="num"><span class="amt {{amountClass .Amount}}">{{money .Amount .Currency}}</span>{{if .OriginalCurrency}}<small class="muted">{{money .OriginalAmount .OriginalCurrency}}</small>{{end}}</td>
+        <td><small class="muted">{{if .Duplicate}}already in{{else if .MatchesID}}confirms #{{.MatchesID}}{{end}}</small></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{if lt .Shown (len .St.Rows)}}<p class="muted">Showing the first {{.Shown}} of {{len .St.Rows}} rows.</p>{{end}}
+</section>
+{{else}}
+<section class="card">
+  <form class="upload" method="post" action="/import/preview" enctype="multipart/form-data">
+    <label class="file">Statement file (.xlsx)
+      <input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+    </label>
+    <label>Bank
+      <select name="bank">
+        <option value="auto">Detect automatically</option>
+        <option value="TBC">TBC Bank</option>
+        <option value="BOG">Bank of Georgia</option>
+      </select>
+    </label>
+    <button type="submit" class="primary">Preview</button>
+  </form>
+  <p class="muted small">Nothing is saved until you confirm the preview. Re-importing an overlapping period is safe: rows already imported are skipped. Card numbers and IBANs are masked before anything is stored.</p>
+</section>
+{{end}}
+
+{{if .Recent}}
+<section class="card">
+  <div class="card-head"><h2>Recent imports</h2></div>
+  <table class="simple">
+    <thead><tr><th>When</th><th>File</th><th>Bank</th><th>Period</th><th class="num">New</th><th class="num">Confirmed</th><th class="num">Skipped</th></tr></thead>
+    <tbody>
+    {{range .Recent}}
+      <tr><td>{{dateLong .ImportedAt}}</td><td>{{.Filename}}</td><td>{{.Bank}}</td>
+        <td class="muted">{{if .PeriodFrom.Valid}}{{dateLong .PeriodFrom.String}} – {{dateLong .PeriodTo.String}}{{end}}</td>
+        <td class="num">{{.New}}</td><td class="num">{{.Matched}}</td><td class="num">{{.Dupe}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+{{end}}

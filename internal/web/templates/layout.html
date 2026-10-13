@@ -1,0 +1,31 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
+<title>{{.Title}} · Finance</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/vendor/htmx.min.js" defer></script>
+<script src="/static/vendor/chart.umd.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">₾ Finance</a>
+  <nav>
+    <a href="/" {{if eq .Active "overview"}}aria-current="page"{{end}}>Overview</a>
+    <a href="/transactions" {{if eq .Active "transactions"}}aria-current="page"{{end}}>Transactions</a>
+    <a href="/trends" {{if eq .Active "trends"}}aria-current="page"{{end}}>Trends</a>
+    <a href="/import" {{if eq .Active "import"}}aria-current="page"{{end}}>Import</a>
+    <a href="/rules" {{if eq .Active "rules"}}aria-current="page"{{end}}>Rules</a>
+    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
+  </nav>
+</header>
+<main>
+  {{with .Flash}}<div class="flash" role="status">{{.}}</div>{{end}}
+  {{template "content" .D}}
+</main>
+</body>
+</html>{{end}}

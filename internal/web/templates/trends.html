@@ -1,0 +1,56 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Trends{{with .Category}} · {{.}}{{end}}</h1>
+  <form class="inline" method="get" action="/trends">
+    <select name="category" aria-label="Category" data-autosubmit>
+      <option value="">All categories</option>
+      {{range .Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{if eq64 .ID $.CategoryID}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}{{end}}
+    </select>
+    <select name="months" aria-label="Period" data-autosubmit>
+      <option value="6" {{if eq .Months 6}}selected{{end}}>6 months</option>
+      <option value="12" {{if eq .Months 12}}selected{{end}}>12 months</option>
+      <option value="24" {{if eq .Months 24}}selected{{end}}>24 months</option>
+    </select>
+    <noscript><button type="submit">Show</button></noscript>
+  </form>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Monthly spending{{if not .CategoryID}} by category{{end}}</h2><small class="muted">GEL · internal transfers excluded</small></div>
+  {{if .Series.Series}}
+  <div class="chart-box"><canvas id="trend-chart" aria-label="Monthly spending chart" role="img"></canvas></div>
+  <script type="application/json" id="trend-data">{{.Chart}}</script>
+  <details class="table-view">
+    <summary>Show as table</summary>
+    <div class="table-wrap">
+    <table class="simple">
+      <thead><tr><th>Category</th>{{range .Series.Months}}<th class="num">{{monthLabel .}}</th>{{end}}<th class="num">Total</th></tr></thead>
+      <tbody>
+        {{range .Series.Series}}
+        <tr><td>{{.Icon}} {{.Name}}</td>{{range .Values}}<td class="num">{{if .}}{{gel .}}{{else}}<span class="muted">—</span>{{end}}</td>{{end}}<td class="num"><strong>{{gel .Total}}</strong></td></tr>
+        {{end}}
+      </tbody>
+      <tfoot>
+        <tr><th>Spending</th>{{range .MonthTotal}}<th class="num">{{gel .}}</th>{{end}}<th></th></tr>
+        {{if not .CategoryID}}<tr><td>Income</td>{{range .Series.Income}}<td class="num">{{gel .}}</td>{{end}}<td></td></tr>{{end}}
+      </tfoot>
+    </table>
+    </div>
+  </details>
+  {{else}}<p class="muted">No spending in this period yet.</p>{{end}}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Top merchants</h2><small class="muted">{{dateLong .From}} – {{dateLong .To}}</small></div>
+  {{if .Merchants}}
+  <table class="simple">
+    <thead><tr><th>Merchant</th><th class="num">Transactions</th><th class="num">Spent</th></tr></thead>
+    <tbody>
+    {{range .Merchants}}
+      <tr><td><a href="/transactions?merchant={{.MerchantID}}&amp;from={{$.From}}">{{.Name}}</a></td><td class="num">{{.Count}}</td><td class="num">{{gel .Amount}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">No merchants yet.</p>{{end}}
+</section>
+{{end}}

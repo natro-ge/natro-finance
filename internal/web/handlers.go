@@ -1,0 +1,796 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"tuxa.ge/finance/internal/categorize"
+	"tuxa.ge/finance/internal/ledger"
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+)
+
+// ---------- Overview ----------
+
+type overviewData struct {
+	Month, PrevMonth string
+	This, Prev       store.Totals
+	PrevSamePoint    store.Totals // last month up to the same day
+	Categories       []catRow
+	MaxCategory      int64
+	Latest           []store.TxView
+	Coverage         store.Coverage
+	Balances         []store.AccountBalance
+	HasData          bool
+	MonthFrom        string
+}
+
+type catRow struct {
+	store.CategoryTotal
+	Prev int64
+}
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	now := s.Now().In(store.Tbilisi)
+	thisStart := store.MonthStart(now)
+	prevStart := thisStart.AddDate(0, -1, 0)
+	nextStart := thisStart.AddDate(0, 1, 0)
+
+	d := overviewData{Month: thisStart.Format("January 2006"), PrevMonth: prevStart.Format("January"),
+		MonthFrom: thisStart.Format(store.DateLayout)}
+	var err error
+	if d.This, err = store.PeriodTotals(ctx, s.DB, thisStart, nextStart); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Prev, err = store.PeriodTotals(ctx, s.DB, prevStart, thisStart); err != nil {
+		s.fail(w, err)
+		return
+	}
+	samePoint := prevStart.Add(now.Sub(thisStart))
+	if samePoint.After(thisStart) {
+		samePoint = thisStart
+	}
+	if d.PrevSamePoint, err = store.PeriodTotals(ctx, s.DB, prevStart, samePoint); err != nil {
+		s.fail(w, err)
+		return
+	}
+	cats, err := store.CategoryTotals(ctx, s.DB, thisStart, nextStart, "expense")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	prevCats, err := store.CategoryTotals(ctx, s.DB, prevStart, thisStart, "expense")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	prevBy := map[int64]int64{}
+	for _, c := range prevCats {
+		prevBy[c.CategoryID] = c.Amount
+	}
+	for i, c := range cats {
+		if i == 8 {
+			break
+		}
+		d.Categories = append(d.Categories, catRow{c, prevBy[c.CategoryID]})
+		if c.Amount > d.MaxCategory {
+			d.MaxCategory = c.Amount
+		}
+	}
+	if d.Latest, _, err = store.ListTransactions(ctx, s.DB, store.TxFilter{Limit: 10}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Coverage, err = store.GetCoverage(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Balances, err = store.LatestBalances(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.HasData = d.Coverage.Total+d.Coverage.Internal > 0
+	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})
+}
+
+// ---------- Transactions ----------
+
+type txListData struct {
+	F          store.TxFilter
+	Rows       []txRowData
+	Total      int
+	Page, Last int
+	Accounts   []store.Account
+	Categories []store.Category
+	Types      []string
+	Statuses   []string
+	Sources    []struct {
+		Bit  int
+		Name string
+	}
+	QueryNoPage template.URL
+	Quick       []quickLink
+}
+
+type quickLink struct {
+	Label string
+	Href  template.URL
+}
+
+// txRowData is what the row/edit partials receive.
+type txRowData struct {
+	T          store.TxView
+	Categories []store.Category
+}
+
+func parseFilter(q url.Values) store.TxFilter {
+	f := store.TxFilter{
+		Query:    q.Get("q"),
+		From:     q.Get("from"),
+		To:       q.Get("to"),
+		Status:   q.Get("status"),
+		Type:     q.Get("type"),
+		Internal: q.Get("internal"),
+	}
+	f.AccountID, _ = strconv.ParseInt(q.Get("account"), 10, 64)
+	if c := q.Get("category"); c == "none" {
+		f.CategoryID = -1
+	} else {
+		f.CategoryID, _ = strconv.ParseInt(c, 10, 64)
+	}
+	f.MerchantID, _ = strconv.ParseInt(q.Get("merchant"), 10, 64)
+	f.Source, _ = strconv.Atoi(q.Get("source"))
+	return f
+}
+
+const pageSize = 100
+
+func (s *Server) transactions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	q := r.URL.Query()
+	f := parseFilter(q)
+	pg, _ := strconv.Atoi(q.Get("page"))
+	if pg < 1 {
+		pg = 1
+	}
+	f.Limit, f.Offset = pageSize, (pg-1)*pageSize
+
+	rows, total, err := store.ListTransactions(ctx, s.DB, f)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	cats, err := store.Categories(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	accs, err := store.Accounts(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := txListData{F: f, Total: total, Page: pg, Last: (total + pageSize - 1) / pageSize,
+		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses, Sources: store.SourceNames}
+	for _, t := range rows {
+		d.Rows = append(d.Rows, txRowData{T: t, Categories: cats})
+	}
+	q.Del("page")
+	d.QueryNoPage = template.URL(q.Encode())
+
+	now := s.Now().In(store.Tbilisi)
+	ms := store.MonthStart(now)
+	d.Quick = []quickLink{
+		{"This month", template.URL("/transactions?from=" + ms.Format(store.DateLayout))},
+		{"Last month", template.URL("/transactions?from=" + ms.AddDate(0, -1, 0).Format(store.DateLayout) + "&to=" + ms.AddDate(0, 0, -1).Format(store.DateLayout))},
+		{"Uncategorized", "/transactions?category=none&internal=no"},
+		{"Internal transfers", "/transactions?internal=yes"},
+	}
+	s.render(w, r, "transactions", page{Title: "Transactions", Active: "transactions", D: d})
+}
+
+func pathID(r *http.Request) (int64, error) {
+	return strconv.ParseInt(r.PathValue("id"), 10, 64)
+}
+
+func (s *Server) loadRow(ctx context.Context, id int64) (txRowData, error) {
+	t, err := store.GetTxView(ctx, s.DB, id)
+	if err != nil {
+		return txRowData{}, err
+	}
+	cats, err := store.Categories(ctx, s.DB)
+	return txRowData{T: t, Categories: cats}, err
+}
+
+func (s *Server) txRow(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := s.loadRow(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderPartial(w, "txrow", d)
+}
+
+func (s *Server) txEdit(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := s.loadRow(r.Context(), id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderPartial(w, "txedit", d)
+}
+
+// txSave handles the inline edit form: category, note, internal flag, and
+// "apply to all from this merchant" (which creates a user rule).
+func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	t, err := store.GetTransaction(ctx, s.DB, id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	internal := r.FormValue("internal") == "on"
+	if internal != t.IsInternalTransfer {
+		if err := ledger.SetInternal(ctx, s.DB, id, internal); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if t, err = store.GetTransaction(ctx, s.DB, id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	if note := strings.TrimSpace(r.FormValue("note")); note != t.Note {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE transactions SET note = ? WHERE id = ?`, note, id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+
+	refresh := false
+	catID, _ := strconv.ParseInt(r.FormValue("category"), 10, 64)
+	newCat := sql.NullInt64{Int64: catID, Valid: catID > 0}
+	if !internal && newCat != t.CategoryID {
+		if err := store.SetCategory(ctx, s.DB, id, newCat, "user"); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if r.FormValue("apply") == "on" && newCat.Valid {
+			n, err := s.learn(ctx, t, newCat.Int64)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			refresh = n > 0
+		}
+	}
+
+	if refresh {
+		w.Header().Set("HX-Refresh", "true")
+	}
+	d, err := s.loadRow(ctx, id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderPartial(w, "txrow", d)
+}
+
+// learn turns a manual categorization into a user rule (merchant, or
+// counterparty for transfers) and re-categorizes everything it now covers.
+func (s *Server) learn(ctx context.Context, t store.Transaction, catID int64) (int, error) {
+	var rule store.Rule
+	switch {
+	case t.MerchantID.Valid:
+		var name string
+		if err := s.DB.QueryRowContext(ctx, `SELECT normalized_name FROM merchants WHERE id = ?`, t.MerchantID.Int64).Scan(&name); err != nil {
+			return 0, err
+		}
+		rule = store.Rule{Field: "merchant", MatchType: "equals", Pattern: name, CategoryID: catID, Origin: "user"}
+		if err := store.SetMerchantCategory(ctx, s.DB, t.MerchantID.Int64, catID, true); err != nil {
+			return 0, err
+		}
+	case t.Counterparty != "":
+		rule = store.Rule{Field: "counterparty", MatchType: "equals", Pattern: t.Counterparty, CategoryID: catID, Origin: "user"}
+	default:
+		return 0, nil
+	}
+	if _, err := store.UpsertRule(ctx, s.DB, rule); err != nil {
+		return 0, err
+	}
+	return ledger.Recategorize(ctx, s.DB)
+}
+
+func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	catID, _ := strconv.ParseInt(r.FormValue("bulk_category"), 10, 64)
+	newCat := sql.NullInt64{Int64: catID, Valid: catID > 0}
+	learn := r.FormValue("bulk_apply") == "on"
+	n := 0
+	for _, v := range r.Form["ids"] {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			continue
+		}
+		t, err := store.GetTransaction(ctx, s.DB, id)
+		if err != nil {
+			continue
+		}
+		if err := store.SetCategory(ctx, s.DB, id, newCat, "user"); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if learn && newCat.Valid {
+			if _, err := s.learn(ctx, t, catID); err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
+		n++
+	}
+	back := r.FormValue("back")
+	if !strings.HasPrefix(back, "/transactions") {
+		back = "/transactions"
+	}
+	sep := "?"
+	if strings.Contains(back, "?") {
+		sep = "&"
+	}
+	w.Header().Set("HX-Redirect", back+sep+"flash="+url.QueryEscape(fmt.Sprintf("Recategorized %d transactions", n)))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---------- Trends ----------
+
+type trendsData struct {
+	Months     int
+	CategoryID int64
+	Category   string
+	Series     store.MonthlySeries
+	Chart      chartData
+	Merchants  []store.MerchantTotal
+	Categories []store.Category
+	From, To   string
+	MonthTotal []int64
+}
+
+type chartData struct {
+	Labels []string      `json:"labels"`
+	Sets   []chartSeries `json:"series"`
+}
+
+type chartSeries struct {
+	Label  string    `json:"label"`
+	Slot   int       `json:"slot"` // 1..7 categorical slot, 0 = "Other", -1 = uncategorized (both neutral)
+	Values []float64 `json:"values"`
+}
+
+const maxSeries = 7 // the rest fold into "Other"
+
+func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	months, _ := strconv.Atoi(r.URL.Query().Get("months"))
+	switch months {
+	case 6, 12, 24:
+	default:
+		months = 12
+	}
+	catID, _ := strconv.ParseInt(r.URL.Query().Get("category"), 10, 64)
+	now := s.Now().In(store.Tbilisi)
+
+	ms, err := store.Monthly(ctx, s.DB, now, months, catID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	cats, err := store.Categories(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := trendsData{Months: months, CategoryID: catID, Series: ms, Categories: cats}
+	for _, c := range cats {
+		if c.ID == catID {
+			d.Category = c.Icon + " " + c.Name
+		}
+	}
+	for _, m := range ms.Months {
+		t, _ := time.Parse("2006-01", m)
+		d.Chart.Labels = append(d.Chart.Labels, t.Format("Jan ’06"))
+	}
+	d.MonthTotal = make([]int64, len(ms.Months))
+	var other []float64
+	var uncat *chartSeries
+	slot := 0
+	for _, sr := range ms.Series {
+		for j, v := range sr.Values {
+			d.MonthTotal[j] += v
+		}
+		vals := make([]float64, len(sr.Values))
+		for j, v := range sr.Values {
+			vals[j] = float64(v) / 100
+		}
+		if sr.CategoryID == 0 { // neutral, and kept out of the categorical slots
+			uncat = &chartSeries{Label: sr.Name, Slot: -1, Values: vals}
+			continue
+		}
+		if slot < maxSeries {
+			slot++
+			d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: sr.Name, Slot: slot, Values: vals})
+			continue
+		}
+		if other == nil {
+			other = make([]float64, len(vals))
+		}
+		for j := range vals {
+			other[j] += vals[j]
+		}
+	}
+	if other != nil {
+		d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: "Other", Slot: 0, Values: other})
+	}
+	if uncat != nil {
+		d.Chart.Sets = append(d.Chart.Sets, *uncat)
+	}
+
+	from := store.MonthStart(now).AddDate(0, -(months - 1), 0)
+	to := store.MonthStart(now).AddDate(0, 1, 0)
+	d.From, d.To = from.Format(store.DateLayout), to.AddDate(0, 0, -1).Format(store.DateLayout)
+	if d.Merchants, err = store.TopMerchants(ctx, s.DB, from, to, catID, 15); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
+}
+
+// ---------- Import ----------
+
+type importData struct {
+	Recent  []store.Import
+	Error   string
+	Token   string
+	St      *parse.Statement
+	Preview []ledger.PreviewRow
+	Counts  struct{ New, Dupe, Match, Uncat int }
+	Result  *ledger.ImportResult
+	Shown   int
+	FXNote  string
+}
+
+func (s *Server) importPage(w http.ResponseWriter, r *http.Request) {
+	s.renderImport(w, r, importData{})
+}
+
+func (s *Server) renderImport(w http.ResponseWriter, r *http.Request, d importData) {
+	var err error
+	if d.Recent, err = store.RecentImports(r.Context(), s.DB, 15); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, "import", page{Title: "Import", Active: "import", D: d})
+}
+
+const maxUpload = 20 << 20
+
+func (s *Server) importPreview(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := r.ParseMultipartForm(maxUpload); err != nil {
+		s.renderImport(w, r, importData{Error: "Upload failed: " + err.Error()})
+		return
+	}
+	file, hdr, err := r.FormFile("file")
+	if err != nil {
+		s.renderImport(w, r, importData{Error: "Choose a .xlsx statement file first."})
+		return
+	}
+	defer file.Close()
+	if ext := strings.ToLower(filepath.Ext(hdr.Filename)); ext != ".xlsx" {
+		s.renderImport(w, r, importData{Error: fmt.Sprintf("%q is not an .xlsx file. If the bank gave you .xls or .csv, open it in Excel and save as .xlsx.", hdr.Filename)})
+		return
+	}
+	st, err := parse.ParseXLSX(file, filepath.Base(hdr.Filename), r.FormValue("bank"))
+	if err != nil {
+		msg := err.Error()
+		if errors.Is(err, parse.ErrNoHeader) {
+			msg += ". The column names in this file aren't known yet — run the inspect tool on it (see docs/PHASE0.md) so the parser can be taught this format."
+		}
+		s.renderImport(w, r, importData{Error: msg})
+		return
+	}
+	prev, err := ledger.Preview(r.Context(), s.DB, st)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := importData{St: st, Token: s.putPreview(st), Preview: prev}
+	for _, p := range prev {
+		switch {
+		case p.Duplicate:
+			d.Counts.Dupe++
+		case p.MatchesID != 0:
+			d.Counts.Match++
+		default:
+			d.Counts.New++
+			if p.Category == "" {
+				d.Counts.Uncat++
+			}
+		}
+	}
+	d.Shown = min(len(prev), 200)
+	d.Preview = prev[:d.Shown]
+	s.renderImport(w, r, d)
+}
+
+func (s *Server) importConfirm(w http.ResponseWriter, r *http.Request) {
+	st := s.takePreview(r.FormValue("token"))
+	if st == nil {
+		s.renderImport(w, r, importData{Error: "This preview expired. Upload the file again."})
+		return
+	}
+	res, err := ledger.Import(r.Context(), s.DB, st)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := importData{Result: &res}
+	if s.FX != nil {
+		if n, err := s.FX.FillMissing(r.Context()); err != nil {
+			d.FXNote = "Couldn't fetch NBG exchange rates (" + err.Error() + "). Foreign-currency rows will be converted next time."
+		} else if n > 0 {
+			d.FXNote = fmt.Sprintf("Converted %d foreign-currency transactions to GEL at NBG rates.", n)
+		}
+	}
+	s.renderImport(w, r, d)
+}
+
+// ---------- Rules & merchants ----------
+
+type rulesData struct {
+	Rules      []store.RuleView
+	Review     []store.MerchantView
+	Categories []store.Category
+	Coverage   store.Coverage
+}
+
+func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var d rulesData
+	var err error
+	if d.Rules, err = store.RuleViews(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Review, err = store.MerchantsNeedingReview(ctx, s.DB, 50); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Categories, err = store.Categories(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Coverage, err = store.GetCoverage(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, "rules", page{Title: "Rules & merchants", Active: "rules", D: d})
+}
+
+func redirectFlash(w http.ResponseWriter, r *http.Request, path, msg string) {
+	http.Redirect(w, r, path+"?flash="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) ruleCreate(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	pattern := strings.TrimSpace(r.FormValue("pattern"))
+	catID, _ := strconv.ParseInt(r.FormValue("category"), 10, 64)
+	field, match := r.FormValue("field"), r.FormValue("match")
+	if pattern == "" || catID == 0 {
+		redirectFlash(w, r, "/rules", "A rule needs a pattern and a category.")
+		return
+	}
+	switch field {
+	case "merchant", "description", "counterparty":
+	default:
+		field = "merchant"
+	}
+	switch match {
+	case "contains", "equals":
+		if field == "merchant" {
+			pattern = categorize.Normalize(pattern)
+		}
+	case "regex":
+	default:
+		match = "contains"
+	}
+	if _, err := store.UpsertRule(ctx, s.DB, store.Rule{Field: field, MatchType: match, Pattern: pattern, CategoryID: catID, Origin: "user"}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	n, err := ledger.Recategorize(ctx, s.DB)
+	if err != nil {
+		redirectFlash(w, r, "/rules", "Rule saved, but re-categorizing failed: "+err.Error())
+		return
+	}
+	redirectFlash(w, r, "/rules", fmt.Sprintf("Rule saved. %d transactions re-categorized.", n))
+}
+
+func (s *Server) ruleDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := store.DeleteRule(r.Context(), s.DB, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	n, err := ledger.Recategorize(r.Context(), s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/rules", fmt.Sprintf("Rule deleted. %d transactions re-categorized.", n))
+}
+
+func (s *Server) merchantCategory(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	catID, _ := strconv.ParseInt(r.FormValue("category"), 10, 64)
+	if catID == 0 {
+		redirectFlash(w, r, "/rules", "Pick a category.")
+		return
+	}
+	var name string
+	if err := s.DB.QueryRowContext(ctx, `SELECT normalized_name FROM merchants WHERE id = ?`, id).Scan(&name); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := store.SetMerchantCategory(ctx, s.DB, id, catID, true); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if _, err := store.UpsertRule(ctx, s.DB, store.Rule{Field: "merchant", MatchType: "equals", Pattern: name, CategoryID: catID, Origin: "user"}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	n, err := ledger.Recategorize(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/rules", fmt.Sprintf("%s categorized; %d transactions updated.", name, n))
+}
+
+func (s *Server) categoryCreate(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.FormValue("name"))
+	kind := r.FormValue("kind")
+	if kind != "income" && kind != "transfer" {
+		kind = "expense"
+	}
+	if name == "" {
+		redirectFlash(w, r, "/rules", "A category needs a name.")
+		return
+	}
+	if _, err := store.InsertCategory(r.Context(), s.DB, name, strings.TrimSpace(r.FormValue("icon")), kind); err != nil {
+		redirectFlash(w, r, "/rules", "Couldn't add category: "+err.Error())
+		return
+	}
+	redirectFlash(w, r, "/rules", "Category “"+name+"” added.")
+}
+
+func (s *Server) recategorize(w http.ResponseWriter, r *http.Request) {
+	n, err := ledger.Recategorize(r.Context(), s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/rules", fmt.Sprintf("Re-ran categorization: %d transactions changed.", n))
+}
+
+// ---------- Settings ----------
+
+type settingsData struct {
+	OwnerNames string
+	Accounts   []store.Account
+	Types      []string
+}
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var d settingsData
+	var err error
+	if d.OwnerNames, err = store.Setting(ctx, s.DB, store.SettingOwnerNames); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.Accounts, err = store.Accounts(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Types = []string{"current", "card", "savings", "deposit", "cash"}
+	s.render(w, r, "settings", page{Title: "Settings", Active: "settings", D: d})
+}
+
+func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
+	if err := store.SetSetting(r.Context(), s.DB, store.SettingOwnerNames, strings.TrimSpace(r.FormValue("owner_names"))); err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/settings", "Saved. Run “Detect own transfers” to apply the names to existing transactions.")
+}
+
+func (s *Server) accountSave(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	typ := r.FormValue("type")
+	switch typ {
+	case "current", "card", "savings", "deposit", "cash":
+	default:
+		typ = "current"
+	}
+	if _, err := s.DB.ExecContext(r.Context(), `UPDATE accounts SET name = ?, type = ? WHERE id = ?`,
+		strings.TrimSpace(r.FormValue("name")), typ, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/settings", "Account saved.")
+}
+
+func (s *Server) detectTransfers(w http.ResponseWriter, r *http.Request) {
+	n, err := ledger.DetectTransfers(r.Context(), s.DB, time.Date(2000, 1, 1, 0, 0, 0, 0, store.Tbilisi), s.Now())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/settings", fmt.Sprintf("Own-transfer detection marked %d more transactions as internal.", n))
+}
+
+func (s *Server) fetchFX(w http.ResponseWriter, r *http.Request) {
+	if s.FX == nil {
+		redirectFlash(w, r, "/settings", "Exchange rates are disabled (-fx=false).")
+		return
+	}
+	n, err := s.FX.FillMissing(r.Context())
+	if err != nil {
+		redirectFlash(w, r, "/settings", fmt.Sprintf("Converted %d, then failed: %v", n, err))
+		return
+	}
+	redirectFlash(w, r, "/settings", fmt.Sprintf("Converted %d foreign-currency transactions to GEL.", n))
+}
