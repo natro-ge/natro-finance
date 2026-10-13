@@ -371,17 +371,17 @@ finance/
 
 ### Phase 0: Preparation (you)
 - [x] Enable BoG SMS notifications
-- [ ] **Verify** a small Google Wallet payment (~1 GEL) produces a BoG SMS. Check for a minimum-amount setting and set it to 0
+- [x] **Verify** a small Google Wallet payment (~1 GEL) produces a BoG SMS. Check for a minimum-amount setting and set it to 0 (1 GEL gives an SMS)
 - [ ] **Test** Google Wallet notifications: is the amount/merchant shown for the BoG card? For the TBC card?
 - [ ] Enable Android Notification history
-- [ ] Collect ~10 samples each of **TBC SMS** and **BoG SMS**, plus a few BoG push / Google Wallet notifications. Cover:
-  - [ ] card purchase in GEL
-  - [ ] card purchase in USD/EUR
-  - [ ] ATM withdrawal
-  - [ ] incoming transfer
-  - [ ] outgoing transfer
-  - [ ] refund
-  - [ ] declined payment
+- [x] Collect ~10 samples each of **TBC SMS** and **BoG SMS** (full SMS Backup & Restore export: 2,199 messages, Apr 2024 – Oct 2026); BoG push / Google Wallet notifications will come from MacroDroid's raw log. Cover:
+  - [x] card purchase in GEL
+  - [x] card purchase in USD/EUR
+  - [x] ATM withdrawal
+  - [x] incoming transfer
+  - [x] outgoing transfer
+  - [x] refund
+  - [x] declined payment
 - [x] Export 2–3 months of statements (.xlsx) from both banks (Jul–Oct 2026)
 - [x] Mask card numbers, IBANs, and people's names (keep amounts, merchants, dates, exact wording): `cmd/mask`
 - [x] Choose the project folder; install Go and Git
@@ -401,7 +401,8 @@ finance/
 - [ ] Cloudflare: `fin.tuxa.ge` record, Full (strict), origin certificate, Bot Fight Mode off, WAF + rate-limit rules (section 12.1) (steps in `docs/GO-LIVE.md`)
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
-- [ ] Parsers: TBC SMS, BoG SMS (+ BoG push, Google Wallet if useful) with golden tests (waiting for the SMS export; the pipeline around them is done)
+- [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)
+- [ ] Parsers: BoG push, Google Wallet (from MacroDroid's raw log once it runs)
 - [x] Multi-source merge
 - [ ] MacroDroid macros (guide in `docs/GO-LIVE.md`)
 - [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
