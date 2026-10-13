@@ -40,7 +40,8 @@ type Server struct {
 
 	// Auth guards every page. NoAuth (local development on loopback only)
 	// skips it. TrustCloudflare takes the client IP from CF-Connecting-IP,
-	// which is only safe when the firewall admits Cloudflare alone.
+	// which is only safe when Cloudflare alone can reach the app (a Cloudflare
+	// Tunnel to a loopback address, or a Cloudflare-only firewall).
 	Auth            *auth.Manager
 	NoAuth          bool
 	TrustCloudflare bool

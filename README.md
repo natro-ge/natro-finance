@@ -79,8 +79,8 @@ docs/PHASE0.md    what's needed from you next
 - `/ingest` answers 404 without the token; any path the app doesn't have
   is also a 404. Requests with a foreign Host header are rejected, cross-site
   POSTs are blocked, and every page is `Cache-Control: no-store`.
-- In production the server sits behind Cloudflare, with a firewall that
-  admits only Cloudflare's IP ranges (`deploy/cloudflare-ufw.sh`).
+- In production the app listens on 127.0.0.1 only and is published through a
+  Cloudflare Tunnel (`cloudflared` dials out), so the VPS opens no ports for it.
 - Card numbers and IBANs are masked before anything is stored. OTPs and
   messages from non-bank senders are never stored with their text.
 - AI suggestions send only normalized merchant names; names that look like

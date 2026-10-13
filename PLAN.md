@@ -21,8 +21,8 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Google Wallet | Capture its notifications if they include amount/merchant (to be tested) |
 | Source of truth | Bank statement export (.xlsx), imported **weekly** |
 | Interface | Telegram bot (quick, real-time) + web dashboard (deep analysis) |
-| Hosting | Cheap VPS (~€4–5/mo), Ubuntu LTS |
-| Network | `fin.tuxa.ge` behind Cloudflare (proxied), HTTPS to the VPS. Only two things are reachable: the token-protected `/ingest` endpoint and the dashboard. **No VPN on the phone** |
+| Hosting | The existing VPS (`natro-vps`, Ubuntu 26.04), shared with other small services |
+| Network | `fin.tuxa.ge` published through a **Cloudflare Tunnel**: the app listens on 127.0.0.1 and `cloudflared` dials out, so the VPS opens no port. Only two things are reachable: the token-protected `/ingest` endpoint and the dashboard. **No VPN on the phone** |
 | Dashboard login | Password + 6-digit TOTP code from an authenticator app |
 | Phone app | Dashboard installable as a web app (PWA) from Phase 2. Own Kotlin app in Phase 4, built only if MacroDroid proves unreliable |
 | Language | **Go**: single binary, ~15–30 MB RAM, instant pages, trivial deploy |
@@ -80,7 +80,7 @@ Core principles:
 | FX rates | National Bank of Georgia official daily rates | Fetched once a day, stored locally |
 | Phone capture | MacroDroid (Phase 2), own Android app (Phase 4) | See section 10.1 |
 | Android app (Phase 4) | Kotlin, Room, WorkManager, WebView, BiometricPrompt, Jetpack Glance | Native only for capture; the UI reuses the web dashboard |
-| HTTPS | Cloudflare proxy + Cloudflare Origin Certificate, SSL mode "Full (strict)" | Free 15-year origin certificate, so nothing to renew. Go serves TLS itself: no Caddy/Nginx process |
+| HTTPS | Cloudflare Tunnel (`cloudflared`), HTTPS at Cloudflare's edge | No certificate to manage and no inbound port, so the VPS firewall and its other services stay untouched. No Caddy/Nginx process |
 | 2FA | `github.com/pquerna/otp` (TOTP) + `golang.org/x/crypto/argon2` (password hash) | Works with any authenticator app |
 | Backups | Nightly `VACUUM INTO` snapshot, age-encrypted, uploaded to object storage (Cloudflare R2 / Backblaze B2) | Keep 30 days, test restores |
 
@@ -308,12 +308,12 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 ## 11. Security & privacy
 
 - No bank passwords anywhere. No internet-banking scraping.
-- **Hidden server:** the VPS IP stays behind Cloudflare. The firewall accepts HTTPS **only from Cloudflare's IP ranges**, so scanners hitting the raw IP get nothing. SSH is key-only.
+- **Hidden server:** the app listens on 127.0.0.1 only; `cloudflared` connects out to Cloudflare, which forwards `fin.tuxa.ge` through that tunnel. The VPS IP isn't in DNS and opens no port for the app, so scanners hitting the raw IP find nothing of it. SSH key-only login is recommended (all logins already use keys).
 - Every path except `/ingest` and the dashboard returns 404.
 - `/ingest`: long random secret token in a header, POST only, request size limit, rate limit. Requests without a valid token get a plain 404.
 - Dashboard: password + TOTP 2FA (see section 9).
-- The app takes the visitor's real IP from Cloudflare's `CF-Connecting-IP` header (for lockouts and rate limits). That's safe only because the firewall admits Cloudflare alone.
-- Trade-off: Cloudflare decrypts traffic at its edge (that's how proxying works), so it can technically see requests. The alternative is DNS-only mode + Let's Encrypt: encryption end to end, but the VPS IP is public.
+- The app takes the visitor's real IP from Cloudflare's `CF-Connecting-IP` header (for lockouts and rate limits). That's safe because only `cloudflared` on the same machine can reach 127.0.0.1:8080. `-no-auth` refuses to start together with `-cloudflare` or `-public-url`.
+- Trade-off: Cloudflare decrypts traffic at its edge (that's how proxying works), so it can technically see requests. The alternative is DNS-only mode + Let's Encrypt: encryption end to end, but the VPS IP is public and port 443 must open.
 - Telegram bot uses long polling (outbound only), so it needs no open port. It replies only to your user ID.
 - Card numbers / IBANs masked at ingest.
 - AI receives **only normalized merchant names**.
@@ -322,8 +322,8 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 
 ## 12. Deployment
 
-- **VPS:** smallest plan from Hetzner or similar, Ubuntu LTS. The app needs < 50 MB RAM.
-- **Firewall (ufw):** allow 443 only from Cloudflare's published IP ranges, plus SSH (key-only, password login disabled). Everything else closed. A small script refreshes the Cloudflare ranges monthly.
+- **VPS:** the existing `natro-vps` (2 vCPU, 4 GB RAM, Ubuntu 26.04), reached over Tailscale for SSH and deploys. It runs other small services, so the setup adds only the app's own user, directories and systemd units: no packages, no firewall or SSH changes. The app needs < 50 MB RAM (`MemoryMax=300M`).
+- **Firewall:** none needed for the app (no inbound port). The server's existing setup stays as it is; one of its other services is used from outside, so a default-deny firewall would break it.
 - **Build & deploy** (`deploy.ps1` on Windows): `GOOS=linux GOARCH=amd64 go build` → `scp` → `systemctl restart finance`.
 - **systemd:** run as an unprivileged user with `Restart=always`.
 - **Backups:** nightly encrypted snapshot to object storage. Keep 30 days. Do a restore test once per phase.
@@ -335,9 +335,9 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 
 DNS for `tuxa.ge` is already on Cloudflare, so nothing changes at proservice.ge.
 
-1. **DNS:** `A` record `fin` pointing to the VPS IP, proxy status **Proxied** (orange cloud).
-2. **SSL/TLS → Overview:** encryption mode **Full (strict)**.
-3. **SSL/TLS → Origin Server:** create an Origin Certificate for `fin.tuxa.ge` (15 years). Save it on the VPS as `/etc/finance/origin.pem` + `/etc/finance/origin.key` (`chmod 600`).
+1. **Tunnel:** Cloudflare One → Networks → Connectors → Cloudflare Tunnels → create a `cloudflared` tunnel named `finance` and run its install command on the VPS (it contains the tunnel token, so you run it).
+2. **Route:** add a published application route `fin.tuxa.ge` → `http://127.0.0.1:8080`. Cloudflare creates the DNS record itself.
+3. (No origin certificate or SSL mode needed: the tunnel carries the traffic.)
 4. **SSL/TLS → Edge Certificates:** turn on Always Use HTTPS and set minimum TLS to 1.2.
 5. **Security → Bots:** keep **Bot Fight Mode off**. It can challenge MacroDroid's requests (they don't come from a browser), and the POSTs would silently fail.
 6. **Security → WAF custom rules (free):**
@@ -397,8 +397,8 @@ finance/
 ✅ 13 Oct 2026: 595 transactions (Jul–Oct), 99% categorized, 130 internal transfers/exchanges excluded.
 
 ### Phase 2: Real time
-- [ ] VPS: firewall (443 from Cloudflare only), systemd, deploy script, encrypted nightly backups (scripts ready in `deploy/`; waiting for the server, see `docs/GO-LIVE.md`)
-- [ ] Cloudflare: `fin.tuxa.ge` record, Full (strict), origin certificate, Bot Fight Mode off, WAF + rate-limit rules (section 12.1) (steps in `docs/GO-LIVE.md`)
+- [ ] VPS: systemd, deploy script, encrypted nightly backups (scripts in `deploy/`; see `docs/GO-LIVE.md`)
+- [ ] Cloudflare: tunnel + `fin.tuxa.ge` route, Bot Fight Mode off, WAF + rate-limit rules (section 12.1) (steps in `docs/GO-LIVE.md`)
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
 - [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)

@@ -164,7 +164,7 @@ func serve(ctx context.Context, args []string) error {
 	useFX := fs.Bool("fx", true, "fetch NBG exchange rates after imports")
 	noAuth := fs.Bool("no-auth", false, "skip the login (only allowed when listening on 127.0.0.1/localhost)")
 	cloudflare := fs.Bool("cloudflare", os.Getenv("FINANCE_CLOUDFLARE") == "1",
-		"trust CF-Connecting-IP for the client IP (only behind Cloudflare with a Cloudflare-only firewall; env FINANCE_CLOUDFLARE=1)")
+		"trust CF-Connecting-IP for the client IP (only when Cloudflare alone reaches the app: a tunnel to loopback, or a Cloudflare-only firewall; env FINANCE_CLOUDFLARE=1)")
 	tlsCert := fs.String("tls-cert", os.Getenv("FINANCE_TLS_CERT"), "TLS certificate (Cloudflare origin certificate; env FINANCE_TLS_CERT)")
 	tlsKey := fs.String("tls-key", os.Getenv("FINANCE_TLS_KEY"), "TLS private key (env FINANCE_TLS_KEY)")
 	publicURL := fs.String("public-url", os.Getenv("FINANCE_PUBLIC_URL"), "public base URL for links, e.g. https://fin.tuxa.ge (env FINANCE_PUBLIC_URL)")
@@ -178,6 +178,10 @@ func serve(ctx context.Context, args []string) error {
 	loopback := host == "localhost" || net.ParseIP(host).IsLoopback()
 	if *noAuth && !loopback {
 		return errors.New("-no-auth is only allowed when listening on 127.0.0.1 or localhost")
+	}
+	// Behind a Cloudflare Tunnel the app listens on loopback but is public.
+	if *noAuth && (*cloudflare || *publicURL != "") {
+		return errors.New("-no-auth can't be combined with -cloudflare or -public-url: the dashboard would be public")
 	}
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return errors.New("give both -tls-cert and -tls-key, or neither")
