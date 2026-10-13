@@ -1,0 +1,26 @@
+# Databases (real financial data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Real bank exports and masked samples never go into git
+private/
+testdata/samples/*
+!testdata/samples/README.md
+
+# Secrets
+*.env
+.env*
+
+# Build output
+/finance
+/finance.exe
+/bin/
+/dist/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

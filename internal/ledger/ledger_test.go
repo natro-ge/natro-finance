@@ -1,0 +1,269 @@
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+)
+
+func openDB(t *testing.T) *store.DB {
+	t.Helper()
+	db, err := store.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func mustParse(t *testing.T, sheets []parse.Sheet) *parse.Statement {
+	t.Helper()
+	st, err := parse.ParseSheets(sheets, "fixture.xlsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func categoryOf(t *testing.T, db *store.DB, where string, args ...any) string {
+	t.Helper()
+	var name sql.NullString
+	err := db.QueryRow(`SELECT c.name FROM transactions t LEFT JOIN categories c ON c.id = t.category_id WHERE `+where, args...).Scan(&name)
+	if err != nil {
+		t.Fatalf("%s: %v", where, err)
+	}
+	return name.String
+}
+
+func TestImportCategorizeAndDedupe(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+
+	res, err := Import(ctx, db, mustParse(t, parse.FixtureTBC()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 7 || res.Duplicates != 0 || res.AccountsCreated != 1 {
+		t.Fatalf("first import: %+v", res)
+	}
+
+	want := map[string]string{
+		"T1": "Groceries", "T2": "Taxi", "T3": "Subscriptions", "T4": "Cash withdrawals",
+		"T6": "Income: Salary", "T7": "Fees & Interest",
+	}
+	for ref, cat := range want {
+		if got := categoryOf(t, db, `t.statement_ref = ?`, ref); got != cat {
+			t.Errorf("%s category = %q, want %q", ref, got, cat)
+		}
+	}
+
+	var raw int
+	db.QueryRow(`SELECT COUNT(*) FROM raw_events WHERE source = 'tbc_xlsx'`).Scan(&raw)
+	if raw != 7 {
+		t.Errorf("raw_events = %d", raw)
+	}
+	var bal int64
+	db.QueryRow(`SELECT balance_minor FROM balance_snapshots`).Scan(&bal)
+	if bal != 360940 {
+		t.Errorf("closing balance snapshot = %d", bal)
+	}
+
+	// Importing the same file again changes nothing.
+	res, err = Import(ctx, db, mustParse(t, parse.FixtureTBC()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 0 || res.Duplicates != 7 {
+		t.Fatalf("re-import: %+v", res)
+	}
+	db.QueryRow(`SELECT COUNT(*) FROM raw_events`).Scan(&raw)
+	if raw != 7 {
+		t.Errorf("raw_events after re-import = %d", raw)
+	}
+}
+
+func TestIdenticalRowsBothKept(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	sheets := []parse.Sheet{{Name: "S", Rows: [][]string{
+		{"Bank of Georgia GE60BG0000000123456789 GEL"},
+		{"Date", "Description", "Amount"},
+		{"12.09.2026", "Payment - COFFEE LAB", "-2.50"},
+		{"12.09.2026", "Payment - COFFEE LAB", "-2.50"},
+	}}}
+	res, err := Import(ctx, db, mustParse(t, sheets))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 2 {
+		t.Fatalf("identical rows: %+v", res)
+	}
+	res, _ = Import(ctx, db, mustParse(t, sheets))
+	if res.New != 0 || res.Duplicates != 2 {
+		t.Fatalf("re-import identical rows: %+v", res)
+	}
+}
+
+func TestOwnTransfersAndFX(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if _, err := Import(ctx, db, mustParse(t, parse.FixtureTBC())); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Import(ctx, db, mustParse(t, parse.FixtureBOG()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InternalMarked != 3 { // TBC→BoG transfer (2 sides) + conversion
+		t.Errorf("internal marked = %d", res.InternalMarked)
+	}
+
+	var outID, inID, outPair, inPair int64
+	db.QueryRow(`SELECT id, transfer_pair_id FROM transactions WHERE statement_ref = 'T5'`).Scan(&outID, &outPair)
+	db.QueryRow(`SELECT id, transfer_pair_id FROM transactions WHERE amount_minor = 20000`).Scan(&inID, &inPair)
+	if outPair != inID || inPair != outID {
+		t.Errorf("pair: out %d→%d, in %d→%d", outID, outPair, inID, inPair)
+	}
+	if got := categoryOf(t, db, `t.id = ?`, outID); got != store.CatInternal {
+		t.Errorf("transfer category = %q", got)
+	}
+	if got := categoryOf(t, db, `t.type = 'fx_exchange'`); got != store.CatInternal {
+		t.Errorf("fx category = %q", got)
+	}
+	// Salary is a transfer_in from someone else: not internal.
+	var internal bool
+	db.QueryRow(`SELECT is_internal_transfer FROM transactions WHERE statement_ref = 'T6'`).Scan(&internal)
+	if internal {
+		t.Error("salary marked internal")
+	}
+
+	// The user says the pair isn't internal after all: both sides revert and stay that way.
+	if err := SetInternal(ctx, db, outID, false); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE is_internal_transfer = 1`).Scan(&n)
+	if n != 1 {
+		t.Errorf("internal after unmark = %d, want 1 (fx only)", n)
+	}
+	if got := categoryOf(t, db, `t.id = ?`, inID); got != "Income: Other" {
+		t.Errorf("unmarked inflow category = %q", got)
+	}
+	if _, err := DetectTransfers(ctx, db, res.PeriodFrom, res.PeriodTo); err != nil {
+		t.Fatal(err)
+	}
+	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE is_internal_transfer = 1`).Scan(&n)
+	if n != 1 {
+		t.Errorf("detection overrode the user: internal = %d", n)
+	}
+}
+
+func TestDifferentCounterpartyNotPaired(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	tbc := []parse.Sheet{{Name: "S", Rows: [][]string{
+		{"GE29TB7894545082100008GEL"},
+		{"Date", "Description", "Amount", "Partner's account"},
+		{"10.09.2026", "Transfer to friend", "-50.00", "GE22TB0000000000009999"},
+	}}}
+	bog := []parse.Sheet{{Name: "S", Rows: [][]string{
+		{"GE60BG0000000123456789GEL"},
+		{"Date", "Description", "Amount"},
+		{"10.09.2026", "Transfer from someone", "50.00"},
+	}}}
+	Import(ctx, db, mustParse(t, tbc))
+	res, err := Import(ctx, db, mustParse(t, bog))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InternalMarked != 0 {
+		t.Errorf("paired a transfer to a third party: %+v", res)
+	}
+}
+
+func TestOwnerNameMarksOneSidedTransfer(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	store.SetSetting(ctx, db, store.SettingOwnerNames, "Nikoloz Example, ნიკოლოზ")
+	sheets := []parse.Sheet{{Name: "S", Rows: [][]string{
+		{"GE29TB7894545082100008GEL"},
+		{"Date", "Description", "Amount", "Beneficiary"},
+		{"10.09.2026", "Transfer", "-70.00", "NIKOLOZ EXAMPLE"},
+	}}}
+	res, err := Import(ctx, db, mustParse(t, sheets))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InternalMarked != 1 {
+		t.Errorf("owner-name transfer not internal: %+v", res)
+	}
+}
+
+func TestReconcilePending(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	accID, _, err := store.EnsureAccount(ctx, db, "TBC", "GE••TB••••0008", "GEL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := []store.Transaction{
+		{AccountID: accID, OccurredAt: "2026-09-01T14:32:10", AmountMinor: -3450, Currency: "GEL",
+			Type: store.TypePurchase, MerchantRaw: "NIKORA 123", Status: store.StatusPending, Sources: store.SourceTBCSMS},
+		// Foreign purchase seen by SMS in USD.
+		{AccountID: accID, OccurredAt: "2026-09-02T22:01:00", AmountMinor: -1549, Currency: "USD",
+			Type: store.TypePurchase, MerchantRaw: "NETFLIX.COM", Status: store.StatusPending, Sources: store.SourceTBCSMS},
+		// A hold that never posted.
+		{AccountID: accID, OccurredAt: "2026-09-04T10:00:00", AmountMinor: -500, Currency: "GEL",
+			Type: store.TypePurchase, MerchantRaw: "HOTEL X", Status: store.StatusPending, Sources: store.SourceTBCSMS},
+	}
+	for i := range pending {
+		if err := store.InsertTransaction(ctx, db, &pending[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Import(ctx, db, mustParse(t, parse.FixtureTBC()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Matched != 2 || res.New != 5 || res.StalePending != 1 {
+		t.Fatalf("reconcile: %+v", res)
+	}
+	got, err := store.GetTransaction(ctx, db, pending[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != store.StatusConfirmed || got.Sources != store.SourceTBCSMS|store.SourceStatement || !got.StatementRef.Valid {
+		t.Errorf("matched tx = %+v", got)
+	}
+	usd, _ := store.GetTransaction(ctx, db, pending[1].ID)
+	if usd.Currency != "GEL" || usd.AmountMinor != -4210 || usd.OriginalAmountMinor.Int64 != 1549 {
+		t.Errorf("foreign tx not updated to final GEL amount: %+v", usd)
+	}
+	hold, _ := store.GetTransaction(ctx, db, pending[2].ID)
+	if hold.Status != store.StatusNotInStatement {
+		t.Errorf("hold status = %s", hold.Status)
+	}
+}
+
+func TestRecategorizeAfterUserRule(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if _, err := Import(ctx, db, mustParse(t, parse.FixtureTBC())); err != nil {
+		t.Fatal(err)
+	}
+	gifts, _ := store.CategoryIDByName(ctx, db, "Gifts")
+	store.UpsertRule(ctx, db, store.Rule{Field: "merchant", MatchType: "contains", Pattern: "NIKORA", CategoryID: gifts, Origin: "user"})
+	n, err := Recategorize(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("changed = %d", n)
+	}
+	if got := categoryOf(t, db, `t.statement_ref = 'T1'`); got != "Gifts" {
+		t.Errorf("category = %q", got)
+	}
+}

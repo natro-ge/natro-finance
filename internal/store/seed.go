@@ -1,0 +1,103 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"strconv"
+)
+
+// Category names the code refers to directly.
+const (
+	CatGroceries     = "Groceries"
+	CatCash          = "Cash withdrawals"
+	CatFees          = "Fees & Interest"
+	CatInternal      = "Transfers (internal)"
+	CatSalary        = "Income: Salary"
+	CatIncomeOther   = "Income: Other"
+	CatSubscriptions = "Subscriptions"
+)
+
+type seedCategory struct {
+	name, icon, kind string
+}
+
+var seedCategories = []seedCategory{
+	{"Groceries", "🛒", "expense"},
+	{"Restaurants & Cafés", "🍽️", "expense"},
+	{"Food delivery", "🛵", "expense"},
+	{"Taxi", "🚕", "expense"},
+	{"Fuel", "⛽", "expense"},
+	{"Public transport", "🚌", "expense"},
+	{"Utilities", "💡", "expense"},
+	{"Mobile & Internet", "📶", "expense"},
+	{"Rent", "🏠", "expense"},
+	{"Health & Pharmacy", "💊", "expense"},
+	{"Shopping", "🛍️", "expense"},
+	{"Entertainment", "🎬", "expense"},
+	{"Subscriptions", "🔁", "expense"},
+	{"Travel", "✈️", "expense"},
+	{"Education", "🎓", "expense"},
+	{"Gifts", "🎁", "expense"},
+	{"Fees & Interest", "🏦", "expense"},
+	{"Cash withdrawals", "💵", "expense"},
+	{"Transfers (internal)", "🔄", "transfer"},
+	{"Income: Salary", "💼", "income"},
+	{"Income: Other", "💰", "income"},
+}
+
+// seedRules maps a category to merchant patterns ("contains", matched on
+// whole words of the normalized merchant name).
+var seedRules = []struct {
+	category string
+	patterns []string
+}{
+	{"Food delivery", []string{"GLOVO", "WOLT"}},
+	{"Taxi", []string{"BOLT", "YANDEX", "MAXIM", "UBER"}},
+	{"Groceries", []string{"NIKORA", "CARREFOUR", "SPAR", "FRESCO", "AGROHUB", "GOODWILL", "ORI NABIJI", "NABIJI",
+		"EUROPRODUCT", "MAGNITI", "LIBRE", "SMART SUPERMARKET", "ნიკორა", "ორი ნაბიჯი", "ფრესკო", "სპარი"}},
+	{"Health & Pharmacy", []string{"AVERSI", "PSP", "GPC", "PHARMADEPOT", "PHARMACY", "CLINIC", "DENTAL", "HOSPITAL", "ავერსი"}},
+	{"Mobile & Internet", []string{"MAGTI", "SILKNET", "CELLFIE", "MAGTICOM", "მაგთი", "სილქნეტი"}},
+	{"Utilities", []string{"TELASI", "GWP", "TBILISI ENERGY", "ENERGO-PRO", "ENERGO PRO", "თელასი"}},
+	{"Fuel", []string{"GULF", "ROMPETROL", "SOCAR", "LUKOIL", "WISSOL", "ვისოლი"}},
+	{"Subscriptions", []string{"NETFLIX", "SPOTIFY", "APPLE.COM", "GOOGLE", "YOUTUBE", "OPENAI", "CHATGPT", "ANTHROPIC", "CLAUDE.AI"}},
+	{"Public transport", []string{"METROMONEY", "TBILISI TRANSPORT", "TRANSPORT COMPANY"}},
+	{"Restaurants & Cafés", []string{"MCDONALDS", "MCDONALD'S", "KFC", "WENDYS", "DUNKIN", "STARBUCKS", "ENTREE", "COFFEE", "CAFE", "RESTAURANT"}},
+	{"Entertainment", []string{"CINEMA", "CAVEA", "AMIRANI", "STEAM", "PLAYSTATION"}},
+	{"Travel", []string{"BOOKING.COM", "AIRBNB", "WIZZ", "WIZZAIR", "RYANAIR", "PEGASUS", "TURKISH AIRLINES", "GEORGIAN AIRWAYS", "HOTEL"}},
+	{"Shopping", []string{"ZARA", "LC WAIKIKI", "ALIEXPRESS", "AMAZON", "TEMU", "IKEA", "ZOOMMER", "ELIT ELECTRONICS", "EAST POINT"}},
+}
+
+// seedVersion is bumped when seed data changes; seeding runs once per version
+// so rules the user deleted don't come back on every start.
+const seedVersion = 1
+
+func (db *DB) seed(ctx context.Context) error {
+	cur, err := Setting(ctx, db, "seed_version")
+	if err != nil {
+		return err
+	}
+	if n, _ := strconv.Atoi(cur); n >= seedVersion {
+		return nil
+	}
+	return db.InTx(ctx, func(tx *sql.Tx) error {
+		for _, c := range seedCategories {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
+				c.name, c.icon, c.kind); err != nil {
+				return err
+			}
+		}
+		for _, r := range seedRules {
+			var catID int64
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ?`, r.category).Scan(&catID); err != nil {
+				return err
+			}
+			for _, p := range r.patterns {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rules (field, match_type, pattern, category_id, origin)
+					VALUES ('merchant', 'contains', ?, ?, 'seed')`, p, catID); err != nil {
+					return err
+				}
+			}
+		}
+		return SetSetting(ctx, tx, "seed_version", strconv.Itoa(seedVersion))
+	})
+}

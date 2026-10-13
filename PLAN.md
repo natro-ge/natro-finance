@@ -1,0 +1,469 @@
+# Personal Finance Tracker — Plan
+
+Track spending across **TBC Bank** and **Bank of Georgia** automatically: capture transactions in real time from the phone, confirm them with statement imports, and explore everything through a **Telegram bot** and a **web dashboard**.
+
+---
+
+## 1. Goals
+
+1. **See where money goes**: categories, monthly breakdowns, top merchants, trends.
+2. **Budgets & alerts**: monthly limits per category, with warnings at 80% and 100%.
+3. **Net worth / balances**: total across both banks and all currencies (GEL/USD/EUR), tracked over time.
+4. **Subscriptions & bills**: detect recurring charges and remind before they hit.
+
+## 2. Decisions
+
+| Topic | Decision |
+|---|---|
+| Phone | Android |
+| TBC real-time source | SMS |
+| BoG real-time source | SMS (enabled). BoG app push kept as a backup source |
+| Google Wallet | Capture its notifications if they include amount/merchant (to be tested) |
+| Source of truth | Bank statement export (.xlsx), imported **weekly** |
+| Interface | Telegram bot (quick, real-time) + web dashboard (deep analysis) |
+| Hosting | Cheap VPS (~€4–5/mo), Ubuntu LTS |
+| Network | `fin.tuxa.ge` behind Cloudflare (proxied), HTTPS to the VPS. Only two things are reachable: the token-protected `/ingest` endpoint and the dashboard. **No VPN on the phone** |
+| Dashboard login | Password + 6-digit TOTP code from an authenticator app |
+| Phone app | Dashboard installable as a web app (PWA) from Phase 2. Own Kotlin app in Phase 4, built only if MacroDroid proves unreliable |
+| Language | **Go**: single binary, ~15–30 MB RAM, instant pages, trivial deploy |
+| AI categorization | Yes. Only the **merchant name** is sent (Claude Haiku 5.5), never amounts or account data |
+| Bank credentials | **Never stored or used.** No scraping of internet banking |
+
+## 3. Data sources
+
+| Source | Captures | Reliability | Role |
+|---|---|---|---|
+| TBC SMS | Card payments, ATM, some transfers, balance | High | Primary real-time (TBC) |
+| BoG SMS | Card payments, ATM, some transfers, balance | High (verify small amounts) | Primary real-time (BoG) |
+| BoG app push | Larger transactions only (small ones missing) | Medium | Backup / merchant-name enrichment |
+| Google Wallet notification | Tap-to-pay purchases (if bank shares details) | Unknown, needs testing | Backup for small purchases |
+| Statement .xlsx (both banks) | **Everything**: transfers, fees, interest, salary, final FX amounts | Complete | Source of truth, reconciliation |
+| Manual (`/add` in bot) | Cash spending | n/a | Cash tracking |
+
+## 4. Architecture
+
+```
+ ANDROID PHONE                         VPS (one Go binary)                              YOU
+ ─────────────                         ───────────────────                              ───
+ TBC SMS ─────────┐
+ BoG SMS ─────────┤  MacroDroid
+ BoG push ────────┤  HTTP POST  ──►  /ingest ──► raw_events (every message, kept forever)
+ Google Wallet ───┘  (HTTPS+token)                   │
+                                                     ▼
+ Statement .xlsx ── dashboard / bot upload ──►  parsers (per bank × source)
+                                                     ▼
+                                normalize → merge duplicates → categorize
+                                → detect own transfers → FX to GEL → gap check
+                                                     ▼
+                                                  SQLite ──► Telegram bot ──► phone
+                                                         └─► Dashboard   ──► browser (HTTPS + 2FA login)
+```
+
+Core principles:
+
+1. **Log raw first, parse second.** Every SMS/notification is stored before parsing. When a bank changes its wording, fix the parser and re-run it over history. Nothing is lost.
+2. **Real-time = pending, statement = confirmed.** Statement import confirms pending transactions, corrects final amounts (FX, holds), and adds anything the phone missed.
+3. **Balances are data.** Each SMS includes the balance, which feeds net worth and gap detection.
+4. **Every correction teaches.** Recategorizing a merchant creates a rule, so the same fix is never needed twice.
+5. **Money is stored as integers** (tetri/cents), never floats.
+
+## 5. Tech stack
+
+| Part | Choice | Notes |
+|---|---|---|
+| Language | Go | Cross-compile on Windows: `GOOS=linux go build` |
+| Database | SQLite (`modernc.org/sqlite`, pure Go), WAL mode | No CGO, so it builds on Windows for Linux. Years of data stay under ~50 MB |
+| Excel import | `github.com/xuri/excelize/v2` | Both banks' statements |
+| Telegram | `github.com/go-telegram/bot` | Long polling, outbound only, so no public port needed |
+| Dashboard | Go `html/template` + htmx + Chart.js, embedded via `embed.FS` | No separate frontend build, everything ships in one binary |
+| AI | Anthropic Go SDK, Claude Haiku 5.5 | Batched, cached per merchant |
+| FX rates | National Bank of Georgia official daily rates | Fetched once a day, stored locally |
+| Phone capture | MacroDroid (Phase 2), own Android app (Phase 4) | See section 10.1 |
+| Android app (Phase 4) | Kotlin, Room, WorkManager, WebView, BiometricPrompt, Jetpack Glance | Native only for capture; the UI reuses the web dashboard |
+| HTTPS | Cloudflare proxy + Cloudflare Origin Certificate, SSL mode "Full (strict)" | Free 15-year origin certificate, so nothing to renew. Go serves TLS itself: no Caddy/Nginx process |
+| 2FA | `github.com/pquerna/otp` (TOTP) + `golang.org/x/crypto/argon2` (password hash) | Works with any authenticator app |
+| Backups | Nightly `VACUUM INTO` snapshot, age-encrypted, uploaded to object storage (Cloudflare R2 / Backblaze B2) | Keep 30 days, test restores |
+
+## 6. Data model (SQLite)
+
+| Table | Key columns | Purpose |
+|---|---|---|
+| `accounts` | id, bank (`TBC`/`BOG`), name, iban_masked, currency, type (current/card/savings/deposit) | One row per IBAN × currency (Georgian accounts are multi-currency) |
+| `cards` | id, account_id, last4, label | Maps the card digits in an SMS to an account |
+| `raw_events` | id, client_event_id (unique, makes retries safe), received_at, source, sender_or_package, body, parse_status, parser_version, error, transaction_id | Immutable log of every incoming message / statement row |
+| `transactions` | id, account_id, occurred_at, posted_at, amount_minor (signed), currency, amount_gel_minor, fx_rate, type, merchant_raw, merchant_id, category_id, status, is_internal_transfer, transfer_pair_id, sources (bitmask), statement_ref, note | The ledger |
+| `merchants` | id, normalized_name, category_id, ai_suggested_category_id, confirmed | Merchant cache, so AI is asked once per merchant |
+| `categories` | id, name, parent_id, icon, kind (expense/income/transfer) | |
+| `rules` | id, field, match_type (contains/regex/equals), pattern, category_id, priority, origin (seed/user/bot/ai) | Categorization rules |
+| `budgets` | id, category_id, monthly_limit_gel_minor, alert_at (e.g. 80,100) | |
+| `balance_snapshots` | account_id, at, balance_minor, source | From SMS and statement closing balances |
+| `fx_rates` | date, currency, rate_to_gel | NBG official |
+| `recurring` | id, merchant_id, typical_amount, currency, period_days, last_seen, next_expected, status (candidate/confirmed/dismissed) | Subscriptions & bills |
+| `alerts_sent` | kind, key, sent_at | Avoid duplicate alerts |
+| `devices` | id, name, upload_public_key, login_public_key, created_at, last_seen, revoked_at | Paired phones (Phase 4 app) |
+
+**Transaction `type`**: purchase, atm_withdrawal, transfer_in, transfer_out, fx_exchange, fee, interest, refund, salary, other.
+**Transaction `status`**: pending (real-time only), confirmed (matched to statement), missing (placeholder from gap detection / Wallet without amount), declined, not_in_statement (pending > 10 days with no statement match).
+
+## 7. Processing rules
+
+### 7.1 Parsing
+- One parser per **bank × source**: `tbc_sms`, `bog_sms`, `bog_push`, `gwallet`, `tbc_xlsx`, `bog_xlsx`.
+- Each parser is covered by **golden tests** built from real (masked) samples in `testdata/`.
+- A message that fails to parse goes to `raw_events` with `parse_status=failed`, and the bot alerts you ("TBC SMS format changed?").
+- OTP codes, marketing, and login alerts are recognized and marked `ignored`.
+- Card numbers and IBANs are masked **at ingest**.
+
+### 7.2 Merging duplicates (real-time sources)
+One purchase can produce a BoG SMS + BoG push + Google Wallet notification. Merge when:
+- same amount and currency, **and**
+- |Δtime| ≤ 5 min, **and**
+- same card/account (when the source reveals it).
+
+Keep the best merchant name, and record all sources in the `sources` bitmask.
+
+### 7.3 Statement reconciliation
+For each statement row, find a pending transaction with:
+- the same account,
+- the same amount (or the same original-currency amount for foreign purchases; otherwise GEL within ±3%),
+- a date within ±3 days,
+- and a similar merchant.
+
+Then:
+- **Matched:** update to the statement's final amount/date, set `status=confirmed`.
+- **Unmatched statement row:** create a new confirmed transaction (fees, transfers, interest, missed payments).
+- **Pending > 10 days without a match:** mark `not_in_statement` (likely a reversed hold) and exclude it from totals.
+
+### 7.4 Gap detection (balance check)
+SMS include the balance after each transaction. For consecutive SMS on the same account:
+`expected = previous_balance + amount`. If `|expected − reported| > 0.01`:
+- create a `missing` placeholder for the difference,
+- the bot asks: "−3.40 ₾ unaccounted on BoG between 12:10 and 15:45. What was it?"
+- the weekly statement import replaces it with the real transaction.
+
+Caveat: SMS balance is usually the *available* balance (it includes holds), so compare only consecutive SMS. Treat this as a hint, not truth.
+
+### 7.5 Own-transfer detection
+Mark both sides as `is_internal_transfer` (excluded from income/expense) when:
+- an outgoing transfer from your account A matches an incoming transfer to your account B,
+- with the same amount (or the FX-converted equivalent),
+- within ±2 days.
+
+Currency exchanges between your own sub-accounts (GEL ↔ USD) count as internal too.
+
+### 7.6 Categorization pipeline
+1. **Normalize merchant**: uppercase, strip terminal IDs, digits, city/country suffixes, and legal prefixes (`LTD`, `შპს`). Example: `NIKORA 123 TBILISI GE` becomes `NIKORA`.
+2. **User rules** (highest priority), then **seed rules**.
+3. **Merchant cache** (already known merchant).
+4. **AI suggestion** (Claude Haiku 5.5): send only the normalized merchant name and the category list, get back `{category, confidence}`. It's stored as a *suggestion*, and the bot asks you to confirm. Confirming creates a rule.
+5. Fallback: `Uncategorized`.
+
+**Seed categories:** Groceries, Restaurants & Cafés, Food delivery, Taxi, Fuel, Public transport, Utilities, Mobile & Internet, Rent, Health & Pharmacy, Shopping, Entertainment, Subscriptions, Travel, Education, Gifts, Fees & Interest, Cash withdrawals, Transfers (internal), Income: Salary, Income: Other.
+
+**Seed rules (examples):**
+
+| Merchant contains | Category |
+|---|---|
+| GLOVO, WOLT | Food delivery |
+| BOLT, YANDEX | Taxi |
+| NIKORA, CARREFOUR, SPAR, FRESCO, AGROHUB, GOODWILL, ORI NABIJI | Groceries |
+| AVERSI, PSP, GPC, PHARMADEPOT | Health & Pharmacy |
+| MAGTI, SILKNET, CELLFIE | Mobile & Internet |
+| TELASI, GWP, TBILISI ENERGY | Utilities |
+| GULF, ROMPETROL, SOCAR, LUKOIL, WISSOL | Fuel |
+| NETFLIX, SPOTIFY, APPLE.COM, GOOGLE | Subscriptions |
+
+### 7.7 Subscriptions detection
+A **candidate** is a merchant with ≥ 2–3 charges that have:
+- a similar amount (±10%),
+- a regular interval (weekly / monthly / yearly, ±3 days).
+
+You confirm or dismiss each candidate. Confirmed ones get a "next expected" date and a reminder 2 days before.
+
+### 7.8 Net worth
+- Latest balance per account × currency (SMS snapshot or statement closing balance).
+- Converted to GEL with the NBG rate for that date.
+- A daily series feeds the trend chart.
+
+## 8. Telegram bot
+
+**Security:** the bot replies only to your Telegram user ID. Amount/merchant detail level is configurable, since Telegram chats are not end-to-end encrypted.
+
+**Real-time messages**
+
+```
+🛒 −34.50 ₾ · NIKORA · TBC •1234
+→ Groceries
+[Change category] [Add note] [Ignore]
+```
+- AI-suggested category: `🤖 Groceries?` with buttons `[✓ Confirm] [Change]`.
+- Missing amount (Google Wallet without amount / balance gap): "You paid at 14:32 — how much?" Reply `3.5` to log it.
+- Budget alerts: "Food delivery: 82% of 300 ₾ used, 11 days left."
+- Parser failure / source silence: "No BoG SMS for 3 days — is capture working?"
+
+**Commands**
+
+| Command | Action |
+|---|---|
+| `/today`, `/week`, `/month [category]` | Spending summary |
+| `/budget` | Progress per category |
+| `/balance` | Balances per account + net worth in GEL |
+| `/subs` | Subscriptions + next charges |
+| `/add 15 taxi` | Log a cash expense |
+| `/undo` | Revert last change |
+| *(send .xlsx file)* | Import a bank statement directly from the phone |
+
+**Scheduled**
+
+| When | Message |
+|---|---|
+| Sunday 20:00 | Weekly summary + reminder to import statements |
+| 1st of the month | Monthly report |
+| 2 days before renewal | Subscription reminder |
+
+## 9. Dashboard (HTTPS + password + 2FA)
+
+Works from any browser, on PC or phone, at `https://fin.tuxa.ge`.
+
+**Installable on the phone (PWA):** Chrome → "Add to Home screen" gives an app icon that opens the dashboard full screen. The session lasts 30 days, so it opens in one tap. Needs only a web manifest, an icon, and a tiny service worker. It does **not** cache financial data offline.
+
+**Login (2FA)**
+- Password (stored as an Argon2id hash) + 6-digit TOTP code from your authenticator app.
+- First run: a one-time setup page shows a QR code to scan, plus 10 recovery codes. Store them offline; they're the way back in if you lose the phone.
+- 15-minute lockout after 5 failed attempts.
+- Session cookie: `Secure`, `HttpOnly`, `SameSite=Strict`, valid 30 days.
+- Every dashboard page sends `Cache-Control: no-store`, so neither Cloudflare nor the browser caches financial data.
+
+| Page | Contents |
+|---|---|
+| **Overview** | This month vs last month, budget bars, net worth + trend, top categories, latest transactions |
+| **Transactions** | Filters (date/account/category/source/status), search, inline edit, bulk recategorize |
+| **Trends** | 12-month stacked bars by category, category drill-down, top merchants |
+| **Budgets** | Set limits, progress, history |
+| **Net worth** | Balances per account/currency, GEL total, history chart |
+| **Subscriptions** | Detected recurring charges, next dates, monthly total, confirm/dismiss |
+| **Import** | Upload .xlsx, preview, result (matched / new / conflicts) |
+| **Rules & merchants** | Manage rules, review AI suggestions |
+| **Health** | Failed parses, last message per source, gap placeholders awaiting answers |
+
+## 10. Android capture (MacroDroid)
+
+Two macros, so it fits the free tier:
+
+1. **SMS macro**
+   - Trigger: SMS received from the TBC sender **or** the BoG sender.
+   - Action: HTTP POST to `https://fin.tuxa.ge/ingest`.
+   - Body: `{type:"sms", sender, body, received_at}`, with header `X-Token: <secret>`.
+2. **Notification macro**
+   - Trigger: notification from the **Bank of Georgia** app **or** **Google Wallet**.
+   - Action: same POST with `{type:"notification", package, title, text, received_at}`.
+
+The server decides the exact source from the sender/package.
+
+**Apps to install on the phone:** MacroDroid (Google Play) and Telegram. Nothing else, no VPN. MacroDroid only wakes up when an SMS or notification arrives, so its battery use is negligible.
+
+Phone settings:
+- Exclude MacroDroid from battery optimization.
+- Turn on Notification history (Settings → Notifications), which is useful for collecting samples and for debugging.
+
+If a POST fails (offline, phone restarted), gap detection and the weekly statement import catch it. If that happens often, Phase 4 replaces MacroDroid with an own app that never loses messages (section 10.1).
+
+### 10.1 Own Android app (Phase 4)
+
+A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a fingerprint. It's built only if MacroDroid proves unreliable (see "Start when" in the roadmap).
+
+**What it does**
+
+| Part | How |
+|---|---|
+| SMS capture | `BroadcastReceiver` for incoming SMS, filtered on the phone to the TBC/BoG senders. OTPs and personal SMS never leave the phone |
+| Notification capture | `NotificationListenerService`, filtered to the Bank of Georgia and Google Wallet apps |
+| Outbox | Every captured message is saved to a local database (Room) first. A background job (WorkManager) uploads it and retries until the server confirms. Nothing is lost while offline |
+| Inbox catch-up | On app start and after reboot, it scans the SMS inbox for bank messages newer than the last one sent. This recovers anything missed while the app was killed (SMS only; missed notifications can't be recovered) |
+| Dashboard | Full-screen WebView of `fin.tuxa.ge`, unlocked with a fingerprint. The dashboard isn't rebuilt natively, so there's one UI to maintain |
+| Widget | Home-screen widget (Jetpack Glance): month spend, budget left for top categories, "last capture 2 h ago ✅" |
+| Quick add | Quick Settings tile / shortcut to log a cash expense |
+| History import | One-time upload of past bank SMS from the inbox. Adds balance history; the transactions themselves already come from statements |
+
+**Pairing & security**
+- Pair once: the dashboard shows a QR code, and the app scans it to register itself.
+- The app creates two key pairs in the Android Keystore (hardware-backed; private keys never leave the phone):
+  - an **upload key**, usable in the background, that signs every upload with a timestamp + nonce, so a captured request can't be replayed,
+  - a **login key**, usable only after a fingerprint check (BiometricPrompt), that signs a server challenge. The server then opens a dashboard session inside the WebView. The phone is the second factor, so there's no TOTP typing in the app. TOTP stays for browsers.
+- Lost phone: revoke it on the dashboard's Devices page, and both keys stop working.
+
+**Distribution**
+- Not on Google Play (Play restricts apps that read SMS). Install the APK from Android Studio / ADB over USB.
+- After installing: App info → ⋮ → **Allow restricted settings**, then grant notification access. Android 13+ requires this for apps installed outside Play.
+- Play Protect may warn about an unknown app that reads SMS. That's expected for a self-built app.
+- Keep an eye on Google's developer verification for apps installed outside Play (rolling out from 2026, global in 2027). Installing over ADB onto your own phone is expected to keep working.
+- Exclude the app from battery optimization.
+
+**Server-side groundwork (built in Phase 2, so the app plugs in later without server changes)**
+- `POST /ingest/batch`: many events per request, each with a `client_event_id`, so retries never create duplicates.
+- Device registry: the `devices` table, a QR pairing endpoint, and a Devices page in the dashboard.
+- Signed-request verification next to the MacroDroid token.
+- `GET /api/summary`: small JSON for the widget (month spend, budgets, last capture time).
+
+## 11. Security & privacy
+
+- No bank passwords anywhere. No internet-banking scraping.
+- **Hidden server:** the VPS IP stays behind Cloudflare. The firewall accepts HTTPS **only from Cloudflare's IP ranges**, so scanners hitting the raw IP get nothing. SSH is key-only.
+- Every path except `/ingest` and the dashboard returns 404.
+- `/ingest`: long random secret token in a header, POST only, request size limit, rate limit. Requests without a valid token get a plain 404.
+- Dashboard: password + TOTP 2FA (see section 9).
+- The app takes the visitor's real IP from Cloudflare's `CF-Connecting-IP` header (for lockouts and rate limits). That's safe only because the firewall admits Cloudflare alone.
+- Trade-off: Cloudflare decrypts traffic at its edge (that's how proxying works), so it can technically see requests. The alternative is DNS-only mode + Let's Encrypt: encryption end to end, but the VPS IP is public.
+- Telegram bot uses long polling (outbound only), so it needs no open port. It replies only to your user ID.
+- Card numbers / IBANs masked at ingest.
+- AI receives **only normalized merchant names**.
+- Secrets in an env file (`chmod 600`), never in the repo.
+- Backups encrypted (age) before leaving the server.
+
+## 12. Deployment
+
+- **VPS:** smallest plan from Hetzner or similar, Ubuntu LTS. The app needs < 50 MB RAM.
+- **Firewall (ufw):** allow 443 only from Cloudflare's published IP ranges, plus SSH (key-only, password login disabled). Everything else closed. A small script refreshes the Cloudflare ranges monthly.
+- **Build & deploy** (`deploy.ps1` on Windows): `GOOS=linux GOARCH=amd64 go build` → `scp` → `systemctl restart finance`.
+- **systemd:** run as an unprivileged user with `Restart=always`.
+- **Backups:** nightly encrypted snapshot to object storage. Keep 30 days. Do a restore test once per phase.
+- **Monitoring:**
+  - bot alerts on parser failures and source silence,
+  - optional external uptime ping (e.g. healthchecks.io).
+
+### 12.1 Cloudflare setup (`tuxa.ge`)
+
+DNS for `tuxa.ge` is already on Cloudflare, so nothing changes at proservice.ge.
+
+1. **DNS:** `A` record `fin` pointing to the VPS IP, proxy status **Proxied** (orange cloud).
+2. **SSL/TLS → Overview:** encryption mode **Full (strict)**.
+3. **SSL/TLS → Origin Server:** create an Origin Certificate for `fin.tuxa.ge` (15 years). Save it on the VPS as `/etc/finance/origin.pem` + `/etc/finance/origin.key` (`chmod 600`).
+4. **SSL/TLS → Edge Certificates:** turn on Always Use HTTPS and set minimum TLS to 1.2.
+5. **Security → Bots:** keep **Bot Fight Mode off**. It can challenge MacroDroid's requests (they don't come from a browser), and the POSTs would silently fail.
+6. **Security → WAF custom rules (free):**
+   - block `/ingest` requests that aren't `POST`,
+   - optional: block countries other than Georgia (turn it off when travelling).
+7. **Rate limiting** (the free plan includes one basic rule): limit `/login` to ~10 requests per 10 s per IP.
+8. **Test:** send a test POST from MacroDroid and confirm it shows up on the dashboard's Health page.
+
+## 13. Project layout
+
+```
+finance/
+  cmd/server/main.go
+  internal/
+    store/        schema, migrations, queries
+    ingest/       /ingest webhook, raw_events
+    parse/        tbc_sms.go, bog_sms.go, bog_push.go, gwallet.go, tbc_xlsx.go, bog_xlsx.go
+    ledger/       merge, reconciliation, own-transfer & gap detection
+    categorize/   normalization, rules engine, AI suggestions
+    recurring/    subscription detection
+    fx/           NBG rates
+    bot/          commands, notifications, inline buttons, scheduler
+    web/          handlers, templates/, static/ (embedded)
+  testdata/       masked SMS / notification / statement samples
+  deploy/         systemd unit, backup script, deploy.ps1
+  android/        Kotlin app (Phase 4)
+  PLAN.md
+```
+
+## 14. Roadmap
+
+### Phase 0: Preparation (you)
+- [x] Enable BoG SMS notifications
+- [ ] **Verify** a small Google Wallet payment (~1 GEL) produces a BoG SMS. Check for a minimum-amount setting and set it to 0
+- [ ] **Test** Google Wallet notifications: is the amount/merchant shown for the BoG card? For the TBC card?
+- [ ] Enable Android Notification history
+- [ ] Collect ~10 samples each of **TBC SMS** and **BoG SMS**, plus a few BoG push / Google Wallet notifications. Cover:
+  - [ ] card purchase in GEL
+  - [ ] card purchase in USD/EUR
+  - [ ] ATM withdrawal
+  - [ ] incoming transfer
+  - [ ] outgoing transfer
+  - [ ] refund
+  - [ ] declined payment
+- [ ] Export 2–3 months of statements (.xlsx) from both banks
+- [ ] Mask card numbers, IBANs, and people's names (keep amounts, merchants, dates, exact wording)
+- [ ] Choose the project folder; install Go and Git
+
+### Phase 1: Foundation (runs locally on Windows)
+- [ ] Go module, SQLite schema + migrations
+- [ ] TBC and BoG statement importers (+ golden tests)
+- [ ] Merchant normalization, seed categories and rules
+- [ ] Own-transfer detection
+- [ ] Dashboard v1: Overview, Transactions (edit), Trends, Import
+
+**Done when:** 3 months of history are imported, ≥ 90% are auto-categorized after rule tweaks, and internal transfers are excluded.
+
+### Phase 2: Real time
+- [ ] VPS: firewall (443 from Cloudflare only), systemd, deploy script, encrypted nightly backups
+- [ ] Cloudflare: `fin.tuxa.ge` record, Full (strict), origin certificate, Bot Fight Mode off, WAF + rate-limit rules (section 12.1)
+- [ ] Dashboard login: password + TOTP 2FA, recovery codes
+- [ ] `/ingest` endpoint + `raw_events`
+- [ ] Parsers: TBC SMS, BoG SMS (+ BoG push, Google Wallet if useful) with golden tests
+- [ ] Multi-source merge
+- [ ] MacroDroid macros
+- [ ] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
+- [ ] Statement reconciliation (pending → confirmed)
+- [ ] AI category suggestions + confirm flow
+- [ ] Parser-failure and source-silence alerts
+- [ ] Dashboard as an installable web app (PWA): manifest, icon, service worker
+- [ ] App-ready groundwork: `/ingest/batch` with client event IDs, `devices` table + QR pairing, signed requests, `/api/summary` (section 10.1)
+
+**Done when:**
+- a card payment appears in Telegram within ~10 seconds,
+- after the weekly import every pending transaction is confirmed or flagged.
+
+### Phase 3: Insights
+- [ ] NBG FX rates, GEL conversion everywhere
+- [ ] Balance snapshots, net worth page, `/balance`
+- [ ] Gap detection + missing-amount prompts
+- [ ] Budgets + 80/100% alerts, `/budget`
+- [ ] Subscription detection, reminders, page, `/subs`
+- [ ] Weekly and monthly summaries
+
+### Phase 4: Own Android app (optional)
+
+**Start when** MacroDroid has run for 1–2 months and the Health page shows lost captures: source-silence alerts, frequent gap placeholders, or card payments that only appear after the statement import. If none of that happens, skip this phase.
+
+- [ ] Android Studio project (Kotlin), package `ge.tuxa.finance`
+- [ ] SMS receiver + notification listener, with sender/app filtering on the phone
+- [ ] Outbox (Room) + upload worker (WorkManager, retry with backoff)
+- [ ] SMS inbox catch-up on app start and after reboot
+- [ ] QR pairing, Keystore keys, signed uploads
+- [ ] Dashboard WebView with fingerprint login
+- [ ] Home-screen widget + cash quick-add tile
+- [ ] One-time history import from the SMS inbox
+- [ ] Run alongside MacroDroid for 2 weeks and compare captures on the Health page
+
+**Done when:**
+- for two weeks, every card payment in the statement was already captured in real time,
+- MacroDroid is uninstalled.
+
+### Phase 5: Extras (optional)
+- [ ] Monthly report (HTML/PDF)
+- [ ] Cash wallet tracking
+- [ ] Split transactions, tags, savings goals
+- [ ] Year-over-year comparisons
+
+## 15. Risks & mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Bank changes SMS/notification wording | Raw log + golden tests + failure alert. Fix the parser and reprocess history |
+| Small BoG payments not covered by SMS | Verify in Phase 0. Google Wallet notifications + gap detection + weekly import |
+| Android kills MacroDroid in background | Battery exclusions + "source silence" alert |
+| Foreign-currency purchases: hold ≠ final amount | Statement reconciliation updates to the final GEL amount |
+| SMS shows *available* balance (holds included) | Gap detection only between consecutive SMS, treated as a hint |
+| Reversed holds never posted | `not_in_statement` status after 10 days, excluded from totals |
+| VPS loss | Encrypted nightly off-site backups + restore tests |
+| Public endpoints get probed or attacked | VPS IP hidden behind Cloudflare, firewall admits Cloudflare only, token-protected `/ingest` that answers 404 otherwise, 2FA dashboard, rate limits |
+| Cloudflare bot protection blocks MacroDroid | Bot Fight Mode off, end-to-end test in Phase 2, source-silence alert |
+| Installing apps outside Play gets harder (Play Protect, restricted settings, Google developer verification) | The Phase 4 app is optional; MacroDroid + PWA keep working without it. ADB install onto your own phone |
+
+## 16. Open questions
+
+- [ ] Subdomain name: `fin.tuxa.ge` by default, easy to change
+- [ ] SMS language (Georgian or English)? Parsers will be built from your samples either way
+- [ ] Monthly budget amounts per category (can be set after Phase 1 shows real averages)
+- [ ] Telegram detail level: full (amount + merchant) or minimal (amount + category)
