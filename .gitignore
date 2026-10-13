@@ -24,3 +24,5 @@ testdata/samples/*
 .idea/
 Thumbs.db
 .DS_Store
+/finance.exe~
+*.exe~
