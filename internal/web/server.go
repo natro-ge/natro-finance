@@ -46,6 +46,9 @@ type Server struct {
 	TrustCloudflare bool
 	// Ingest, when set, serves the phone-capture endpoints.
 	Ingest http.Handler
+	// BotOn is shown on the Health page; OnRetry wakes the message processor.
+	BotOn   bool
+	OnRetry func()
 
 	pages map[string]*template.Template
 
@@ -261,6 +264,9 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("POST /settings/recovery", s.recoveryRegenerate)
 	mux.HandleFunc("POST /settings/logout-all", s.logoutAll)
 	mux.HandleFunc("GET /{$}", s.overview)
+	mux.HandleFunc("GET /health", s.health)
+	mux.HandleFunc("POST /health/retry", s.healthRetry)
+	mux.HandleFunc("GET /api/summary", s.apiSummary)
 	mux.HandleFunc("GET /transactions", s.transactions)
 	mux.HandleFunc("GET /transactions/{id}/row", s.txRow)
 	mux.HandleFunc("GET /transactions/{id}/edit", s.txEdit)

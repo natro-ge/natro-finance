@@ -89,7 +89,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/ingest":
 		var p Payload
-		if err := decode(w, r, maxSingle, &p); err != nil {
+		if ct := r.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/x-www-form-urlencoded") || strings.HasPrefix(ct, "multipart/form-data") {
+			r.Body = http.MaxBytesReader(w, r.Body, maxSingle)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+			p = Payload{ClientEventID: r.PostForm.Get("client_event_id"), Type: r.PostForm.Get("type"),
+				Sender: r.PostForm.Get("sender"), Package: r.PostForm.Get("package"), Title: r.PostForm.Get("title"),
+				Text: r.PostForm.Get("text"), Body: r.PostForm.Get("body"), ReceivedAt: r.PostForm.Get("received_at")}
+		} else if err := decode(w, r, maxSingle, &p); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -140,9 +149,34 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
 		return errors.New("body too large or unreadable")
 	}
 	if err := json.Unmarshal(body, v); err != nil {
-		return errors.New("body must be JSON")
+		// MacroDroid pastes message text into the JSON template unescaped, so
+		// a multi-line SMS arrives with raw newlines inside strings.
+		if err2 := json.Unmarshal(escapeControlChars(body), v); err2 != nil {
+			return errors.New("body must be JSON")
+		}
 	}
 	return nil
+}
+
+// escapeControlChars escapes raw newlines/tabs/CRs and other control
+// characters, which JSON forbids inside strings.
+func escapeControlChars(b []byte) []byte {
+	var out []byte
+	for _, c := range b {
+		switch {
+		case c == '\n':
+			out = append(out, '\\', 'n')
+		case c == '\r':
+			out = append(out, '\\', 'r')
+		case c == '\t':
+			out = append(out, '\\', 't')
+		case c < 0x20:
+			out = append(out, ' ')
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func (h *Handler) allow(ip string) bool {

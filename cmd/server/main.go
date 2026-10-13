@@ -196,12 +196,14 @@ func serve(ctx context.Context, args []string) error {
 		sched := &bot.Scheduler{Core: core, Send: b.SendText}
 		proc.OnTransaction = b.NotifyTransaction
 		proc.OnFailure = sched.ParseFailure
+		srv.BotOn = true
 		go b.Start(ctx)
 		go sched.Run(ctx)
 		log.Printf("telegram bot on (answers user %d only)", uid)
 	} else {
 		log.Printf("telegram bot off (set TELEGRAM_BOT_TOKEN and TELEGRAM_USER_ID)")
 	}
+	srv.OnRetry = proc.Notify
 	go proc.Run(ctx)
 
 	allowed := []string{"localhost", "127.0.0.1", "::1"}

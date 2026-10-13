@@ -1,0 +1,63 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Health</h1>
+  {{if .Failed}}<form method="post" action="/health/retry"><button type="submit" class="ghost">Read failed messages again</button></form>{{end}}
+</div>
+
+<section class="tiles">
+  <div class="tile"><div class="tile-label">Phone capture</div><div class="tile-value">{{if .IngestOn}}On{{else}}Off{{end}}</div>
+    <div class="tile-delta muted">{{if .IngestOn}}/ingest accepts messages{{else}}set FINANCE_INGEST_TOKEN{{end}}</div></div>
+  <div class="tile"><div class="tile-label">Telegram bot</div><div class="tile-value">{{if .BotOn}}On{{else}}Off{{end}}</div>
+    <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}sends every payment{{end}}</div></div>
+  <div class="tile"><div class="tile-label">Last TBC import</div><div class="tile-value small-value">{{with index .LastImports "TBC"}}{{dateLong .}}{{else}}never{{end}}</div></div>
+  <div class="tile"><div class="tile-label">Last BoG import</div><div class="tile-value small-value">{{with index .LastImports "BOG"}}{{dateLong .}}{{else}}never{{end}}</div></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Sources</h2><small class="muted">counts for the last 7 days</small></div>
+  <table class="simple">
+    <thead><tr><th>Source</th><th>Last message</th><th class="num">Parsed</th><th class="num">Failed</th><th class="num">Waiting for a parser</th><th class="num">Ignored</th></tr></thead>
+    <tbody>
+    {{range .Sources}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td>{{if .Last}}{{dateLong .Last}} {{clock .Last}}{{else}}<span class="muted">never</span>{{end}}</td>
+        <td class="num">{{.Parsed}}</td>
+        <td class="num">{{if .Failed}}<strong class="worse">{{.Failed}}</strong>{{else}}0{{end}}</td>
+        <td class="num">{{.Pending}}</td>
+        <td class="num muted">{{.Ignored}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <p class="muted small">“Ignored” are one-time codes, notices and messages from senders that aren't your banks: their text is never stored.</p>
+</section>
+
+{{if .Failed}}
+<section class="card">
+  <div class="card-head"><h2>Messages that couldn't be read</h2></div>
+  <table class="simple">
+    <tbody>
+    {{range .Failed}}
+      <tr><td class="muted">#{{.ID}}<br>{{dateLong .ReceivedAt}} {{clock .ReceivedAt}}</td><td><small>{{.Source}}</small></td>
+        <td><code class="wrap">{{.Body}}</code><br><small class="worse">{{.Error}}</small></td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+
+{{if .Missing}}
+<section class="card">
+  <div class="card-head"><h2>Waiting for an amount</h2><small class="muted">payments seen without an amount</small></div>
+  <table class="tx"><tbody>{{range .Missing}}<tr><td class="when">{{date .OccurredAt}} {{clock .OccurredAt}}</td><td class="what"><strong>{{.MerchantName}}</strong><small class="muted">{{.AccountLabel}}</small></td></tr>{{end}}</tbody></table>
+</section>
+{{end}}
+
+{{if .OldPending}}
+<section class="card">
+  <div class="card-head"><h2>Not confirmed by a statement after a week</h2><small class="muted">import the latest statements</small></div>
+  <table class="tx"><tbody>{{range .OldPending}}<tr><td class="when">{{date .OccurredAt}}</td><td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else}}{{.Counterparty}}{{end}}</strong></td><td class="num">{{template "amount" .}}</td></tr>{{end}}</tbody></table>
+</section>
+{{end}}
+{{end}}

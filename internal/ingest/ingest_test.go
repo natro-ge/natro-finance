@@ -119,6 +119,32 @@ func TestIngestStoreAndFilter(t *testing.T) {
 	}
 }
 
+func TestLenientBodies(t *testing.T) {
+	db, h, _ := setup(t)
+	// Raw newline inside a JSON string, as MacroDroid sends a multi-line SMS.
+	raw := "{\"type\":\"sms\",\"sender\":\"BOG\",\"body\":\"Payment 8.40 GEL\nSPAR\nBalance 100 GEL\"}"
+	var res Result
+	json.Unmarshal(post(h, "/ingest", token, raw).Body.Bytes(), &res)
+	if res.Status != "stored" {
+		t.Fatalf("multi-line JSON = %+v", res)
+	}
+	var body string
+	db.QueryRow(`SELECT body FROM raw_events WHERE id = ?`, res.ID).Scan(&body)
+	if body != "Payment 8.40 GEL\nSPAR\nBalance 100 GEL" {
+		t.Errorf("body = %q", body)
+	}
+	// Form-encoded.
+	r := httptest.NewRequest("POST", "/ingest", strings.NewReader("type=sms&sender=TBC&body=12.00+GEL+NIKORA"))
+	r.Header.Set("X-Token", token)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	json.Unmarshal(rec.Body.Bytes(), &res)
+	if res.Status != "stored" {
+		t.Errorf("form = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	_, h, _ := setup(t)
 	for i := 0; i < ratePerMin; i++ {

@@ -25,6 +25,7 @@
     <a href="/trends" {{if eq .Active "trends"}}aria-current="page"{{end}}>Trends</a>
     <a href="/import" {{if eq .Active "import"}}aria-current="page"{{end}}>Import</a>
     <a href="/rules" {{if eq .Active "rules"}}aria-current="page"{{end}}>Rules</a>
+    <a href="/health" {{if eq .Active "health"}}aria-current="page"{{end}}>Health</a>
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
   </nav>
   {{if .ShowLogout}}<form class="logout" method="post" action="/logout"><button type="submit" class="ghost">Log out</button></form>{{end}}

@@ -203,6 +203,9 @@ body.bare main { max-width: 460px; padding-top: 8vh; }
 .topbar .logout { margin-left: auto; }
 .topbar .logout button { padding: 5px 10px; font-size: 0.85rem; }
 
+.tile-value.small-value { font-size: 1.05rem; padding-top: 6px; }
+code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block; max-width: 100%; }
+
 /* Charts */
 .chart-box { position: relative; height: 340px; }
 .table-view { margin-top: 12px; }

@@ -70,6 +70,8 @@ func TestPagesRender(t *testing.T) {
 		"/settings":                   "GE••TB••••0008",
 		"/transactions/1/edit":        "Use this category for every transaction",
 		"/transactions/1/row":         "tx-1",
+		"/health":                     "Sources",
+		"/api/summary":                "spent_minor",
 	}
 	for path, want := range pages {
 		rec := do(t, h, "GET", path, nil, "")
