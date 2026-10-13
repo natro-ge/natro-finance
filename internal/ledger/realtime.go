@@ -1,0 +1,269 @@
+package ledger
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"tuxa.ge/finance/internal/categorize"
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+)
+
+// Merge window for the same purchase seen by several sources (PLAN.md 7.2).
+const (
+	mergeWindow       = 5 * time.Minute
+	walletMatchWindow = 3 * time.Minute
+)
+
+// SourceBit maps a raw_events source to the transactions.sources bitmask.
+func SourceBit(source string) int {
+	switch source {
+	case "tbc_sms":
+		return store.SourceTBCSMS
+	case "bog_sms":
+		return store.SourceBOGSMS
+	case "bog_push":
+		return store.SourceBOGPush
+	case "gwallet":
+		return store.SourceGWallet
+	case "manual":
+		return store.SourceManual
+	}
+	return 0
+}
+
+func sourceBank(source string) string {
+	switch {
+	case strings.HasPrefix(source, "tbc_"):
+		return "TBC"
+	case strings.HasPrefix(source, "bog_"):
+		return "BOG"
+	}
+	return ""
+}
+
+// ErrUnknownAccount means a message couldn't be tied to an account (e.g. a
+// card that no statement has shown yet).
+var ErrUnknownAccount = errors.New("can't tell which account this is")
+
+// RealtimeResult says what AddRealtime did.
+type RealtimeResult struct {
+	TxID    int64
+	Created bool // false: merged into an existing transaction
+}
+
+// AddRealtime records an event from an SMS / notification: merged into the
+// same purchase from another source, or a new pending transaction.
+func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeResult, error) {
+	var res RealtimeResult
+	err := db.InTx(ctx, func(tx *sql.Tx) error {
+		eng, err := categorize.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		accID, err := resolveAccount(ctx, tx, ev)
+		if err != nil {
+			return err
+		}
+		bit := SourceBit(ev.Source)
+
+		if id, err := findSameEvent(ctx, tx, accID, ev, bit); err != nil {
+			return err
+		} else if id != 0 {
+			res.TxID = id
+			_, err := tx.ExecContext(ctx, `UPDATE transactions SET sources = sources | ?,
+				merchant_raw = CASE WHEN merchant_raw = '' THEN ? ELSE merchant_raw END,
+				card_last4 = CASE WHEN card_last4 = '' THEN ? ELSE card_last4 END,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
+				bit, ev.Merchant, ev.CardLast4, id)
+			if err != nil {
+				return err
+			}
+			return recordBalance(ctx, tx, accID, ev)
+		}
+		if ev.Amount != 0 && !ev.Declined {
+			if id, err := findPlaceholder(ctx, tx, accID, ev, bit); err != nil {
+				return err
+			} else if id != 0 {
+				res.TxID = id
+				var gel any
+				if firstNonEmpty(ev.Currency, "GEL") == "GEL" {
+					gel = ev.Amount
+				}
+				_, err := tx.ExecContext(ctx, `UPDATE transactions SET amount_minor = ?, currency = ?, amount_gel_minor = ?,
+					status = 'pending', sources = sources | ?, type = ?,
+					merchant_raw = CASE WHEN merchant_raw = '' THEN ? ELSE merchant_raw END,
+					updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
+					ev.Amount, firstNonEmpty(ev.Currency, "GEL"), gel, bit, firstNonEmpty(ev.Type, store.TypePurchase), ev.Merchant, id)
+				if err != nil {
+					return err
+				}
+				return recordBalance(ctx, tx, accID, ev)
+			}
+		}
+
+		t := store.Transaction{
+			AccountID:    accID,
+			OccurredAt:   store.FormatTime(ev.At),
+			AmountMinor:  ev.Amount,
+			Currency:     ev.Currency,
+			Type:         ev.Type,
+			MerchantRaw:  ev.Merchant,
+			Counterparty: ev.Counterparty,
+			CardLast4:    ev.CardLast4,
+			Status:       store.StatusPending,
+			Sources:      bit,
+		}
+		switch {
+		case ev.Declined:
+			t.Status = store.StatusDeclined
+		case ev.Amount == 0:
+			t.Status = store.StatusMissing // e.g. a Google Wallet tap without an amount
+		}
+		if t.Type == "" {
+			t.Type = store.TypePurchase
+		}
+		if t.Currency == "" {
+			t.Currency = "GEL"
+		}
+		if t.Currency == "GEL" {
+			t.AmountGELMinor = sql.NullInt64{Int64: t.AmountMinor, Valid: true}
+			t.FXRate = sql.NullFloat64{Float64: 1, Valid: true}
+		}
+		if err := applyCategory(ctx, tx, eng, &t); err != nil {
+			return err
+		}
+		if err := store.InsertTransaction(ctx, tx, &t); err != nil {
+			return err
+		}
+		res.TxID, res.Created = t.ID, true
+		return recordBalance(ctx, tx, accID, ev)
+	})
+	return res, err
+}
+
+// resolveAccount finds the account a message is about: the IBAN it names,
+// else the card's account (cards are learned from statements), else the
+// bank's only account in that currency.
+func resolveAccount(ctx context.Context, q store.Querier, ev *parse.Event) (int64, error) {
+	bank := sourceBank(ev.Source)
+	if ev.AccountIBAN != "" {
+		var id int64
+		err := q.QueryRowContext(ctx, `SELECT id FROM accounts WHERE iban_masked = ? AND (? = '' OR bank = ?)
+			ORDER BY currency = ? DESC LIMIT 1`, ev.AccountIBAN, bank, bank, ev.Currency).Scan(&id)
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	if ev.CardLast4 != "" {
+		// A multi-currency account has one row per currency: prefer the event's.
+		var id int64
+		err := q.QueryRowContext(ctx, `SELECT a2.id FROM cards c
+			JOIN accounts a ON a.id = c.account_id
+			JOIN accounts a2 ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked
+			WHERE c.last4 = ? AND (? = '' OR a.bank = ?)
+			ORDER BY a2.currency = ? DESC, a2.currency = a.currency DESC LIMIT 1`,
+			ev.CardLast4, bank, bank, ev.Currency).Scan(&id)
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+	}
+	if bank != "" {
+		rows, err := q.QueryContext(ctx, `SELECT id FROM accounts WHERE bank = ? AND currency = ?`, bank, firstNonEmpty(ev.Currency, "GEL"))
+		if err != nil {
+			return 0, err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			rows.Scan(&id)
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if len(ids) == 1 {
+			return ids[0], nil
+		}
+	}
+	card := ""
+	if ev.CardLast4 != "" {
+		card = " (card ••••" + ev.CardLast4 + ")"
+	}
+	return 0, fmt.Errorf("%w%s: import a statement that shows this card first", ErrUnknownAccount, card)
+}
+
+// findSameEvent finds the transaction another source already created for
+// this purchase: same account, amount and currency within 5 minutes, and not
+// already seen by this source. An event without an amount (Google Wallet)
+// matches on time alone.
+func findSameEvent(ctx context.Context, q store.Querier, accID int64, ev *parse.Event, bit int) (int64, error) {
+	cond, args, window := `amount_minor = ? AND currency = ?`, []any{accID, ev.Amount, firstNonEmpty(ev.Currency, "GEL")}, mergeWindow
+	if ev.Amount == 0 {
+		cond, args, window = `amount_minor < 0`, []any{accID}, walletMatchWindow
+	}
+	args = append(args, store.FormatTime(ev.At.Add(-window)), store.FormatTime(ev.At.Add(window)), bit, store.FormatTime(ev.At))
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT id FROM transactions
+		WHERE account_id = ? AND `+cond+`
+		  AND occurred_at >= ? AND occurred_at <= ?
+		  AND (sources & ?) = 0
+		  AND status IN ('pending', 'confirmed', 'missing')
+		ORDER BY ABS(julianday(occurred_at) - julianday(?)) LIMIT 1`, args...).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+// findPlaceholder finds a no-amount placeholder (a Google Wallet tap) that
+// this event, which has the amount, completes.
+func findPlaceholder(ctx context.Context, q store.Querier, accID int64, ev *parse.Event, bit int) (int64, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT id FROM transactions
+		WHERE account_id = ? AND status = 'missing' AND amount_minor = 0
+		  AND occurred_at >= ? AND occurred_at <= ? AND (sources & ?) = 0
+		ORDER BY ABS(julianday(occurred_at) - julianday(?)) LIMIT 1`,
+		accID, store.FormatTime(ev.At.Add(-walletMatchWindow)), store.FormatTime(ev.At.Add(walletMatchWindow)), bit,
+		store.FormatTime(ev.At)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+func recordBalance(ctx context.Context, q store.Querier, accID int64, ev *parse.Event) error {
+	if ev.Balance == nil {
+		return nil
+	}
+	_, err := q.ExecContext(ctx, `INSERT OR REPLACE INTO balance_snapshots (account_id, at, balance_minor, source)
+		VALUES (?, ?, ?, ?)`, accID, store.FormatTime(ev.At), *ev.Balance, ev.Source)
+	return err
+}
+
+// learnCards remembers which account each card number belongs to, from
+// statement rows, so SMS that only show "••••1234" can be booked correctly.
+func learnCards(ctx context.Context, q store.Querier, accID int64, last4 string) error {
+	if last4 == "" {
+		return nil
+	}
+	_, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO cards (account_id, last4) VALUES (?, ?)`, accID, last4)
+	return err
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

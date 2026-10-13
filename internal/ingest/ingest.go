@@ -1,0 +1,291 @@
+// Package ingest receives SMS and notifications from the phone (MacroDroid,
+// later the Android app), logs them raw, and turns them into transactions
+// (PLAN.md sections 4 and 10).
+package ingest
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"tuxa.ge/finance/internal/mask"
+	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
+	"tuxa.ge/finance/internal/textutil"
+)
+
+const (
+	maxSingle  = 64 << 10
+	maxBatch   = 1 << 20
+	maxEvents  = 500
+	ratePerMin = 120
+)
+
+// Payload is one captured message, as MacroDroid or the app sends it.
+type Payload struct {
+	ClientEventID string `json:"client_event_id"`
+	Type          string `json:"type"` // "sms" or "notification"
+	Sender        string `json:"sender"`
+	Package       string `json:"package"`
+	Title         string `json:"title"`
+	Text          string `json:"text"`
+	Body          string `json:"body"`
+	ReceivedAt    string `json:"received_at"`
+}
+
+// Result is the per-event answer.
+type Result struct {
+	ClientEventID string `json:"client_event_id"`
+	Status        string `json:"status"` // stored, duplicate, ignored, error
+	ID            int64  `json:"id,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+// Handler serves POST /ingest and POST /ingest/batch. Anything without the
+// right token (or not a POST) gets a plain 404, so the endpoint can't be
+// discovered by probing.
+type Handler struct {
+	DB       *store.DB
+	Token    string // shared secret in the X-Token header
+	ClientIP func(*http.Request) string
+	Now      func() time.Time
+	// Notify is called after new events were stored (wakes the processor).
+	Notify func()
+
+	mu    sync.Mutex
+	rates map[string][]time.Time
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || h.Token == "" || len(h.Token) < 24 {
+		http.NotFound(w, r)
+		return
+	}
+	got := r.Header.Get("X-Token")
+	if subtle.ConstantTimeCompare([]byte(got), []byte(h.Token)) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	ip := r.RemoteAddr
+	if h.ClientIP != nil {
+		ip = h.ClientIP(r)
+	}
+	if !h.allow(ip) {
+		http.Error(w, "slow down", http.StatusTooManyRequests)
+		return
+	}
+
+	var payloads []Payload
+	switch r.URL.Path {
+	case "/ingest":
+		var p Payload
+		if err := decode(w, r, maxSingle, &p); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		payloads = []Payload{p}
+	case "/ingest/batch":
+		var b struct {
+			Events []Payload `json:"events"`
+		}
+		if err := decode(w, r, maxBatch, &b); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(b.Events) > maxEvents {
+			http.Error(w, "too many events in one batch", http.StatusRequestEntityTooLarge)
+			return
+		}
+		payloads = b.Events
+	default:
+		http.NotFound(w, r)
+		return
+	}
+
+	results := make([]Result, len(payloads))
+	stored := false
+	for i, p := range payloads {
+		res, err := h.Store(r.Context(), p)
+		if err != nil {
+			log.Printf("ingest: %v", err)
+			res = Result{ClientEventID: p.ClientEventID, Status: "error", Error: "internal error"}
+		}
+		results[i] = res
+		stored = stored || res.Status == "stored"
+	}
+	if stored && h.Notify != nil {
+		h.Notify()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.URL.Path == "/ingest" {
+		json.NewEncoder(w).Encode(results[0])
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]any{"results": results})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		return errors.New("body too large or unreadable")
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return errors.New("body must be JSON")
+	}
+	return nil
+}
+
+func (h *Handler) allow(ip string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rates == nil {
+		h.rates = map[string][]time.Time{}
+	}
+	now := h.now()
+	kept := h.rates[ip][:0]
+	for _, t := range h.rates[ip] {
+		if now.Sub(t) < time.Minute {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= ratePerMin {
+		h.rates[ip] = kept
+		return false
+	}
+	h.rates[ip] = append(kept, now)
+	return true
+}
+
+func (h *Handler) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+// Well-known Android packages. TODO(samples): confirm the BoG app's package
+// name from the first captured notification.
+const (
+	pkgGoogleWallet = "com.google.android.apps.walletnfcrel"
+)
+
+// DetectSource decides which parser a message belongs to; "" means it isn't
+// from a bank we follow.
+func DetectSource(p Payload) string {
+	switch strings.ToLower(strings.TrimSpace(p.Type)) {
+	case "sms":
+		s := textutil.Fold(p.Sender)
+		switch {
+		case strings.Contains(s, "TBC"):
+			return "tbc_sms"
+		case strings.Contains(s, "BOG") || strings.Contains(s, "BANK OF GEORGIA") || strings.Contains(s, "BANKOFGEORGIA"):
+			return "bog_sms"
+		}
+	case "notification":
+		pkg := strings.ToLower(strings.TrimSpace(p.Package))
+		switch {
+		case pkg == pkgGoogleWallet:
+			return "gwallet"
+		case strings.Contains(pkg, "bog") || strings.Contains(pkg, "bankofgeorgia"):
+			return "bog_push"
+		}
+	}
+	return ""
+}
+
+// ParseReceivedAt accepts RFC 3339, "2006-01-02 15:04:05", "02/01/2006 15:04:05"
+// and Unix seconds or milliseconds.
+func ParseReceivedAt(s string, now time.Time) time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return now
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if n > 1e12 {
+			return time.UnixMilli(n)
+		}
+		return time.Unix(n, 0)
+	}
+	for _, l := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02 15:04",
+		"02/01/2006 15:04:05", "02/01/2006 15:04", "02.01.2006 15:04:05", "02.01.2006 15:04"} {
+		if t, err := time.ParseInLocation(l, s, store.Tbilisi); err == nil {
+			return t
+		}
+	}
+	return now
+}
+
+func messageBody(p Payload) string {
+	if strings.EqualFold(p.Type, "notification") {
+		parts := []string{}
+		for _, s := range []string{p.Title, p.Text, p.Body} {
+			if s = strings.TrimSpace(s); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return strings.TrimSpace(firstNonEmpty(p.Body, p.Text))
+}
+
+// Store writes one message to raw_events (masked) and reports what happened.
+// Messages from unknown senders and one-time codes are recorded without text.
+func (h *Handler) Store(ctx context.Context, p Payload) (Result, error) {
+	now := h.now()
+	at := ParseReceivedAt(p.ReceivedAt, now)
+	source := DetectSource(p)
+	body := messageBody(p)
+	sender := firstNonEmpty(p.Sender, p.Package)
+
+	status, errText := "pending", ""
+	switch {
+	case source == "":
+		source, body, status, errText = "unknown", "", "ignored", "not a bank sender"
+	case parse.IsOTPOrNoise(body):
+		body, status = "[one-time code or notice removed]", "ignored"
+	default:
+		body = mask.Text(body)
+	}
+	cid := strings.TrimSpace(p.ClientEventID)
+	if cid == "" {
+		// MacroDroid retries the same POST: derive a stable id from the content.
+		sum := sha256.Sum256([]byte(source + "|" + sender + "|" + messageBody(p) + "|" + at.UTC().Truncate(time.Minute).Format(time.RFC3339)))
+		cid = "auto:" + hex.EncodeToString(sum[:12])
+	}
+	res := Result{ClientEventID: cid}
+	r, err := h.DB.ExecContext(ctx, `INSERT INTO raw_events (client_event_id, received_at, source, sender_or_package, body,
+		parse_status, error) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_event_id) DO NOTHING`,
+		cid, store.FormatTime(at), source, mask.Text(sender), body, status, errText)
+	if err != nil {
+		return res, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		res.Status = "duplicate"
+		return res, nil
+	}
+	res.ID, _ = r.LastInsertId()
+	res.Status = "stored"
+	if status == "ignored" {
+		res.Status = "ignored"
+	}
+	return res, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

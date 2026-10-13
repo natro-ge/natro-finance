@@ -16,7 +16,8 @@ import (
 // of tuxa.ge can set or overwrite them. Browsers treat localhost as secure.
 const sessionCookie = "__Host-fin_session"
 
-func (s *Server) clientIP(r *http.Request) string {
+// ClientIP is the visitor's address (Cloudflare's header when trusted).
+func (s *Server) ClientIP(r *http.Request) string {
 	if s.TrustCloudflare {
 		if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 			return ip
@@ -99,7 +100,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.FormValue("next"))
-	token, err := s.Auth.Login(r.Context(), s.clientIP(r), r.UserAgent(), r.FormValue("password"), r.FormValue("code"))
+	token, err := s.Auth.Login(r.Context(), s.ClientIP(r), r.UserAgent(), r.FormValue("password"), r.FormValue("code"))
 	if err != nil {
 		msg := "Wrong password or code."
 		switch {
@@ -109,7 +110,7 @@ func (s *Server) loginPost(w http.ResponseWriter, r *http.Request) {
 			log.Printf("login: %v", err)
 			msg = "Login failed: " + err.Error()
 		}
-		log.Printf("login failed from %s", s.clientIP(r))
+		log.Printf("login failed from %s", s.ClientIP(r))
 		w.WriteHeader(http.StatusUnauthorized)
 		s.render(w, r, "login", page{Title: "Log in", Bare: true, D: loginData{Next: next, Error: msg}})
 		return

@@ -207,6 +207,9 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 				res.AccountsCreated++
 			}
 			touched[accID] = true
+			if err := learnCards(ctx, tx, accID, r.CardLast4); err != nil {
+				return err
+			}
 			dup, err := keyExists(ctx, tx, accID, keys[i])
 			if err != nil {
 				return err

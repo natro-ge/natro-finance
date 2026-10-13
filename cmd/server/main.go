@@ -9,6 +9,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,6 +25,7 @@ import (
 
 	"tuxa.ge/finance/internal/auth"
 	"tuxa.ge/finance/internal/fx"
+	"tuxa.ge/finance/internal/ingest"
 	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
@@ -66,6 +69,8 @@ func main() {
 		})
 	case "demo":
 		err = demoCmd(ctx, args)
+	case "gen-token":
+		fmt.Println(genToken())
 	case "auth-reset":
 		err = withDB(ctx, args, func(db *store.DB) error {
 			if err := auth.Reset(ctx, db); err != nil {
@@ -97,6 +102,7 @@ commands:
   detect-transfers  re-run own-transfer detection over all history
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
   stats             categorization coverage and uncategorized merchants
+  gen-token         print a random secret for FINANCE_INGEST_TOKEN
   auth-reset        remove the dashboard password and 2FA (e.g. phone and recovery codes lost)
   demo              create demo.db with six months of made-up data to explore the dashboard
 
@@ -164,6 +170,16 @@ func serve(ctx context.Context, args []string) error {
 	}
 	srv.NoAuth, srv.TrustCloudflare = *noAuth, *cloudflare
 
+	// Phone capture: /ingest is enabled when FINANCE_INGEST_TOKEN is set.
+	proc := ingest.NewProcessor(db)
+	if tok := os.Getenv("FINANCE_INGEST_TOKEN"); tok != "" {
+		if len(tok) < 24 {
+			return errors.New("FINANCE_INGEST_TOKEN must be at least 24 characters (finance gen-token makes one)")
+		}
+		srv.Ingest = &ingest.Handler{DB: db, Token: tok, ClientIP: srv.ClientIP, Notify: proc.Notify}
+	}
+	go proc.Run(ctx)
+
 	allowed := []string{"localhost", "127.0.0.1", "::1"}
 	if host != "" && host != "0.0.0.0" && host != "::" {
 		allowed = append(allowed, host)
@@ -208,6 +224,11 @@ func serve(ctx context.Context, args []string) error {
 		log.Printf("login isn't set up yet. Open this one-time link to set it up:")
 		log.Printf("    %s/setup?token=%s", base, srv.Auth.SetupToken())
 	}
+	if srv.Ingest != nil {
+		log.Printf("phone capture on %s/ingest", base)
+	} else {
+		log.Printf("phone capture off (set FINANCE_INGEST_TOKEN to enable /ingest)")
+	}
 
 	if *tlsCert != "" {
 		err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
@@ -218,6 +239,14 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+func genToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		log.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func envOr(key, def string) string {
