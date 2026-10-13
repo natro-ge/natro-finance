@@ -35,6 +35,21 @@ func TestText(t *testing.T) {
 	}
 }
 
+func TestCell(t *testing.T) {
+	cases := map[string]string{
+		"46266.604166666664":        "46266.604166666664", // date serial with time
+		"34.5":                      "34.5",
+		"01234567890":               "•••••••7890",
+		"4169738512345678":          "••••••••••••5678",
+		"GE29TB7894545082100008GEL": "GE••TB••••0008 GEL",
+	}
+	for in, want := range cases {
+		if got := Cell(in); got != want {
+			t.Errorf("Cell(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCardLast4(t *testing.T) {
 	cases := map[string]string{
 		"4169 7385 1234 5678": "5678",

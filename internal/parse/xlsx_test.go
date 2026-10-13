@@ -149,6 +149,22 @@ func TestReadXLSX(t *testing.T) {
 	}
 }
 
+func TestFindIBAN(t *testing.T) {
+	cases := []struct{ in, iban, ccy string }{
+		{"Account: GE29TB7894545082100008GEL", "GE••TB••••0008", "GEL"},
+		{"Account: GE••TB••••0008 USD", "GE••TB••••0008", "USD"},
+		{"GE29 TB78 9454 5082 1000 08", "GE••TB••••0008", ""},
+		{"GE60BG0000000123456789 GELATO", "GE••BG••••6789", ""},
+		{"no iban", "", ""},
+	}
+	for _, c := range cases {
+		iban, ccy := findIBAN(c.in)
+		if iban != c.iban || ccy != c.ccy {
+			t.Errorf("findIBAN(%q) = %q %q, want %q %q", c.in, iban, ccy, c.iban, c.ccy)
+		}
+	}
+}
+
 func TestParseDate(t *testing.T) {
 	ok := map[string]time.Time{
 		"01.09.2026":          time.Date(2026, 9, 1, 0, 0, 0, 0, store.Tbilisi),

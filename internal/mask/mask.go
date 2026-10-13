@@ -4,6 +4,7 @@ package mask
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -11,7 +12,8 @@ var (
 	// Georgian IBAN: GE + 2 check digits + 2-letter bank code + 16 digits.
 	// Also matches IBANs that a bank already partially masked (e.g. GE12TB****1234).
 	// Banks often glue the currency on: GE29TB7894545082100008GEL.
-	ibanRe = regexp.MustCompile(`(?i)\bGE\d{2}([A-Z]{2})[0-9*xX•]{8,16}(\d{4})([A-Z]{3})?\b`)
+	ibanRe       = regexp.MustCompile(`(?i)\bGE\d{2}([A-Z]{2})[0-9*xX•]{8,16}(\d{4})([A-Z]{3})?\b`)
+	maskedIBANRe = regexp.MustCompile(`(?i)^GE[0-9*•]{2}([A-Z]{2})[0-9*xX•]{4,16}(\d{4})(?:[A-Z]{3})?$`)
 	// Foreign IBANs (generic).
 	foreignIBANRe = regexp.MustCompile(`\b([A-Z]{2})\d{2}[A-Z0-9]{10,26}(\d{4})\b`)
 	// Card numbers: 13–19 digits with optional separators, possibly partially masked.
@@ -27,6 +29,9 @@ var (
 func IBAN(s string) string {
 	s = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", ""))
 	if m := ibanRe.FindStringSubmatch(s); m != nil {
+		return "GE••" + m[1] + "••••" + m[2]
+	}
+	if m := maskedIBANRe.FindStringSubmatch(s); m != nil { // already masked: normalize
 		return "GE••" + m[1] + "••••" + m[2]
 	}
 	if m := foreignIBANRe.FindStringSubmatch(s); m != nil {
@@ -57,6 +62,20 @@ func Text(s string) string {
 	s = phoneRe.ReplaceAllString(s, "5•• •• •• ••")
 	s = emailRe.ReplaceAllString(s, "•••@•••")
 	return s
+}
+
+// Cell masks one spreadsheet cell. Plain numbers (amounts, Excel date serials
+// like 46266.604166666664) are left alone, except integers shaped like a
+// personal ID (11 digits) or a card number (13–19 digits).
+func Cell(v string) string {
+	if _, err := strconv.ParseFloat(v, 64); err == nil {
+		digits := onlyDigits(v)
+		if digits == v && (len(v) == 11 || (len(v) >= 13 && len(v) <= 19)) {
+			return strings.Repeat("•", len(v)-4) + v[len(v)-4:]
+		}
+		return v
+	}
+	return Text(v)
 }
 
 // CardLast4 extracts the last four digits of the first card number in s ("" if none).

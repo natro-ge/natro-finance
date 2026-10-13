@@ -152,7 +152,7 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 					if c < len(headers) && strings.TrimSpace(headers[c]) != "" {
 						h = strings.TrimSpace(headers[c])
 					}
-					row.Raw[h] = mask.Text(v)
+					row.Raw[h] = mask.Cell(v)
 				}
 			}
 			if pd := get(fPostedDate); pd != "" {
@@ -270,6 +270,22 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 	return st, nil
 }
 
+// Layout reports which row is the header and what each column was recognized
+// as, using the aliases shared by all banks (for the inspect/mask tools).
+func Layout(rows [][]string) (int, map[int]string) {
+	hdr, cols, _ := findHeader(rows, mergeAliases(nil))
+	if hdr < 0 {
+		return -1, nil
+	}
+	out := map[int]string{}
+	for i, f := range cols {
+		if f != fNone {
+			out[i] = f.String()
+		}
+	}
+	return hdr, out
+}
+
 // findHeader returns the index of the header row, the field of each column
 // and currencies found in header parentheses ("Amount (GEL)").
 func findHeader(rows [][]string, aliases aliasTable) (int, []field, map[field]string) {
@@ -304,7 +320,8 @@ type sheetMeta struct {
 }
 
 var (
-	ibanInTextRe = regexp.MustCompile(`(?i)\bGE\d{2}([A-Z]{2})[0-9*xX•]{8,16}\d{4}([A-Z]{3})?\b`)
+	// Also accepts masked forms (GE••TB••••0008) from the mask tool or the bank.
+	ibanInTextRe = regexp.MustCompile(`(?i)\bGE[0-9*•]{2}([A-Z]{2})[0-9*xX•]{4,16}\d{4}([A-Z]{3})?\b`)
 	ccyLabelRe   = regexp.MustCompile(`(?i)(?:currency|ვალუტა)\s*[:\-]?\s*([A-Z]{3})\b`)
 )
 
@@ -392,12 +409,25 @@ func detectBank(sheets []Sheet) string {
 // "...0008GEL" suffixed forms) and returns it masked, plus any currency suffix.
 func findIBAN(text string) (string, string) {
 	for _, t := range []string{text, strings.ReplaceAll(text, " ", "")} {
-		if m := ibanInTextRe.FindStringSubmatch(t); m != nil {
-			return mask.IBAN(m[0]), strings.ToUpper(m[2])
+		m := ibanInTextRe.FindStringSubmatchIndex(t)
+		if m == nil {
+			continue
 		}
+		ccy := ""
+		if m[4] >= 0 {
+			ccy = strings.ToUpper(t[m[4]:m[5]])
+		} else if rest := strings.TrimLeft(t[m[1]:], " "); len(rest) >= 3 { // "…0008 GEL"
+			c := strings.ToUpper(rest[:3])
+			if isCurrency(c) && (len(rest) == 3 || !isLetter(rest[3])) {
+				ccy = c
+			}
+		}
+		return mask.IBAN(t[m[0]:m[1]]), ccy
 	}
 	return "", ""
 }
+
+func isLetter(b byte) bool { return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
 
 func rowAmount(amount, debit, credit string) (int64, error) {
 	if amount != "" {

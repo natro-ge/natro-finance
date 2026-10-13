@@ -1,0 +1,176 @@
+# Phase 0: what I need from you
+
+The app is built and works on demo data. To make it work on **your** data, the
+parsers have to learn the exact format of your banks' exports and SMS. The
+column names, wording and date formats in the code right now are educated
+guesses, marked `TODO(samples)` in `internal/parse/`.
+
+You'll do four things, roughly in this order:
+
+1. Export statements from both banks (about 15 minutes).
+2. Run the inspect tool and send me its output (about 5 minutes).
+3. Mask a copy of each statement for the test suite (about 10 minutes).
+4. Over the next week or two, collect SMS and notification samples.
+
+Everything real stays in a `private/` folder that git ignores.
+
+---
+
+## 1. Export statements (.xlsx)
+
+You need **2–3 months** from **each** bank, covering **every account and
+currency** you use (GEL, USD and EUR sub-accounts count separately).
+
+Georgian internet banking usually calls this **Statement / ამონაწერი**:
+
+1. Log in to internet banking **in a browser on your PC**. The web version
+   usually has more export options than the phone app.
+2. Open the account and find **Statement** (ამონაწერი) or **Account history**.
+3. Choose the period, for example 1 July – 30 September.
+4. Download it as **Excel (.xlsx)**.
+5. Save it as `private/tbc-2026-07-09.xlsx`, `private/bog-2026-07-09.xlsx`, and
+   so on, in this project folder.
+
+I couldn't confirm the exact menu names for TBC or Bank of Georgia, so they may
+differ a little. If a bank only offers **.xls**, open it in Excel and use
+**Save As → .xlsx**. If it only offers **PDF or CSV**, tell me: CSV support is
+quick to add. PDF is a last resort.
+
+> Don't upload statements to online "PDF to Excel" converters. That gives your
+> full transaction history to a third party.
+
+## 2. Inspect: how the parser reads each file
+
+Run this for each file. It prints **masked** values only, so the output is
+safe to paste back to me:
+
+```bash
+go run ./cmd/mask -inspect private/tbc-2026-07-09.xlsx
+```
+
+```bash
+go run ./cmd/mask -inspect private/bog-2026-07-09.xlsx
+```
+
+It shows which row it took as the header, what it thinks each column is, a few
+masked rows, and what the parser made of them. Paste me the full output. If it
+says "no header row recognized", that's expected for a new format, and the
+output still tells me what I need.
+
+Add `-me "GIORGI BERIDZE,გიორგი ბერიძე"` with **your** name in both scripts, so
+your own name shows as `ME` and own-transfer detection gets tested properly.
+
+## 3. Mask a copy for the test suite
+
+The masked copy becomes a golden test, so a later change can't silently break
+parsing of your real format.
+
+```bash
+go run ./cmd/mask -me "YOUR NAME,შენი სახელი" private/tbc-2026-07-09.xlsx testdata/samples/tbc/tbc-2026-07.xlsx
+```
+
+What the tool does:
+
+| Data | Becomes |
+|---|---|
+| IBANs | `GE••TB••••0008`. The bank code and last 4 digits stay, so accounts remain distinguishable |
+| Card numbers | `••••1234` |
+| Personal ID numbers (11 digits) | `•••••••••••` |
+| Phone numbers, emails | `5•• •• •• ••`, `•••@•••` |
+| People in the beneficiary / sender column | `PERSON-1`, `PERSON-2`, … The same person gets the same label everywhere, including inside descriptions |
+| Your own names (`-me`) | `ME` |
+| Businesses (LLC, LTD, შპს, ბანკი …) | kept |
+| Amounts, dates, merchants, wording | kept exactly |
+
+Then **open the masked file in Excel and skim it**. The tool can't recognize a
+name it was never told about, such as a friend named only inside a transfer
+description. For those, write the names one per line into `private/names.txt`
+and add `-names private/names.txt`. Re-run until it's clean.
+
+Masked samples are git-ignored too (`testdata/samples/`), so they stay on this
+machine. Tell me once they're in place.
+
+## 4. SMS and notification samples (for Phase 2)
+
+These aren't needed until Phase 2, but they take time to collect because you
+have to wait for real transactions. Over the next week or two, collect around
+10 of each:
+
+- [ ] **TBC SMS** and **BoG SMS**, covering:
+  - card purchase in GEL
+  - card purchase in USD/EUR
+  - ATM withdrawal
+  - incoming transfer
+  - outgoing transfer
+  - refund
+  - declined payment
+  - balance-only messages, if they send any
+- [ ] **BoG app push notifications**: a few
+- [ ] **Google Wallet notifications**: a few, for both cards. Does it show the
+  amount and merchant?
+
+Also check these on your phone:
+
+- [ ] Does a **small** Google Wallet payment (~1 GEL) produce a BoG SMS? Look
+  for a minimum-amount setting for SMS alerts and set it to 0.
+- [ ] Turn on **Notification history** (Settings → Notifications). It keeps
+  pushes you've already dismissed.
+
+How to record them: put everything in `private/sms.txt`, one message per
+block, **copied exactly**. Wording, punctuation and line breaks matter:
+
+```
+=== sender: TBC Bank | 2026-10-12 14:32 | type: purchase GEL
+<the SMS text exactly as received>
+
+=== sender: BOG | 2026-10-12 18:05 | type: purchase USD
+<text>
+
+=== push: Bank of Georgia | 2026-10-13 09:10 | title: <notification title>
+<notification text>
+```
+
+Then mask it the same way:
+
+```bash
+go run ./cmd/mask -me "YOUR NAME,შენი სახელი" private/sms.txt testdata/samples/sms/sms.txt
+```
+
+## 5. Two quick answers
+
+These help me tune the parsers:
+
+- Are your bank SMS in **Georgian or English**? (Both banks let you choose.)
+- Which accounts do you have at each bank (current, card, savings, deposit) and
+  in which currencies?
+
+---
+
+## Meanwhile: try the app on demo data
+
+```bash
+go build -o finance.exe ./cmd/server
+```
+
+```bash
+./finance.exe demo -db demo.db
+```
+
+```bash
+./finance.exe serve -db demo.db
+```
+
+Then open http://127.0.0.1:8080. Everything in `demo.db` is made up.
+
+Once your parsers are confirmed, import real statements into the real database
+(`finance.db` by default):
+
+```bash
+./finance.exe serve
+```
+
+Then use the **Import** page, or the command line:
+
+```bash
+./finance.exe import private/tbc-2026-07-09.xlsx private/bog-2026-07-09.xlsx
+```
