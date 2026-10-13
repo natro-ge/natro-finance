@@ -10,6 +10,8 @@ EnvironmentFile=/etc/finance/finance.env
 ExecStart=/opt/finance/finance serve -db /var/lib/finance/finance.db
 Restart=always
 RestartSec=3
+# The database and its -wal/-shm files: readable by the app only.
+UMask=0077
 
 # Listens on 127.0.0.1 only (cloudflared publishes it), so no privileges.
 CapabilityBoundingSet=
