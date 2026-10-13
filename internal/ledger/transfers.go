@@ -27,7 +27,10 @@ func DetectTransfers(ctx context.Context, db *store.DB, from, to time.Time) (int
 		if err != nil {
 			return err
 		}
-		n, err = detectTransfers(ctx, tx, eng, from, to)
+		if n, err = detectTransfers(ctx, tx, eng, from, to); err != nil {
+			return err
+		}
+		_, err = applySalaryAccounts(ctx, tx, eng)
 		return err
 	})
 	return n, err
@@ -76,6 +79,18 @@ func detectTransfers(ctx context.Context, q store.Querier, eng *categorize.Engin
 	if err != nil {
 		return 0, err
 	}
+	// Money arriving from a salary account is income, even though that account is in the owner's name.
+	salary, err := store.SalaryAccounts(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	kept := cands[:0]
+	for _, c := range cands {
+		if !(c.AmountMinor > 0 && salary[c.CounterpartyAccount]) {
+			kept = append(kept, c)
+		}
+	}
+	cands = kept
 
 	marked := 0
 	mark := func(t *store.Transaction, pair int64) error {

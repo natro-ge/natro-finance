@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"tuxa.ge/finance/internal/mask"
 	"tuxa.ge/finance/internal/textutil"
 )
 
@@ -171,8 +172,26 @@ func SetSetting(ctx context.Context, q Querier, key, value string) error {
 
 // Setting keys.
 const (
-	SettingOwnerNames = "owner_names" // comma-separated names as they appear on statements
+	SettingOwnerNames     = "owner_names"     // comma-separated names as they appear on statements
+	SettingSalaryAccounts = "salary_accounts" // comma-separated masked IBANs whose transfers in are salary
 )
+
+// SalaryAccounts returns the masked IBANs of untracked accounts (e.g. the
+// owner's account at another bank where the employer pays) whose transfers
+// into tracked accounts count as salary rather than own transfers.
+func SalaryAccounts(ctx context.Context, q Querier) (map[string]bool, error) {
+	v, err := Setting(ctx, q, SettingSalaryAccounts)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, a := range strings.Split(v, ",") {
+		if a = mask.IBAN(a); a != "" {
+			out[a] = true
+		}
+	}
+	return out, nil
+}
 
 // AddOwnerNames appends names (e.g. the account holder printed on a statement)
 // to the owner_names setting, skipping ones already there.

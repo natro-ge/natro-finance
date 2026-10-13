@@ -6,17 +6,43 @@
 - [x] Parsers fitted to the real formats (`internal/parse/tbc_xlsx.go`, `bog_xlsx.go`)
 - [x] Masked samples + golden tests in `testdata/samples/` (git-ignored)
 - [x] Imported into `finance.db`: 595 transactions, 99% categorized
-- [ ] SMS / push / Google Wallet samples (section 4, for Phase 2)
-- [ ] Your answer on the Liberty Bank account (see below)
+- [x] Liberty Bank: salary lands there and is moved to BoG; transfers from it count as salary (Settings → "Salary paid into another account")
+- [x] SMS language: TBC Georgian, BoG English
+- [ ] SMS samples: export them with an app (below). No need to copy by hand
+- [ ] Phone checks: Google Wallet notification content, small-payment SMS, Notification history
+- [ ] Optional: statements for the second BoG account (`GE••BG••••9700`) that sent you 415 ₾
 
-**Open question:** about 630–783 GEL arrives roughly monthly from an account
-in your own name at **Liberty Bank** (`GE••LB…`). It's treated as a transfer
-between your own accounts, so it isn't counted as income. If that money starts
-out as income (a stipend or salary paid into Liberty), either import Liberty
-statements too, or mark those transfers as income.
+### Getting the SMS samples (≈10 minutes)
 
-When you export new statements, drop them in `private/` and import them from
-the dashboard's Import page. The rest of this guide is kept for reference.
+1. On the phone, install **SMS Backup & Restore** (by SyncTech) from Google Play.
+2. Open it and choose **Back up**. Choose **only Messages** (no call logs), then
+   **Selected conversations only**, and pick just the **TBC** and **BoG**
+   conversations. Leave cloud backup off and save to the phone.
+3. Copy the `.xml` file it creates to this project's `private/` folder, by USB
+   or however you normally move files to the PC.
+4. Tell me it's there. I'll build a reader that takes only the bank messages,
+   masks them, and turns them into test samples. That covers every message
+   type at once (purchases in GEL/USD/EUR, ATM, transfers, refunds, declines)
+   without you hunting for examples.
+
+BoG app push and Google Wallet notifications can't be exported. Don't collect
+them by hand: in Phase 2, MacroDroid sends every notification to the server's
+raw log, and their parsers get built from those.
+
+### Phone checks (2 minutes each)
+
+- Pay ~1 ₾ with Google Wallet using the BoG card. Does a BoG SMS arrive? In the
+  BoG app, look for an SMS alert minimum amount and set it to 0.
+- After that payment, does the Google Wallet notification show the amount and
+  merchant? Check for the TBC card too.
+- Settings → Notifications → turn on **Notification history**.
+
+### Every week from now on
+
+Export the latest statements from both banks into `private/` and import them
+(dashboard → Import). Overlapping periods are fine; duplicates are skipped.
+
+The rest of this guide is kept for reference.
 
 ---
 

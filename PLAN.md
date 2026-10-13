@@ -464,6 +464,7 @@ finance/
 ## 16. Open questions
 
 - [ ] Subdomain name: `fin.tuxa.ge` by default, easy to change
-- [ ] SMS language (Georgian or English)? Parsers will be built from your samples either way
+- [x] SMS language: **TBC in Georgian, BoG in English**
+- [x] Salary is paid into an own account at **Liberty Bank** (not imported) and moved to BoG; transfers from it count as salary (Settings → Salary accounts)
 - [ ] Monthly budget amounts per category (can be set after Phase 1 shows real averages)
 - [ ] Telegram detail level: full (amount + merchant) or minimal (amount + category)

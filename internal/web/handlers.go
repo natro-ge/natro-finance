@@ -727,6 +727,7 @@ type settingsData struct {
 	OwnerNames string
 	Accounts   []store.Account
 	Types      []string
+	Inflows    []store.InflowAccount
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -742,7 +743,30 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Types = []string{"current", "card", "savings", "deposit", "cash"}
+	if d.Inflows, err = store.OwnInflowAccounts(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.render(w, r, "settings", page{Title: "Settings", Active: "settings", D: d})
+}
+
+// salarySave stores which untracked own accounts pay salary, and re-labels
+// their transfers.
+func (s *Server) salarySave(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := store.SetSetting(r.Context(), s.DB, store.SettingSalaryAccounts, strings.Join(r.Form["salary"], ",")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	n, err := ledger.ApplySalaryAccounts(r.Context(), s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	redirectFlash(w, r, "/settings", fmt.Sprintf("Saved. %d transactions re-labelled.", n))
 }
 
 func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {

@@ -504,6 +504,63 @@ func RuleViews(ctx context.Context, q Querier) ([]RuleView, error) {
 	return out, rows.Err()
 }
 
+// InflowAccount is an untracked account in the owner's name that sent money
+// to a tracked one (a candidate salary account).
+type InflowAccount struct {
+	IBAN   string
+	Bank   string
+	Count  int
+	Total  int64 // GEL minor
+	Last   string
+	Salary bool
+}
+
+// bankNames maps the two letters after "GE" + check digits in a Georgian IBAN.
+// Other banks show their code.
+var bankNames = map[string]string{"TB": "TBC Bank", "BG": "Bank of Georgia", "LB": "Liberty Bank"}
+
+// BankFromIBAN names the bank of a (masked) Georgian IBAN.
+func BankFromIBAN(iban string) string {
+	r := []rune(iban)
+	if len(r) >= 6 {
+		if n, ok := bankNames[string(r[4:6])]; ok {
+			return n
+		}
+		return string(r[4:6])
+	}
+	return ""
+}
+
+// OwnInflowAccounts lists accounts that aren't imported here but sent money
+// as the owner (own transfers without a pair) or are marked as salary accounts.
+func OwnInflowAccounts(ctx context.Context, q Querier) ([]InflowAccount, error) {
+	salary, err := SalaryAccounts(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT counterparty_account, COUNT(*), SUM(COALESCE(amount_gel_minor, 0)), MAX(occurred_at)
+		FROM transactions
+		WHERE amount_minor > 0 AND counterparty_account != ''
+		  AND counterparty_account NOT IN (SELECT iban_masked FROM accounts)
+		  AND transfer_pair_id IS NULL
+		  AND (is_internal_transfer = 1 OR type = 'salary')
+		GROUP BY counterparty_account ORDER BY 2 DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InflowAccount
+	for rows.Next() {
+		var a InflowAccount
+		if err := rows.Scan(&a.IBAN, &a.Count, &a.Total, &a.Last); err != nil {
+			return nil, err
+		}
+		a.Bank, a.Salary = BankFromIBAN(a.IBAN), salary[a.IBAN]
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // SourceLabel renders a sources bitmask as "Statement + TBC SMS".
 func SourceLabel(bits int) string {
 	var names []string

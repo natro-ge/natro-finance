@@ -38,6 +38,28 @@
 </section>
 
 <section class="card">
+  <div class="card-head"><h2>Salary paid into another account</h2><small class="muted">accounts in your name that aren't imported</small></div>
+  {{if .Inflows}}
+  <form method="post" action="/settings/salary">
+    <table class="simple">
+      <thead><tr><th>Salary?</th><th>Account</th><th>Bank</th><th class="num">Transfers</th><th class="num">Total</th><th>Last</th></tr></thead>
+      <tbody>
+      {{range .Inflows}}
+        <tr>
+          <td><input type="checkbox" name="salary" value="{{.IBAN}}" {{if .Salary}}checked{{end}} aria-label="Count {{.IBAN}} as salary"></td>
+          <td><code>{{.IBAN}}</code></td><td>{{.Bank}}</td>
+          <td class="num">{{.Count}}</td><td class="num">{{gel .Total}}</td><td class="muted">{{dateLong .Last}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    <p class="muted small">Money you move in from these accounts is normally an own transfer and left out of income. Tick an account if your employer pays your salary there, so the money counts as <strong>Income: Salary</strong> when it arrives here. Untick it if you later import that bank's statements too, or the salary would be counted twice.</p>
+    <button type="submit" class="primary">Save</button>
+  </form>
+  {{else}}<p class="muted">No untracked accounts in your name have sent money yet.</p>{{end}}
+</section>
+
+<section class="card">
   <div class="card-head"><h2>Maintenance</h2></div>
   <div class="actions-row">
     <form method="post" action="/settings/detect-transfers"><button type="submit" class="ghost">Detect own transfers again</button></form>

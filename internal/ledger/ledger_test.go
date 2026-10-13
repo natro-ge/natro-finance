@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
@@ -206,6 +207,65 @@ func TestOwnerNameMarksOneSidedTransfer(t *testing.T) {
 		t.Errorf("owner-name transfer not internal: %+v", res)
 	}
 }
+
+// Salary paid into the owner's account at another bank and moved in.
+func TestSalaryAccount(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	sheets := []parse.Sheet{
+		{Name: "დეტალები", Rows: [][]string{
+			{"ანგარიშის მფლობელი:", "", "გიორგი ექსამპლე"},
+			{"ანგარიშის ნომერი:", "", "GE60BG0000000123456789"},
+		}},
+		{Name: "ტრანზაქციები", Rows: [][]string{
+			{"თარიღი", "დანიშნულება", "", "GEL"},
+			{"01/10/2026", "ჩარიცხვა - თანხა: GEL783.00; გადმომრიცხავი: გიორგი ექსამპლე; ანგარიში: GE33LB0000000000004000 GEL; ბანკი: Liberty Bank; დანიშნულება: პირადი გადარიცხვა", "", "783"},
+		}},
+	}
+	if _, err := Import(ctx, db, mustParse(t, sheets)); err != nil {
+		t.Fatal(err)
+	}
+	salaryTx := func() store.Transaction {
+		t.Helper()
+		txs, err := store.QueryTransactions(ctx, db, `amount_minor = 78300`)
+		if err != nil || len(txs) != 1 {
+			t.Fatalf("lookup: %v %d", err, len(txs))
+		}
+		return txs[0]
+	}
+	if tx := salaryTx(); !tx.IsInternalTransfer {
+		t.Fatalf("own-name inflow should start as an own transfer: %+v", tx)
+	}
+	accs, _ := store.OwnInflowAccounts(ctx, db)
+	if len(accs) != 1 || accs[0].IBAN != "GE••LB••••4000" || accs[0].Bank != "Liberty Bank" {
+		t.Fatalf("inflow accounts = %+v", accs)
+	}
+
+	store.SetSetting(ctx, db, store.SettingSalaryAccounts, "GE••LB••••4000")
+	if n, err := ApplySalaryAccounts(ctx, db); err != nil || n != 1 {
+		t.Fatalf("apply = %d, %v", n, err)
+	}
+	tx := salaryTx()
+	if tx.IsInternalTransfer || tx.Type != store.TypeSalary || categoryOf(t, db, `t.id = ?`, tx.ID) != store.CatSalary {
+		t.Errorf("after marking salary: %+v", tx)
+	}
+	// Detection doesn't take it back.
+	if _, err := DetectTransfers(ctx, db, tx0(), tx1()); err != nil {
+		t.Fatal(err)
+	}
+	if salaryTx().IsInternalTransfer {
+		t.Error("transfer detection re-marked salary as internal")
+	}
+
+	store.SetSetting(ctx, db, store.SettingSalaryAccounts, "")
+	ApplySalaryAccounts(ctx, db)
+	if tx := salaryTx(); !tx.IsInternalTransfer || tx.Type != store.TypeTransferIn {
+		t.Errorf("after unmarking: %+v", tx)
+	}
+}
+
+func tx0() time.Time { return time.Date(2026, 9, 1, 0, 0, 0, 0, store.Tbilisi) }
+func tx1() time.Time { return time.Date(2026, 10, 31, 0, 0, 0, 0, store.Tbilisi) }
 
 func TestReconcilePending(t *testing.T) {
 	ctx := context.Background()

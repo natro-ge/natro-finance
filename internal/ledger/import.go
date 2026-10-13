@@ -277,6 +277,9 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 			}
 			res.InternalMarked = n
 		}
+		if _, err := applySalaryAccounts(ctx, tx, eng); err != nil {
+			return err
+		}
 
 		var from, to any
 		if !st.PeriodFrom.IsZero() {

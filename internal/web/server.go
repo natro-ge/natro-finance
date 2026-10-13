@@ -247,6 +247,7 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("GET /settings", s.settingsPage)
 	mux.HandleFunc("POST /settings", s.settingsSave)
 	mux.HandleFunc("POST /settings/accounts/{id}", s.accountSave)
+	mux.HandleFunc("POST /settings/salary", s.salarySave)
 	mux.HandleFunc("POST /settings/detect-transfers", s.detectTransfers)
 	mux.HandleFunc("POST /settings/fx", s.fetchFX)
 
