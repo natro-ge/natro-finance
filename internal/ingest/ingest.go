@@ -72,8 +72,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	got := r.Header.Get("X-Token")
+	// Spaces sneak in when the token is pasted into MacroDroid.
+	got := strings.TrimSpace(r.Header.Get("X-Token"))
 	if subtle.ConstantTimeCompare([]byte(got), []byte(h.Token)) != 1 {
+		if got != "" {
+			// A mistyped token in MacroDroid would otherwise fail silently.
+			// Never log the value: a near miss would reveal most of the real one.
+			log.Printf("ingest: rejected a POST with a wrong X-Token (%d characters, expected %d)", len(got), len(h.Token))
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -101,6 +107,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Sender: r.PostForm.Get("sender"), Package: r.PostForm.Get("package"), Title: r.PostForm.Get("title"),
 				Text: r.PostForm.Get("text"), Body: r.PostForm.Get("body"), ReceivedAt: r.PostForm.Get("received_at")}
 		} else if p, err = decodePayload(w, r); err != nil {
+			log.Printf("ingest: rejected a body: %v (Content-Type %q)", err, r.Header.Get("Content-Type"))
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

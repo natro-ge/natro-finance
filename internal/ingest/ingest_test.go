@@ -63,6 +63,9 @@ func TestIngestAccessControl(t *testing.T) {
 	if rec.Code != 404 {
 		t.Errorf("GET = %d", rec.Code)
 	}
+	if rec := post(h, "/ingest", " "+token+" ", `{"type":"sms","sender":"x","body":"y"}`); rec.Code != 200 {
+		t.Errorf("token with pasted spaces = %d", rec.Code)
+	}
 	if rec := post(h, "/ingest", token, `not json`); rec.Code != 400 {
 		t.Errorf("bad body = %d", rec.Code)
 	}
