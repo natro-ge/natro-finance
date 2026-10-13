@@ -204,6 +204,9 @@ body.bare main { max-width: 460px; padding-top: 8vh; }
 .topbar .logout button { padding: 5px 10px; font-size: 0.85rem; }
 
 .tile-value.small-value { font-size: 1.05rem; padding-top: 6px; }
+.tile-delta { overflow-wrap: anywhere; }
+/* Wide tables scroll inside their card instead of the whole page. */
+.card { min-width: 0; overflow-x: auto; }
 code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block; max-width: 100%; }
 
 /* Charts */
