@@ -277,18 +277,12 @@ func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 	catID, _ := strconv.ParseInt(r.FormValue("category"), 10, 64)
 	newCat := sql.NullInt64{Int64: catID, Valid: catID > 0}
 	if !internal && newCat != t.CategoryID {
-		if err := store.SetCategory(ctx, s.DB, id, newCat, "user"); err != nil {
+		n, err := ledger.SetUserCategory(ctx, s.DB, id, catID, r.FormValue("apply") == "on")
+		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if r.FormValue("apply") == "on" && newCat.Valid {
-			n, err := s.learn(ctx, t, newCat.Int64)
-			if err != nil {
-				s.fail(w, err)
-				return
-			}
-			refresh = n > 0
-		}
+		refresh = n > 0
 	}
 
 	if refresh {
@@ -302,31 +296,6 @@ func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 	s.renderPartial(w, "txrow", d)
 }
 
-// learn turns a manual categorization into a user rule (merchant, or
-// counterparty for transfers) and re-categorizes everything it now covers.
-func (s *Server) learn(ctx context.Context, t store.Transaction, catID int64) (int, error) {
-	var rule store.Rule
-	switch {
-	case t.MerchantID.Valid:
-		var name string
-		if err := s.DB.QueryRowContext(ctx, `SELECT normalized_name FROM merchants WHERE id = ?`, t.MerchantID.Int64).Scan(&name); err != nil {
-			return 0, err
-		}
-		rule = store.Rule{Field: "merchant", MatchType: "equals", Pattern: name, CategoryID: catID, Origin: "user"}
-		if err := store.SetMerchantCategory(ctx, s.DB, t.MerchantID.Int64, catID, true); err != nil {
-			return 0, err
-		}
-	case t.Counterparty != "":
-		rule = store.Rule{Field: "counterparty", MatchType: "equals", Pattern: t.Counterparty, CategoryID: catID, Origin: "user"}
-	default:
-		return 0, nil
-	}
-	if _, err := store.UpsertRule(ctx, s.DB, rule); err != nil {
-		return 0, err
-	}
-	return ledger.Recategorize(ctx, s.DB)
-}
-
 func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if err := r.ParseForm(); err != nil {
@@ -334,7 +303,6 @@ func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	catID, _ := strconv.ParseInt(r.FormValue("bulk_category"), 10, 64)
-	newCat := sql.NullInt64{Int64: catID, Valid: catID > 0}
 	learn := r.FormValue("bulk_apply") == "on"
 	n := 0
 	for _, v := range r.Form["ids"] {
@@ -342,19 +310,9 @@ func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		t, err := store.GetTransaction(ctx, s.DB, id)
-		if err != nil {
-			continue
-		}
-		if err := store.SetCategory(ctx, s.DB, id, newCat, "user"); err != nil {
+		if _, err := ledger.SetUserCategory(ctx, s.DB, id, catID, learn); err != nil {
 			s.fail(w, err)
 			return
-		}
-		if learn && newCat.Valid {
-			if _, err := s.learn(ctx, t, catID); err != nil {
-				s.fail(w, err)
-				return
-			}
 		}
 		n++
 	}

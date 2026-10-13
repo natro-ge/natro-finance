@@ -20,10 +20,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"tuxa.ge/finance/internal/auth"
+	"tuxa.ge/finance/internal/bot"
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/ingest"
 	"tuxa.ge/finance/internal/ledger"
@@ -180,6 +182,25 @@ func serve(ctx context.Context, args []string) error {
 			return errors.New("FINANCE_INGEST_TOKEN must be at least 24 characters (finance gen-token makes one)")
 		}
 		srv.Ingest = &ingest.Handler{DB: db, Token: tok, ClientIP: srv.ClientIP, Notify: proc.Notify}
+	}
+
+	// Telegram bot: enabled when TELEGRAM_BOT_TOKEN and TELEGRAM_USER_ID are set.
+	if tok := os.Getenv("TELEGRAM_BOT_TOKEN"); tok != "" {
+		uid, _ := strconv.ParseInt(os.Getenv("TELEGRAM_USER_ID"), 10, 64)
+		core := &bot.Core{DB: db, Detail: envOr("TELEGRAM_DETAIL", "full")}
+		b, err := bot.New(tok, uid, core)
+		if err != nil {
+			return fmt.Errorf("telegram: %w", err)
+		}
+		b.FX = fxc
+		sched := &bot.Scheduler{Core: core, Send: b.SendText}
+		proc.OnTransaction = b.NotifyTransaction
+		proc.OnFailure = sched.ParseFailure
+		go b.Start(ctx)
+		go sched.Run(ctx)
+		log.Printf("telegram bot on (answers user %d only)", uid)
+	} else {
+		log.Printf("telegram bot off (set TELEGRAM_BOT_TOKEN and TELEGRAM_USER_ID)")
 	}
 	go proc.Run(ctx)
 

@@ -1,0 +1,117 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"tuxa.ge/finance/internal/store"
+)
+
+// silenceAfter is how long without an SMS from a bank counts as "capture
+// stopped working" (PLAN.md section 8).
+const silenceAfter = 72 * time.Hour
+
+// Scheduler sends the weekly and monthly reports and capture alerts.
+type Scheduler struct {
+	Core *Core
+	Send func(ctx context.Context, text string)
+}
+
+// Run checks once a minute until ctx ends.
+func (s *Scheduler) Run(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		if err := s.Tick(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("bot: schedule: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// once records (kind, key) and reports whether it was new.
+func once(ctx context.Context, db *store.DB, kind, key string, now time.Time) (bool, error) {
+	res, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO alerts_sent (kind, key, sent_at) VALUES (?, ?, ?)`,
+		kind, key, store.FormatTime(now))
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// Tick sends whatever is due now.
+func (s *Scheduler) Tick(ctx context.Context) error {
+	now := s.Core.now()
+	db := s.Core.DB
+
+	// Sunday 20:00: weekly summary + statement reminder.
+	if now.Weekday() == time.Sunday && now.Hour() >= 20 {
+		y, w := now.ISOWeek()
+		if ok, err := once(ctx, db, "weekly", fmt.Sprintf("%d-W%02d", y, w), now); err != nil {
+			return err
+		} else if ok {
+			text, err := s.Core.Week(ctx)
+			if err != nil {
+				return err
+			}
+			s.Send(ctx, "🗓 "+text+"\n\nTime to import this week's statements: export them in the bank apps and send the .xlsx files here.")
+		}
+	}
+
+	// 1st of the month, 09:00: last month's report.
+	if now.Day() == 1 && now.Hour() >= 9 {
+		prev := store.MonthStart(now).AddDate(0, -1, 0)
+		if ok, err := once(ctx, db, "monthly", prev.Format("2006-01"), now); err != nil {
+			return err
+		} else if ok {
+			before := prev.AddDate(0, -1, 0)
+			text, err := s.Core.Summary(ctx, prev.Format("January 2006"), prev, prev.AddDate(0, 1, 0), before, prev, "")
+			if err != nil {
+				return err
+			}
+			s.Send(ctx, "📊 "+text)
+		}
+	}
+
+	// Source silence: a bank that used to send SMS has gone quiet.
+	for _, src := range []struct{ source, name string }{{"tbc_sms", "TBC SMS"}, {"bog_sms", "BoG SMS"}} {
+		var last string
+		err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(received_at), '') FROM raw_events WHERE source = ?`, src.source).Scan(&last)
+		if err != nil {
+			return err
+		}
+		if last == "" {
+			continue // never captured: nothing to compare against
+		}
+		at, err := store.ParseTime(last)
+		if err != nil || now.Sub(at) < silenceAfter {
+			continue
+		}
+		if ok, err := once(ctx, db, "silence", src.source+"|"+now.Format("2006-01-02"), now); err != nil {
+			return err
+		} else if ok {
+			s.Send(ctx, fmt.Sprintf("⚠️ No %s for %d days. Is capture working? Check that MacroDroid is running and excluded from battery optimization.",
+				src.name, int(now.Sub(at).Hours()/24)))
+		}
+	}
+	return nil
+}
+
+// ParseFailure alerts about a message no parser understood, at most once
+// per source per hour ("TBC SMS format changed?").
+func (s *Scheduler) ParseFailure(ctx context.Context, rawID int64, source string, err error) {
+	now := s.Core.now()
+	ok, e := once(ctx, s.Core.DB, "parse_failure", source+"|"+now.Format("2006-01-02T15"), now)
+	if e != nil || !ok {
+		return
+	}
+	s.Send(ctx, fmt.Sprintf("⚠️ Couldn't read a %s message (#%d): %s\nDid the bank change its format? It's kept in the raw log and will be re-read after a parser fix.",
+		source, rawID, esc(err.Error())))
+}
