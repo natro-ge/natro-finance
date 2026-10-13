@@ -174,6 +174,40 @@ const (
 	SettingOwnerNames = "owner_names" // comma-separated names as they appear on statements
 )
 
+// AddOwnerNames appends names (e.g. the account holder printed on a statement)
+// to the owner_names setting, skipping ones already there.
+func AddOwnerNames(ctx context.Context, q Querier, names []string) (int, error) {
+	have, err := OwnerNames(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	known := map[string]bool{}
+	for _, h := range have {
+		known[h] = true
+	}
+	cur, err := Setting(ctx, q, SettingOwnerNames)
+	if err != nil {
+		return 0, err
+	}
+	added := 0
+	for _, n := range names {
+		n = strings.TrimSpace(strings.ReplaceAll(n, ",", " "))
+		if n == "" || known[textutil.Fold(n)] {
+			continue
+		}
+		known[textutil.Fold(n)] = true
+		if strings.TrimSpace(cur) != "" {
+			cur += ", "
+		}
+		cur += n
+		added++
+	}
+	if added == 0 {
+		return 0, nil
+	}
+	return added, SetSetting(ctx, q, SettingOwnerNames, cur)
+}
+
 // OwnerNames returns the owner's names (upper-cased) used to recognize own transfers.
 func OwnerNames(ctx context.Context, q Querier) ([]string, error) {
 	v, err := Setting(ctx, q, SettingOwnerNames)

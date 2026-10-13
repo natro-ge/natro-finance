@@ -136,6 +136,7 @@ type Transaction struct {
 	ImportKey           sql.NullString
 	BalanceAfterMinor   sql.NullInt64
 	CardLast4           string
+	MCC                 string
 	Note                string
 }
 
@@ -277,7 +278,7 @@ func SetMerchantCategory(ctx context.Context, q Querier, merchantID, categoryID 
 const txColumns = `id, account_id, occurred_at, posted_at, amount_minor, currency, amount_gel_minor, fx_rate,
 	original_amount_minor, original_currency, type, description, merchant_raw, merchant_id, counterparty,
 	counterparty_account, category_id, category_origin, status, is_internal_transfer, internal_origin,
-	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note`
+	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc`
 
 func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 	var t Transaction
@@ -285,7 +286,7 @@ func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note)
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC)
 	return t, err
 }
 
@@ -294,13 +295,13 @@ func InsertTransaction(ctx context.Context, q Querier, t *Transaction) error {
 	res, err := q.ExecContext(ctx, `INSERT INTO transactions (account_id, occurred_at, posted_at, amount_minor, currency,
 		amount_gel_minor, fx_rate, original_amount_minor, original_currency, type, description, merchant_raw, merchant_id,
 		counterparty, counterparty_account, category_id, category_origin, status, is_internal_transfer, internal_origin,
-		transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.AccountID, t.OccurredAt, t.PostedAt, t.AmountMinor, t.Currency, t.AmountGELMinor, t.FXRate,
 		t.OriginalAmountMinor, t.OriginalCurrency, t.Type, t.Description, t.MerchantRaw, t.MerchantID,
 		t.Counterparty, t.CounterpartyAccount, t.CategoryID, orDefault(t.CategoryOrigin, "none"), t.Status,
 		t.IsInternalTransfer, orDefault(t.InternalOrigin, "auto"), t.TransferPairID, t.Sources, t.StatementRef,
-		t.ImportKey, t.BalanceAfterMinor, t.CardLast4, t.Note)
+		t.ImportKey, t.BalanceAfterMinor, t.CardLast4, t.Note, t.MCC)
 	if err != nil {
 		return err
 	}

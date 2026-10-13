@@ -14,8 +14,10 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,6 +35,7 @@ func main() {
 	me := flag.String("me", "", "your own names, comma-separated (Latin and Georgian), replaced by ME")
 	namesFile := flag.String("names", "", "optional file with more names to hide, one per line")
 	bank := flag.String("bank", "auto", "for -inspect: auto, tbc or bog")
+	all := flag.Bool("all", false, "for -inspect: print every row, not just the first and last few")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage:\n  mask -inspect FILE.xlsx\n  mask [-me NAMES] [-names FILE] IN OUT\n\nflags:")
 		flag.PrintDefaults()
@@ -51,7 +54,7 @@ func main() {
 
 	switch {
 	case *inspect && flag.NArg() == 1:
-		if err := inspectFile(flag.Arg(0), *bank, names); err != nil {
+		if err := inspectFile(flag.Arg(0), *bank, names, *all); err != nil {
 			fail(err)
 		}
 	case !*inspect && flag.NArg() == 2:
@@ -115,6 +118,10 @@ func counterpartyCols(rows [][]string) (int, []int) {
 // maskSheets returns masked copies of every sheet. People in counterparty
 // columns are registered first so their names are also caught in descriptions.
 func maskSheets(sheets []parse.Sheet, names *mask.Names) ([]parse.Sheet, map[string]bool) {
+	// The account holder named in the header block is the owner, everywhere.
+	for _, o := range parse.OwnerNames(sheets) {
+		names.AddOwner(o)
+	}
 	kept := map[string]bool{}
 	type cpCols struct {
 		hdr  int
@@ -137,6 +144,14 @@ func maskSheets(sheets []parse.Sheet, names *mask.Names) ([]parse.Sheet, map[str
 			}
 		}
 	}
+	// People named inside descriptions ("გადმომრიცხავი: …", "Beneficiary: …").
+	for _, sh := range sheets {
+		for _, row := range sh.Rows {
+			for _, v := range row {
+				names.LearnLabelled(v)
+			}
+		}
+	}
 	out := make([]parse.Sheet, len(sheets))
 	for i, sh := range sheets {
 		rows := make([][]string, len(sh.Rows))
@@ -155,7 +170,8 @@ func maskSheets(sheets []parse.Sheet, names *mask.Names) ([]parse.Sheet, map[str
 				rows[r][c] = mask.Cell(v)
 			}
 		}
-		out[i] = parse.Sheet{Name: sh.Name, Rows: rows}
+		// Sheet names can carry the IBAN ("GE97TB…0121-GEL").
+		out[i] = parse.Sheet{Name: mask.Text(names.Replace(sh.Name)), Rows: rows}
 	}
 	return out, kept
 }
@@ -175,6 +191,16 @@ func maskXLSX(in, out string, names *mask.Names) error {
 		sheets = append(sheets, parse.Sheet{Name: name, Rows: rows})
 	}
 	masked, kept := maskSheets(sheets, names)
+	var all strings.Builder
+	for _, sh := range masked {
+		all.WriteString(sh.Name + "\n")
+		for _, row := range sh.Rows {
+			all.WriteString(strings.Join(row, "\t") + "\n")
+		}
+	}
+	if names.Leaks(all.String()) || mask.HasRawIBAN(all.String()) {
+		return fmt.Errorf("refusing to save: the masked copy still contains a name or IBAN from the file. Report this so the masking can be fixed")
+	}
 
 	changed := 0
 	for i, sh := range sheets {
@@ -187,6 +213,13 @@ func maskXLSX(in, out string, names *mask.Names) error {
 					}
 					changed++
 				}
+			}
+		}
+	}
+	for i, sh := range sheets {
+		if nn := masked[i].Name; nn != sh.Name {
+			if err := f.SetSheetName(sh.Name, nn); err != nil {
+				return err
 			}
 		}
 	}
@@ -229,7 +262,7 @@ func maskText(in, out string, names *mask.Names) error {
 	return nil
 }
 
-func inspectFile(path, bank string, names *mask.Names) error {
+func inspectFile(path, bank string, names *mask.Names, all bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -241,70 +274,89 @@ func inspectFile(path, bank string, names *mask.Names) error {
 	}
 	masked, _ := maskSheets(sheets, names)
 
-	fmt.Printf("# %s (all values below are masked)\n", filepath.Base(path))
+	// Everything goes to a buffer first and is checked for leaks before printing.
+	var buf bytes.Buffer
+	if err := writeInspection(&buf, masked, filepath.Base(path), bank, all); err != nil {
+		return err
+	}
+	if names.Leaks(buf.String()) || mask.HasRawIBAN(buf.String()) {
+		return fmt.Errorf("refusing to print: the masked output still contains a name or IBAN from the file. Report this so the masking can be fixed")
+	}
+	_, err = os.Stdout.Write(buf.Bytes())
+	return err
+}
+
+func writeInspection(w io.Writer, masked []parse.Sheet, filename, bank string, all bool) error {
+	path := filename
+	fmt.Fprintf(w, "# %s (all values below are masked)\n", filepath.Base(path))
 	for _, sh := range masked {
 		hdr, fields := parse.Layout(sh.Rows)
-		fmt.Printf("\n## sheet %q: %d rows\n", sh.Name, len(sh.Rows))
-		if hdr < 0 {
-			fmt.Println("no header row recognized; first rows:")
-			printRows(sh.Rows, 0, min(15, len(sh.Rows)))
+		fmt.Fprintf(w, "\n## sheet %q: %d rows\n", sh.Name, len(sh.Rows))
+		switch {
+		case hdr < 0 && len(sh.Rows) <= 30:
+			fmt.Fprintln(w, "no transaction table (looks like a summary sheet):")
+			printRows(w, sh.Rows, 0, len(sh.Rows))
 			continue
+		case hdr < 0:
+			fmt.Fprintln(w, "no header row recognized; treating row 1 as the header")
+			hdr = 0
+		default:
+			fmt.Fprintf(w, "header on row %d\n", hdr+1)
+			if hdr > 0 {
+				fmt.Fprintln(w, "\nabove the header:")
+				printRows(w, sh.Rows, 0, hdr)
+			}
 		}
-		fmt.Printf("header on row %d\n", hdr+1)
-		if hdr > 0 {
-			fmt.Println("\nabove the header:")
-			printRows(sh.Rows, 0, hdr)
-		}
-		fmt.Println("\ncolumns:")
+		fmt.Fprintln(w, "\ncolumns:")
 		for c, h := range sh.Rows[hdr] {
 			f := fields[c]
 			if f == "" {
 				f = "(not recognized)"
 			}
-			fmt.Printf("  %-3s %-40q → %s\n", colName(c), strings.TrimSpace(h), f)
+			fmt.Fprintf(w, "  %-3s %-40q → %s\n", colName(c), strings.TrimSpace(h), f)
 		}
-		fmt.Println("\nfirst data rows:")
-		printRows(sh.Rows, hdr+1, min(hdr+9, len(sh.Rows)))
-		if len(sh.Rows) > hdr+9 {
-			fmt.Println("\nlast rows:")
-			printRows(sh.Rows, max(hdr+9, len(sh.Rows)-4), len(sh.Rows))
+		if all {
+			fmt.Fprintln(w, "\nall data rows (raw, masked):")
+			printRows(w, sh.Rows, hdr+1, len(sh.Rows))
+			continue
 		}
+		printPatterns(w, sh.Rows[hdr], sh.Rows[hdr+1:], fields)
 	}
 
 	st, err := parse.ParseSheets(masked, filepath.Base(path), bank)
-	fmt.Println("\n## parser result")
+	fmt.Fprintln(w, "\n## parser result")
 	if err != nil {
-		fmt.Println("error:", err)
+		fmt.Fprintln(w, "error:", err)
 		return nil
 	}
-	fmt.Printf("bank %s, %d rows parsed, %d unreadable, period %s – %s\n", st.Bank, len(st.Rows), len(st.Errors),
+	fmt.Fprintf(w, "bank %s, %d rows parsed, %d unreadable, period %s – %s\n", st.Bank, len(st.Rows), len(st.Errors),
 		st.PeriodFrom.Format("2006-01-02"), st.PeriodTo.Format("2006-01-02"))
-	for _, w := range st.Warnings {
-		fmt.Println("warning:", w)
+	for _, warn := range st.Warnings {
+		fmt.Fprintln(w, "warning:", warn)
 	}
 	for i, e := range st.Errors {
 		if i == 5 {
-			fmt.Printf("… and %d more unreadable rows\n", len(st.Errors)-5)
+			fmt.Fprintf(w, "… and %d more unreadable rows\n", len(st.Errors)-5)
 			break
 		}
-		fmt.Printf("unreadable: sheet %s row %d: %s\n", e.Sheet, e.Line, e.Err)
+		fmt.Fprintf(w, "unreadable: sheet %s row %d: %s\n", e.Sheet, e.Line, e.Err)
 	}
-	fmt.Println()
+	fmt.Fprintln(w)
 	for i, r := range st.Rows {
-		if i == 15 {
+		if i == 15 && !all {
 			break
 		}
 		orig := ""
 		if r.OriginalCurrency != "" {
 			orig = " (" + money.Decimal(r.OriginalAmount) + " " + r.OriginalCurrency + ")"
 		}
-		fmt.Printf("%s  %12s %s%s  %-12s merchant=%q counterparty=%q\n", r.Date.Format("2006-01-02 15:04"),
+		fmt.Fprintf(w, "%s  %12s %s%s  %-12s merchant=%q counterparty=%q\n", r.Date.Format("2006-01-02 15:04"),
 			money.Decimal(r.Amount), r.Currency, orig, r.Type, r.Merchant, r.Counterparty)
 	}
 	return nil
 }
 
-func printRows(rows [][]string, from, to int) {
+func printRows(w io.Writer, rows [][]string, from, to int) {
 	for r := from; r < to; r++ {
 		var cells []string
 		for c, v := range rows[r] {
@@ -312,7 +364,7 @@ func printRows(rows [][]string, from, to int) {
 				cells = append(cells, fmt.Sprintf("%s=%q", colName(c), v))
 			}
 		}
-		fmt.Printf("  row %d: %s\n", r+1, strings.Join(cells, "  "))
+		fmt.Fprintf(w, "  row %d: %s\n", r+1, strings.Join(cells, "  "))
 	}
 }
 

@@ -67,37 +67,71 @@ var seedRules = []struct {
 	{"Shopping", []string{"ZARA", "LC WAIKIKI", "ALIEXPRESS", "AMAZON", "TEMU", "IKEA", "ZOOMMER", "ELIT ELECTRONICS", "EAST POINT"}},
 }
 
-// seedVersion is bumped when seed data changes; seeding runs once per version
-// so rules the user deleted don't come back on every start.
-const seedVersion = 1
+// seedRulesV2 came from the first real statements (Oct 2026).
+var seedRulesV2 = []struct {
+	category string
+	patterns []string
+}{
+	{"Taxi", []string{"BOLTTAXI", "BOLT TAXI"}},
+	{"Public transport", []string{"ავტობუსი", "მეტრო", "მიკროავტობუსი", "საბაგირო", "METRO", "TTC"}},
+	{"Entertainment", []string{"TKT.GE", "BILETEBI", "BILLIARDS", "ბილიარდი"}},
+	{"Shopping", []string{"FIX PRICE", "SWOOP"}},
+	{"Food delivery", []string{"WOLT GEORGIA"}},
+	{"Mobile & Internet", []string{"მაგთიკომი", "სილქნეტი", "სელფი", "ჯეოსელი"}},
+}
+
+// seedVersion is bumped when seed data changes; each version's additions run
+// once, so rules the user deleted don't come back on every start.
+const seedVersion = 2
 
 func (db *DB) seed(ctx context.Context) error {
 	cur, err := Setting(ctx, db, "seed_version")
 	if err != nil {
 		return err
 	}
-	if n, _ := strconv.Atoi(cur); n >= seedVersion {
+	have, _ := strconv.Atoi(cur)
+	if have >= seedVersion {
 		return nil
 	}
 	return db.InTx(ctx, func(tx *sql.Tx) error {
-		for _, c := range seedCategories {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
-				c.name, c.icon, c.kind); err != nil {
+		if have < 1 {
+			for _, c := range seedCategories {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
+					c.name, c.icon, c.kind); err != nil {
+					return err
+				}
+			}
+			if err := insertSeedRules(ctx, tx, seedRules); err != nil {
 				return err
 			}
 		}
-		for _, r := range seedRules {
-			var catID int64
-			if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ?`, r.category).Scan(&catID); err != nil {
+		if have < 2 {
+			if err := insertSeedRules(ctx, tx, seedRulesV2); err != nil {
 				return err
-			}
-			for _, p := range r.patterns {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rules (field, match_type, pattern, category_id, origin)
-					VALUES ('merchant', 'contains', ?, ?, 'seed')`, p, catID); err != nil {
-					return err
-				}
 			}
 		}
 		return SetSetting(ctx, tx, "seed_version", strconv.Itoa(seedVersion))
 	})
+}
+
+func insertSeedRules(ctx context.Context, tx *sql.Tx, rules []struct {
+	category string
+	patterns []string
+}) error {
+	for _, r := range rules {
+		var catID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ?`, r.category).Scan(&catID); err != nil {
+			if err == sql.ErrNoRows {
+				continue // the user removed or renamed that category
+			}
+			return err
+		}
+		for _, p := range r.patterns {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rules (field, match_type, pattern, category_id, origin)
+				VALUES ('merchant', 'contains', ?, ?, 'seed')`, p, catID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

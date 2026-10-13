@@ -88,6 +88,7 @@ func rowToTx(r parse.Row, accountID int64, key string) store.Transaction {
 		Sources:             store.SourceStatement,
 		ImportKey:           sql.NullString{String: key, Valid: true},
 		CardLast4:           r.CardLast4,
+		MCC:                 r.MCC,
 	}
 	if !r.PostedDate.IsZero() {
 		t.PostedAt = sql.NullString{String: store.FormatTime(r.PostedDate), Valid: true}
@@ -164,7 +165,7 @@ func Preview(ctx context.Context, db *store.DB, st *parse.Statement) ([]PreviewR
 			}
 		}
 		res := eng.Categorize(categorize.Input{Merchant: pr.Normalized, Description: r.Description,
-			Counterparty: r.Counterparty, Type: r.Type, Amount: r.Amount})
+			Counterparty: r.Counterparty, Type: r.Type, Amount: r.Amount, MCC: r.MCC})
 		pr.Category = catName[res.CategoryID]
 		out[i] = pr
 	}
@@ -188,6 +189,11 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
 		eng, err := categorize.Load(ctx, tx)
 		if err != nil {
+			return err
+		}
+		// The account holder named on the statement is the owner: transfers
+		// to and from that name are own transfers.
+		if _, err := store.AddOwnerNames(ctx, tx, st.OwnerNames); err != nil {
 			return err
 		}
 		touched := map[int64]bool{}

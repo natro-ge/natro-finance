@@ -19,7 +19,8 @@ type Input struct {
 	Counterparty       string
 	Type               string
 	Amount             int64
-	MerchantCategoryID int64 // merchant cache (0 = unknown)
+	MerchantCategoryID int64  // merchant cache (0 = unknown)
+	MCC                string // card merchant category code, if any
 }
 
 // Result is the chosen category (CategoryID 0 = uncategorized).
@@ -125,6 +126,11 @@ func (e *Engine) Categorize(in Input) Result {
 	}
 	if in.MerchantCategoryID != 0 {
 		return Result{CategoryID: in.MerchantCategoryID, Origin: "merchant"}
+	}
+	if name := MCCCategory(in.MCC); name != "" && in.Type != store.TypeTransferIn && in.Type != store.TypeTransferOut {
+		if id := e.catByName[name]; id != 0 {
+			return Result{CategoryID: id, Origin: "rule"}
+		}
 	}
 	if in.Type == store.TypeTransferIn {
 		if id := e.catByName[store.CatIncomeOther]; id != 0 {

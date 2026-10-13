@@ -394,7 +394,7 @@ func scanTxView(s interface{ Scan(...any) error }) (TxView, error) {
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note,
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC,
 		&acc.Bank, &acc.Name, &acc.IBANMasked, &acc.Currency,
 		&v.CategoryName, &v.CategoryIcon, &v.CategoryKind, &v.MerchantName)
 	v.Bank = acc.Bank

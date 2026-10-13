@@ -105,6 +105,7 @@ func confirmPending(ctx context.Context, q store.Querier, id int64, row *store.T
 			counterparty_account = CASE WHEN counterparty_account = '' THEN ? ELSE counterparty_account END,
 			statement_ref = ?, import_key = ?,
 			balance_after_minor = COALESCE(?, balance_after_minor),
+			mcc = CASE WHEN mcc = '' THEN ? ELSE mcc END,
 			sources = sources | ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')
 		WHERE id = ?`,
@@ -112,7 +113,7 @@ func confirmPending(ctx context.Context, q store.Querier, id int64, row *store.T
 		row.OriginalAmountMinor, row.OriginalCurrency,
 		sql.NullString{String: postedOrOccurred(row), Valid: true},
 		row.Description, row.MerchantRaw, row.Counterparty, row.CounterpartyAccount,
-		row.StatementRef, row.ImportKey, row.BalanceAfterMinor, store.SourceStatement, id)
+		row.StatementRef, row.ImportKey, row.BalanceAfterMinor, row.MCC, store.SourceStatement, id)
 	return err
 }
 

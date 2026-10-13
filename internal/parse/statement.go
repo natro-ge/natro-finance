@@ -65,6 +65,7 @@ type Statement struct {
 	Warnings   []string
 	Sheets     []SheetInfo
 	Closing    []Balance
+	OwnerNames []string // account holder as printed in the statement header
 	PeriodFrom time.Time
 	PeriodTo   time.Time
 }

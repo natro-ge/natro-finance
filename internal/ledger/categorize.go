@@ -45,6 +45,7 @@ func applyCategory(ctx context.Context, q store.Querier, eng *categorize.Engine,
 		Type:               t.Type,
 		Amount:             t.AmountMinor,
 		MerchantCategoryID: merchantCat,
+		MCC:                t.MCC,
 	})
 	t.CategoryID = sql.NullInt64{Int64: res.CategoryID, Valid: res.CategoryID != 0}
 	t.CategoryOrigin = res.Origin

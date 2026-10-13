@@ -13,6 +13,53 @@ import (
 	"tuxa.ge/finance/internal/parse"
 )
 
+// The account holder's name in a header block (not in any counterparty
+// column) and an IBAN used as a sheet name must both be masked.
+func TestMaskOwnerInSummaryAndSheetName(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "real.xlsx")
+	out := filepath.Join(dir, "masked.xlsx")
+
+	f := excelize.NewFile()
+	f.SetSheetName("Sheet1", "Summary")
+	f.SetSheetRow("Summary", "A1", &[]any{"ამონაწერი ანგარიშიდან:", "Account Statement:"})
+	f.SetSheetRow("Summary", "A3", &[]any{"ანგარიშის დასახელება ქართულად:", "Account Name in Georgian:", "ბექა ნიმუშაძე"})
+	f.SetSheetRow("Summary", "A4", &[]any{"ანგარიშის დასახელება ინგლისურად:", "Account Name in English:", "BEKA NIMUSHADZE"})
+	f.SetSheetRow("Summary", "A5", &[]any{"ანგარიშის ნომერი:", "Account No:", "GE00TB0000000000000121"})
+	data := "GE00TB0000000000000121-GEL"
+	f.NewSheet(data)
+	f.SetSheetRow(data, "A1", &[]any{"თარიღი", "დანიშნულება", "გასული თანხა", "შემოსული თანხა"})
+	f.SetSheetRow(data, "A2", &[]any{"12.09.2026", "კონვერტაცია, BEKA NIMUSHADZE", "8", ""})
+	if err := f.SaveAs(in); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := maskXLSX(in, out, mask.NewNames()); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := os.Open(out)
+	sheets, err := parse.ReadXLSX(g)
+	g.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	for _, sh := range sheets {
+		text.WriteString(sh.Name + "\n")
+		for _, row := range sh.Rows {
+			text.WriteString(strings.Join(row, " | ") + "\n")
+		}
+	}
+	for _, leak := range []string{"NIMUSHADZE", "ნიმუშაძე", "7333445061100121"} {
+		if strings.Contains(text.String(), leak) {
+			t.Errorf("leaked %q:\n%s", leak, text.String())
+		}
+	}
+	if !strings.Contains(text.String(), "GE••TB••••0121-GEL") || !strings.Contains(text.String(), "ME") {
+		t.Errorf("expected masked sheet name and ME:\n%s", text.String())
+	}
+}
+
 func TestMaskXLSXEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	in := filepath.Join(dir, "real.xlsx")

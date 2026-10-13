@@ -144,6 +144,38 @@ func (t aliasTable) matchHeader(h string) field {
 	return best
 }
 
+// matcher maps header cells to fields: a bank's exact overrides first (which
+// may map a header to fNone to ignore it), then the alias table.
+type matcher struct {
+	exact   map[string]field
+	aliases aliasTable
+}
+
+func (m matcher) match(h string) field {
+	if f, ok := m.exact[h]; ok {
+		return f
+	}
+	return m.aliases.matchHeader(h)
+}
+
+// matchExact only accepts headers equal to an alias (no partial matches), for
+// telling a repeated header row from data.
+func (m matcher) matchExact(h string) field {
+	if f, ok := m.exact[h]; ok {
+		return f
+	}
+	for f := fDate; f <= fMCC; f++ {
+		for _, a := range m.aliases[f] {
+			if h == a {
+				return f
+			}
+		}
+	}
+	return fNone
+}
+
+var baseMatcher = matcher{aliases: mergeAliases(nil)}
+
 func containsWords(h, a string) bool {
 	return h == a || strings.HasPrefix(h, a+" ") || strings.HasSuffix(h, " "+a) || strings.Contains(h, " "+a+" ")
 }

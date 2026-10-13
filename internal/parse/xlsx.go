@@ -21,15 +21,15 @@ import (
 type profile struct {
 	bank    string
 	source  string
-	aliases aliasTable
-	// extract optionally overrides generic description parsing.
-	extract func(desc, accountCurrency string) extracted
+	aliases aliasTable       // extra aliases, tried before the common ones
+	exact   map[string]field // normalized header -> field; overrides aliases (fNone ignores a column)
+	match   matcher
 }
 
 var profiles = map[string]profile{}
 
 func register(p profile) {
-	p.aliases = mergeAliases(p.aliases)
+	p.match = matcher{exact: p.exact, aliases: mergeAliases(p.aliases)}
 	profiles[p.bank] = p
 }
 
@@ -90,34 +90,64 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 		return nil, fmt.Errorf("unknown bank %q", bank)
 	}
 	st.Bank, st.Source = p.bank, p.source
+	st.OwnerNames = OwnerNames(sheets)
+
+	// Summary sheets (no transaction table) describe the whole workbook:
+	// BoG's "დეტალები" has the account number and per-currency balances.
+	book := sheetMeta{closingByCcy: map[string]int64{}}
+	for _, sh := range sheets {
+		if hdr, _, _ := findHeader(sh.Rows, p.match); hdr < 0 {
+			book.merge(scanMeta(sh.Rows))
+		}
+	}
 
 	defaultedCurrency := false
+	rowClosings := map[string]bool{}
 	for _, sh := range sheets {
-		hdr, cols, colCcy := findHeader(sh.Rows, p.aliases)
+		hdr, cols, colCcy := findHeader(sh.Rows, p.match)
 		if hdr < 0 {
 			continue
 		}
-		info := SheetInfo{Name: sh.Name, HeaderRow: hdr + 1, Columns: map[string]string{}}
+		info := SheetInfo{Name: mask.Text(sh.Name), HeaderRow: hdr + 1, Columns: map[string]string{}}
 		for i, f := range cols {
-			if f != fNone && i < len(sh.Rows[hdr]) {
-				info.Columns[strings.TrimSpace(sh.Rows[hdr][i])] = f.String()
+			if i < len(sh.Rows[hdr]) {
+				h := strings.TrimSpace(sh.Rows[hdr][i])
+				switch {
+				case f != fNone:
+					info.Columns[h] = f.String()
+				case colCcy[i] != "":
+					info.Columns[h] = "amount in " + colCcy[i]
+				}
 			}
 		}
 		meta := scanMeta(sh.Rows[:hdr])
-		info.IBAN, info.Currency = meta.iban, meta.currency
+		nameIBAN, nameCcy := findIBAN(sh.Name) // TBC names data sheets "GE97TB…0121-GEL"
+		iban := firstNonEmpty(meta.iban, nameIBAN, book.iban)
+		sheetCcy := firstNonEmpty(meta.currency, ccyOrEmpty(nameCcy), book.currency)
+		info.IBAN, info.Currency = iban, sheetCcy
 
 		col := map[field]int{}
+		var ccyCols []int
 		for i, f := range cols {
 			if _, dup := col[f]; f != fNone && !dup {
 				col[f] = i
 			}
+			if f == fNone && colCcy[i] != "" {
+				ccyCols = append(ccyCols, i)
+			}
 		}
 		has := func(f field) bool { _, ok := col[f]; return ok }
-		if !has(fAmount) && !has(fDebit) && !has(fCredit) && has(fOrigAmount) {
+		if !has(fAmount) && !has(fDebit) && !has(fCredit) && len(ccyCols) == 0 && has(fOrigAmount) {
 			col[fAmount] = col[fOrigAmount] // only "transaction amount" present
 			delete(col, fOrigAmount)
 		}
 		headers := sh.Rows[hdr]
+		colCurrency := func(f field) string {
+			if c, ok := col[f]; ok {
+				return colCcy[c]
+			}
+			return ""
+		}
 
 		var sheetRows []Row
 		for i := hdr + 1; i < len(sh.Rows); i++ {
@@ -129,8 +159,8 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 				}
 				return strings.TrimSpace(cells[c])
 			}
-			if isBlank(cells) {
-				continue
+			if isBlank(cells) || isHeaderRow(cells, p.match) {
+				continue // TBC repeats the header in English under the Georgian one
 			}
 			if isFooter(cells) {
 				if b, ok := footerBalance(cells); ok {
@@ -145,7 +175,7 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 				}
 				continue
 			}
-			row := Row{Sheet: sh.Name, Line: i + 1, Date: date, Raw: map[string]string{}}
+			row := Row{Sheet: info.Name, Line: i + 1, Date: date, Raw: map[string]string{}}
 			for c, v := range cells {
 				if v = strings.TrimSpace(v); v != "" {
 					h := fmt.Sprintf("col%d", c+1)
@@ -161,7 +191,13 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 				}
 			}
 
-			amount, err := rowAmount(get(fAmount), get(fDebit), get(fCredit))
+			// Amount: one signed column, debit/credit columns, or one column per currency (BoG).
+			var amount int64
+			if has(fAmount) || has(fDebit) || has(fCredit) {
+				amount, err = rowAmount(get(fAmount), get(fDebit), get(fCredit))
+			} else {
+				amount, row.Currency, err = currencyColumnAmount(cells, ccyCols, colCcy)
+			}
 			if err != nil {
 				st.Errors = append(st.Errors, RowError{sh.Name, i + 1, err.Error()})
 				continue
@@ -174,22 +210,22 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 			}
 			row.Amount = amount
 
-			row.AccountIBAN = meta.iban
+			row.AccountIBAN = iban
 			if acc := get(fAccount); acc != "" {
-				iban, ccy := findIBAN(acc)
-				if iban == "" {
-					iban = mask.IBAN(acc)
+				accIBAN, accCcy := findIBAN(acc)
+				if accIBAN == "" {
+					accIBAN = mask.IBAN(acc)
 				}
-				row.AccountIBAN = iban
-				if isCurrency(ccy) {
-					row.Currency = ccy
+				row.AccountIBAN = accIBAN
+				if row.Currency == "" && isCurrency(accCcy) {
+					row.Currency = accCcy
 				}
 			}
 			if c := strings.ToUpper(get(fCurrency)); isCurrency(c) {
 				row.Currency = c
 			}
 			if row.Currency == "" {
-				row.Currency = firstNonEmpty(colCcy[fAmount], colCcy[fDebit], colCcy[fCredit], meta.currency)
+				row.Currency = firstNonEmpty(colCurrency(fAmount), colCurrency(fDebit), colCurrency(fCredit), sheetCcy)
 			}
 			if row.Currency == "" {
 				row.Currency = "GEL"
@@ -205,19 +241,30 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 			}
 			row.Description = mask.Text(desc)
 
-			ex := extractFromDescription
-			if p.extract != nil {
-				ex = p.extract
-			}
-			found := ex(row.Description, row.Currency)
+			found := extractFromDescription(row.Description, row.Currency)
 			row.Merchant = firstNonEmpty(mask.Text(get(fMerchant)), found.merchant)
 			row.MCC = firstNonEmpty(get(fMCC), found.mcc)
 			row.Counterparty = textutil.CollapseSpaces(mask.Text(get(fCounterparty)))
 			if ca := get(fCounterpartyAccount); ca != "" {
 				row.CounterpartyAccount = mask.IBAN(ca)
 			}
+			if row.MCC != "" {
+				// A card operation: the counterparty columns hold the bank's card
+				// settlement account, not the other party.
+				row.Counterparty, row.CounterpartyAccount = "", ""
+			}
+			row.Counterparty = firstNonEmpty(row.Counterparty, found.counterparty)
+			row.CounterpartyAccount = firstNonEmpty(row.CounterpartyAccount, found.counterpartyAccount)
 			row.Ref = get(fRef)
 			row.CardLast4 = firstNonEmpty(mask.CardLast4(get(fCard)), mask.CardLast4(desc))
+
+			// The card-terminal time in the description beats the posting date.
+			if !found.when.IsZero() {
+				if row.PostedDate.IsZero() && !sameDay(found.when, row.Date) {
+					row.PostedDate = row.Date
+				}
+				row.Date = found.when
+			}
 
 			if oa := get(fOrigAmount); oa != "" {
 				if v, err := money.Parse(oa); err == nil {
@@ -236,16 +283,24 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 					row.Balance = &v
 				}
 			}
-			row.Type = detectType(get(fType), row.Description+" | "+row.Merchant, row.Amount, row.Merchant != "")
-			if row.Type == store.TypeTransferIn || row.Type == store.TypeTransferOut || row.Type == store.TypeSalary {
-				row.Merchant = "" // a transfer has a counterparty, not a merchant
+			row.Type = detectType(get(fType), row.Description+" | "+row.Merchant, row.Amount, row.Merchant != "", row.MCC)
+			switch row.Type {
+			case store.TypeTransferIn, store.TypeTransferOut, store.TypeSalary:
+				// A transfer has a counterparty, not a merchant ("JSC BOG P2P TRANSFER" becomes the counterparty).
+				row.Counterparty = firstNonEmpty(row.Counterparty, row.Merchant)
+				row.Merchant = ""
+			case store.TypeATM, store.TypeFX:
+				row.Merchant = ""
 			}
 			sheetRows = append(sheetRows, row)
 		}
 		info.Rows = len(sheetRows)
 		st.Sheets = append(st.Sheets, info)
 		st.Rows = append(st.Rows, sheetRows...)
-		st.Closing = append(st.Closing, closingBalances(sheetRows, meta)...)
+		for _, b := range closingBalances(sheetRows, meta) {
+			rowClosings[b.AccountIBAN+"|"+b.Currency] = true
+			st.Closing = append(st.Closing, b)
+		}
 	}
 	if len(st.Sheets) == 0 {
 		return nil, ErrNoHeader
@@ -267,88 +322,226 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 			st.PeriodTo = r.Date
 		}
 	}
+	// Per-currency closing balances from a summary sheet (BoG), unless the rows had a balance column.
+	if book.iban != "" {
+		at := book.periodTo
+		if at.IsZero() {
+			at = st.PeriodTo
+		}
+		for _, ccy := range sortedKeys(book.closingByCcy) {
+			if !rowClosings[book.iban+"|"+ccy] {
+				st.Closing = append(st.Closing, Balance{AccountIBAN: book.iban, Currency: ccy, At: at, Minor: book.closingByCcy[ccy]})
+			}
+		}
+	}
 	return st, nil
+}
+
+// currencyColumnAmount reads BoG-style rows, which have one amount column per
+// currency and a value in exactly one of them.
+func currencyColumnAmount(cells []string, ccyCols []int, colCcy map[int]string) (int64, string, error) {
+	for _, c := range ccyCols {
+		if c < len(cells) && strings.TrimSpace(cells[c]) != "" {
+			v, err := money.Parse(cells[c])
+			if err != nil {
+				return 0, "", fmt.Errorf("amount: %w", err)
+			}
+			return v, colCcy[c], nil
+		}
+	}
+	return 0, "", fmt.Errorf("no amount")
+}
+
+func ccyOrEmpty(c string) string {
+	if isCurrency(c) {
+		return c
+	}
+	return ""
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 // Layout reports which row is the header and what each column was recognized
 // as, using the aliases shared by all banks (for the inspect/mask tools).
 func Layout(rows [][]string) (int, map[int]string) {
-	hdr, cols, _ := findHeader(rows, mergeAliases(nil))
+	hdr, cols, colCcy := findHeader(rows, baseMatcher)
 	if hdr < 0 {
 		return -1, nil
 	}
 	out := map[int]string{}
 	for i, f := range cols {
-		if f != fNone {
+		switch {
+		case f != fNone:
 			out[i] = f.String()
+		case colCcy[i] != "":
+			out[i] = "amount in " + colCcy[i]
 		}
 	}
 	return hdr, out
 }
 
-// findHeader returns the index of the header row, the field of each column
-// and currencies found in header parentheses ("Amount (GEL)").
-func findHeader(rows [][]string, aliases aliasTable) (int, []field, map[field]string) {
+// findHeader returns the index of the header row, the field of each column,
+// and per column any currency it names: a bare code ("GEL", BoG's per-currency
+// amount columns) or one in parentheses ("Amount (GEL)").
+func findHeader(rows [][]string, m matcher) (int, []field, map[int]string) {
 	limit := min(len(rows), 60)
 	for i := 0; i < limit; i++ {
 		cols := make([]field, len(rows[i]))
-		ccy := map[field]string{}
+		ccy := map[int]string{}
 		seen := map[field]bool{}
+		ccyCols := 0
 		for c, cell := range rows[i] {
 			h, hc := normHeader(cell)
-			f := aliases.matchHeader(h)
+			f := m.match(h)
 			cols[c] = f
 			if f != fNone {
 				seen[f] = true
-				if hc != "" {
-					ccy[f] = hc
-				}
+			}
+			if code := strings.ToUpper(strings.TrimSpace(cell)); f == fNone && isCurrency(code) {
+				ccy[c] = code
+				ccyCols++
+			} else if hc != "" {
+				ccy[c] = hc
 			}
 		}
-		hasAmount := seen[fAmount] || seen[fDebit] || seen[fCredit] || seen[fOrigAmount]
-		if seen[fDate] && hasAmount && len(seen) >= 3 {
+		if !seen[fDate] && seen[fPostedDate] {
+			// Only a posting date: that's the date we have.
+			for c, f := range cols {
+				if f == fPostedDate {
+					cols[c] = fDate
+				}
+			}
+			seen[fDate], seen[fPostedDate] = true, false
+		}
+		hasAmount := seen[fAmount] || seen[fDebit] || seen[fCredit] || seen[fOrigAmount] || ccyCols > 0
+		if seen[fDate] && hasAmount && len(seen)+min(ccyCols, 1) >= 3 {
 			return i, cols, ccy
 		}
 	}
 	return -1, nil, nil
 }
 
+// isHeaderRow spots a second header line (TBC: English under Georgian).
+func isHeaderRow(cells []string, m matcher) bool {
+	n := 0
+	for _, c := range cells {
+		if h, _ := normHeader(c); h != "" && m.matchExact(h) != fNone {
+			n++
+		}
+	}
+	return n >= 3
+}
+
 type sheetMeta struct {
 	iban, currency string
 	closing        int64
 	hasClosing     bool
+	closingByCcy   map[string]int64
+	periodTo       time.Time
+	ibans          map[string]bool
+}
+
+func (m *sheetMeta) merge(o sheetMeta) {
+	if m.ibans == nil {
+		m.ibans = map[string]bool{}
+	}
+	for k := range o.ibans {
+		m.ibans[k] = true
+	}
+	// Only trust a workbook-level account number when there is exactly one.
+	m.iban = ""
+	if len(m.ibans) == 1 {
+		for k := range m.ibans {
+			m.iban = k
+		}
+	}
+	if m.currency == "" {
+		m.currency = o.currency
+	}
+	for c, v := range o.closingByCcy {
+		m.closingByCcy[c] = v
+	}
+	if !o.periodTo.IsZero() {
+		m.periodTo = o.periodTo
+	}
 }
 
 var (
 	// Also accepts masked forms (GE••TB••••0008) from the mask tool or the bank.
-	ibanInTextRe = regexp.MustCompile(`(?i)\bGE[0-9*•]{2}([A-Z]{2})[0-9*xX•]{4,16}\d{4}([A-Z]{3})?\b`)
-	ccyLabelRe   = regexp.MustCompile(`(?i)(?:currency|ვალუტა)\s*[:\-]?\s*([A-Z]{3})\b`)
+	ibanInTextRe  = regexp.MustCompile(`(?i)\bGE[0-9*•]{2}([A-Z]{2})[0-9*xX•]{4,16}\d{4}([A-Z]{3})?\b`)
+	ccyLabelRe    = regexp.MustCompile(`(?i)(?:currency|ვალუტა)\s*[:\-]?\s*([A-Z]{3})\b`)
+	amountCcyCell = regexp.MustCompile(`^(-?[\d\s.,]+?)\s*([A-Z]{3})?$`)
 )
 
-// scanMeta looks above the header row for the account IBAN, currency and
-// opening/closing balances.
+var (
+	closingLabels  = map[string]bool{"closing balance": true, "საბოლოო ნაშთი": true, "ნაშთი პერიოდის ბოლოს": true}
+	openingLabels  = map[string]bool{"starting balance": true, "opening balance": true, "საწყისი ნაშთი": true}
+	periodToLabels = map[string]bool{"filter date to": true, "date to": true, "period to": true, "საბოლოო თარიღი": true, "ბოლო თარიღი": true}
+)
+
+// scanMeta reads label/value rows (above a header, or a whole summary sheet):
+// the account IBAN, currency, period end and closing balances, including
+// BoG's one-line-per-currency form ("საბოლოო ნაშთი: 0GEL", then "93.72GBP").
 func scanMeta(rows [][]string) sheetMeta {
-	var m sheetMeta
+	m := sheetMeta{closingByCcy: map[string]int64{}, ibans: map[string]bool{}}
+	inClosing := false
 	for _, row := range rows {
+		labelled := false
 		for c, cell := range row {
 			cell = strings.TrimSpace(cell)
 			if cell == "" {
 				continue
 			}
-			if m.iban == "" {
-				if iban, ccy := findIBAN(cell); iban != "" {
+			if iban, ccy := findIBAN(cell); iban != "" {
+				m.ibans[iban] = true
+				if m.iban == "" {
 					m.iban = iban
 					if m.currency == "" && isCurrency(ccy) {
 						m.currency = ccy
 					}
 				}
 			}
+			h, _ := normHeader(cell)
+			switch {
+			case closingLabels[h]:
+				labelled, inClosing = true, true
+			case openingLabels[h]:
+				labelled, inClosing = true, false
+			case periodToLabels[h]:
+				if t, err := parseDate(labelValue(row, periodToLabels)); err == nil {
+					m.periodTo = t
+				}
+			}
 			if m.currency == "" {
 				if mm := ccyLabelRe.FindStringSubmatch(cell); mm != nil && isCurrency(strings.ToUpper(mm[1])) {
 					m.currency = strings.ToUpper(mm[1])
-				} else if h, _ := normHeader(cell); (h == "currency" || h == "ვალუტა") && c+1 < len(row) {
+				} else if (h == "currency" || h == "ვალუტა") && c+1 < len(row) {
 					if v := strings.ToUpper(strings.TrimSpace(nextNonEmpty(row, c))); isCurrency(v) {
 						m.currency = v
+					}
+				}
+			}
+		}
+		// A closing-balance value is on the label row or on unlabelled rows right below it.
+		if inClosing {
+			first := ""
+			if len(row) > 0 {
+				first = strings.TrimSpace(row[0])
+			}
+			if !labelled && first != "" {
+				inClosing = false
+			} else if v := lastNonEmpty(row); v != "" {
+				if mm := amountCcyCell.FindStringSubmatch(v); mm != nil {
+					if amt, err := money.Parse(mm[1]); err == nil {
+						ccy := firstNonEmpty(mm[2], m.currency)
+						if ccy != "" {
+							m.closingByCcy[ccy] = amt
+						}
+						m.closing, m.hasClosing = amt, true
 					}
 				}
 			}
@@ -357,7 +550,19 @@ func scanMeta(rows [][]string) sheetMeta {
 			m.closing, m.hasClosing = b, true
 		}
 	}
+	if len(m.ibans) > 1 {
+		m.iban = "" // ambiguous
+	}
 	return m
+}
+
+func lastNonEmpty(cells []string) string {
+	for i := len(cells) - 1; i >= 0; i-- {
+		if v := strings.TrimSpace(cells[i]); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 var bankMarkers = []struct{ bank, marker string }{
@@ -365,28 +570,31 @@ var bankMarkers = []struct{ bank, marker string }{
 	{"BOG", "BAGAGE22"}, {"BOG", "BANK OF GEORGIA"}, {"BOG", "საქართველოს ბანკი"}, {"BOG", "BOG"},
 }
 
-// detectBank guesses the bank from IBAN bank codes (TB / BG) and bank names
-// in the area above each sheet's header.
+// detectBank guesses the bank from IBAN bank codes (TB / BG) in sheet names
+// and in the area above each sheet's header, and from bank names there.
 func detectBank(sheets []Sheet) string {
 	votes := map[string]int{}
-	base := mergeAliases(nil)
+	vote := func(text string, weight int) {
+		for _, m := range ibanInTextRe.FindAllStringSubmatch(textutil.Fold(text), -1) {
+			switch strings.ToUpper(m[1]) {
+			case "TB":
+				votes["TBC"] += weight
+			case "BG":
+				votes["BOG"] += weight
+			}
+		}
+	}
 	for _, sh := range sheets {
+		vote(sh.Name, 3)
 		// Only look above the header: data rows mention other banks too.
 		limit := min(len(sh.Rows), 25)
-		if hdr, _, _ := findHeader(sh.Rows, base); hdr >= 0 {
+		if hdr, _, _ := findHeader(sh.Rows, baseMatcher); hdr >= 0 {
 			limit = hdr
 		}
 		for _, row := range sh.Rows[:limit] {
 			for _, cell := range row {
+				vote(cell, 3)
 				up := textutil.Fold(cell)
-				for _, m := range ibanInTextRe.FindAllStringSubmatch(up, -1) {
-					switch strings.ToUpper(m[1]) {
-					case "TB":
-						votes["TBC"] += 3
-					case "BG":
-						votes["BOG"] += 3
-					}
-				}
 				for _, bm := range bankMarkers {
 					if categorize.ContainsWord(up, bm.marker) {
 						votes[bm.bank]++
@@ -416,7 +624,7 @@ func findIBAN(text string) (string, string) {
 		ccy := ""
 		if m[4] >= 0 {
 			ccy = strings.ToUpper(t[m[4]:m[5]])
-		} else if rest := strings.TrimLeft(t[m[1]:], " "); len(rest) >= 3 { // "…0008 GEL"
+		} else if rest := strings.TrimLeft(t[m[1]:], " -_"); len(rest) >= 3 { // "…0008 GEL", "…0008-GEL"
 			c := strings.ToUpper(rest[:3])
 			if isCurrency(c) && (len(rest) == 3 || !isLetter(rest[3])) {
 				ccy = c
@@ -523,14 +731,14 @@ func closingBalances(rows []Row, meta sheetMeta) []Balance {
 		r := last[k]
 		out = append(out, Balance{AccountIBAN: k.iban, Currency: k.ccy, At: r.Date, Minor: *r.Balance})
 	}
-	if len(out) == 0 && meta.hasClosing && len(rows) > 0 {
+	if len(out) == 0 && meta.hasClosing && len(rows) > 0 && len(meta.closingByCcy) <= 1 {
 		end := rows[0].Date
 		for _, r := range rows {
 			if r.Date.After(end) {
 				end = r.Date
 			}
 		}
-		out = append(out, Balance{AccountIBAN: meta.iban, Currency: rows[0].Currency, At: end, Minor: meta.closing})
+		out = append(out, Balance{AccountIBAN: rows[0].AccountIBAN, Currency: rows[0].Currency, At: end, Minor: meta.closing})
 	}
 	return out
 }
@@ -595,6 +803,19 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func sortedKeys(m map[string]int64) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
 }
 
 func abs(v int64) int64 {

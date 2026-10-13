@@ -46,13 +46,13 @@ func TestImportCategorizeAndDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.New != 7 || res.Duplicates != 0 || res.AccountsCreated != 1 {
+	if res.New != 9 || res.Duplicates != 0 || res.AccountsCreated != 1 || res.Uncategorized != 1 {
 		t.Fatalf("first import: %+v", res)
 	}
 
 	want := map[string]string{
 		"T1": "Groceries", "T2": "Taxi", "T3": "Subscriptions", "T4": "Cash withdrawals",
-		"T6": "Income: Salary", "T7": "Fees & Interest",
+		"T6": "Income: Salary", "T7": "Fees & Interest", "T8": "Income: Other", "T9": store.CatInternal,
 	}
 	for ref, cat := range want {
 		if got := categoryOf(t, db, `t.statement_ref = ?`, ref); got != cat {
@@ -62,7 +62,7 @@ func TestImportCategorizeAndDedupe(t *testing.T) {
 
 	var raw int
 	db.QueryRow(`SELECT COUNT(*) FROM raw_events WHERE source = 'tbc_xlsx'`).Scan(&raw)
-	if raw != 7 {
+	if raw != 9 {
 		t.Errorf("raw_events = %d", raw)
 	}
 	var bal int64
@@ -76,12 +76,16 @@ func TestImportCategorizeAndDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.New != 0 || res.Duplicates != 7 {
+	if res.New != 0 || res.Duplicates != 9 {
 		t.Fatalf("re-import: %+v", res)
 	}
 	db.QueryRow(`SELECT COUNT(*) FROM raw_events`).Scan(&raw)
-	if raw != 7 {
+	if raw != 9 {
 		t.Errorf("raw_events after re-import = %d", raw)
+	}
+	// The account holder printed on the statement became an owner name.
+	if names, _ := store.OwnerNames(ctx, db); len(names) != 2 {
+		t.Errorf("owner names learned = %d", len(names))
 	}
 }
 
@@ -117,7 +121,7 @@ func TestOwnTransfersAndFX(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.InternalMarked != 3 { // TBC→BoG transfer (2 sides) + conversion
+	if res.InternalMarked != 4 { // TBC→BoG card transfer (2 sides) + BoG auto-conversion (2 legs)
 		t.Errorf("internal marked = %d", res.InternalMarked)
 	}
 
@@ -146,8 +150,8 @@ func TestOwnTransfersAndFX(t *testing.T) {
 	}
 	var n int
 	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE is_internal_transfer = 1`).Scan(&n)
-	if n != 1 {
-		t.Errorf("internal after unmark = %d, want 1 (fx only)", n)
+	if n != 3 {
+		t.Errorf("internal after unmark = %d, want 3 (the conversions)", n)
 	}
 	if got := categoryOf(t, db, `t.id = ?`, inID); got != "Income: Other" {
 		t.Errorf("unmarked inflow category = %q", got)
@@ -156,7 +160,7 @@ func TestOwnTransfersAndFX(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE is_internal_transfer = 1`).Scan(&n)
-	if n != 1 {
+	if n != 3 {
 		t.Errorf("detection overrode the user: internal = %d", n)
 	}
 }
@@ -228,7 +232,7 @@ func TestReconcilePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Matched != 2 || res.New != 5 || res.StalePending != 1 {
+	if res.Matched != 2 || res.New != 7 || res.StalePending != 1 {
 		t.Fatalf("reconcile: %+v", res)
 	}
 	got, err := store.GetTransaction(ctx, db, pending[0].ID)

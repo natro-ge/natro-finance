@@ -241,18 +241,23 @@ func sameValue(out, in store.Transaction) bool {
 // own transfer. ok=false when the details contradict it.
 func transferScore(out, in store.Transaction, ibanOf map[int64]string, isOwner func(string) bool) (int, bool) {
 	outIBAN, inIBAN := ibanOf[out.AccountID], ibanOf[in.AccountID]
-	// A known counterparty account that isn't the other side rules the pair out.
-	if out.CounterpartyAccount != "" && inIBAN != "" && out.CounterpartyAccount != inIBAN {
-		return 0, false
-	}
-	if in.CounterpartyAccount != "" && outIBAN != "" && in.CounterpartyAccount != outIBAN {
-		return 0, false
+	ownerNamed := isOwner(out.Counterparty) || isOwner(in.Counterparty)
+	// A known counterparty account that isn't the other side rules the pair out,
+	// unless the other party is the owner by name: card-to-card transfers show
+	// a bank transit account instead of the real one.
+	if !ownerNamed {
+		if out.CounterpartyAccount != "" && inIBAN != "" && out.CounterpartyAccount != inIBAN {
+			return 0, false
+		}
+		if in.CounterpartyAccount != "" && outIBAN != "" && in.CounterpartyAccount != outIBAN {
+			return 0, false
+		}
 	}
 	score := 1
 	if (out.CounterpartyAccount != "" && out.CounterpartyAccount == inIBAN) ||
 		(in.CounterpartyAccount != "" && in.CounterpartyAccount == outIBAN) {
 		score = 3
-	} else if isOwner(out.Counterparty) || isOwner(in.Counterparty) {
+	} else if ownerNamed {
 		score = 2
 	}
 	// Generic "other" rows need real evidence, not just a matching amount.

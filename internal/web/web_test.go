@@ -61,7 +61,7 @@ func TestPagesRender(t *testing.T) {
 		"/":                           "Spent this month",
 		"/transactions":               "NIKORA",
 		"/transactions?category=none": "Transactions",
-		"/transactions?q=bolt&from=2026-09-01&to=2026-09-30": "BOLT.EU",
+		"/transactions?q=bolt&from=2026-09-01&to=2026-09-30": "BOLTTAXI",
 		"/trends":                     "trend-data",
 		"/trends?category=1&months=6": "Monthly spending",
 		"/import":                     "Statement file",

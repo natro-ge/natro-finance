@@ -19,55 +19,64 @@ func TestParseTBCFixture(t *testing.T) {
 		t.Fatalf("bank = %s/%s", st.Bank, st.Source)
 	}
 	if len(st.Errors) != 0 {
-		t.Fatalf("errors: %+v", st.Errors)
+		t.Fatalf("errors: %+v", st.Errors) // the English header row must be skipped, not reported
 	}
-	if len(st.Rows) != 7 {
-		t.Fatalf("rows = %d, want 7", len(st.Rows))
+	if len(st.Rows) != 9 {
+		t.Fatalf("rows = %d, want 9", len(st.Rows))
 	}
-	if len(st.Sheets) != 1 || st.Sheets[0].HeaderRow != 5 {
+	if len(st.Sheets) != 1 || st.Sheets[0].HeaderRow != 1 || st.Sheets[0].Name != "GE••TB••••0008-GEL" {
 		t.Fatalf("sheets = %+v", st.Sheets)
+	}
+	if len(st.OwnerNames) != 2 {
+		t.Errorf("owner names = %q", st.OwnerNames)
 	}
 
 	r := st.Rows[0]
 	if r.AccountIBAN != "GE••TB••••0008" || r.Currency != "GEL" {
-		t.Errorf("account = %q %q", r.AccountIBAN, r.Currency)
+		t.Errorf("account from sheet name = %q %q", r.AccountIBAN, r.Currency)
 	}
-	if r.Amount != -3450 || r.Type != store.TypePurchase || r.Merchant != "NIKORA 123, TBILISI, GE" {
+	if r.Amount != -3450 || r.Type != store.TypePurchase || r.Merchant != "NIKORA 123" {
 		t.Errorf("row 1 = %d %s %q", r.Amount, r.Type, r.Merchant)
 	}
 	if r.CardLast4 != "1234" || r.MCC != "5411" {
 		t.Errorf("card/mcc = %q %q", r.CardLast4, r.MCC)
 	}
 	if want := time.Date(2026, 9, 1, 14, 32, 0, 0, store.Tbilisi); !r.Date.Equal(want) {
-		t.Errorf("date = %v", r.Date)
+		t.Errorf("date = %v, want the card time from the description", r.Date)
+	}
+	if want := time.Date(2026, 9, 2, 0, 0, 0, 0, store.Tbilisi); !r.PostedDate.Equal(want) {
+		t.Errorf("posted = %v", r.PostedDate)
+	}
+	if r.Counterparty != "" || r.CounterpartyAccount != "" {
+		t.Errorf("card row kept the settlement account as counterparty: %q %q", r.Counterparty, r.CounterpartyAccount)
 	}
 	if r.Balance == nil || *r.Balance != 96550 {
 		t.Errorf("balance = %v", r.Balance)
 	}
 
-	if m := st.Rows[1].Merchant; m != "BOLT.EU/O/2310011520" {
-		t.Errorf("labelled merchant = %q", m)
+	if r := st.Rows[1]; r.Merchant != "BoltTaxi" || r.Date.Day() != 2 {
+		t.Errorf("wallet payment = %q %v", r.Merchant, r.Date)
 	}
-	if r := st.Rows[2]; r.OriginalAmount != 1549 || r.OriginalCurrency != "USD" || r.Amount != -4210 {
-		t.Errorf("foreign purchase = %d %s %d", r.OriginalAmount, r.OriginalCurrency, r.Amount)
+	if r := st.Rows[2]; r.OriginalAmount != 1549 || r.OriginalCurrency != "USD" || r.Amount != -4210 || r.Date.Day() != 3 {
+		t.Errorf("foreign purchase = %d %s %d %v", r.OriginalAmount, r.OriginalCurrency, r.Amount, r.Date)
 	}
 	wantTypes := []string{store.TypePurchase, store.TypePurchase, store.TypePurchase, store.TypeATM,
-		store.TypeTransferOut, store.TypeSalary, store.TypeFee}
+		store.TypeTransferOut, store.TypeSalary, store.TypeFee, store.TypeTransferIn, store.TypeFX}
 	for i, w := range wantTypes {
 		if st.Rows[i].Type != w {
 			t.Errorf("row %d type = %s, want %s", i+1, st.Rows[i].Type, w)
 		}
 	}
-	if r := st.Rows[4]; r.CounterpartyAccount != "GE••BG••••6789" || r.Counterparty != "Giorgi Example" || r.Merchant != "" {
-		t.Errorf("transfer = %q %q %q", r.CounterpartyAccount, r.Counterparty, r.Merchant)
+	if r := st.Rows[4]; r.Counterparty != "JSC BOG P2P TRANSFER" || r.Merchant != "" || r.CounterpartyAccount != "" {
+		t.Errorf("card P2P transfer = %q %q %q", r.Counterparty, r.Merchant, r.CounterpartyAccount)
 	}
-	if st.Rows[5].Amount != 300000 {
-		t.Errorf("salary amount = %d", st.Rows[5].Amount)
+	if r := st.Rows[7]; r.Counterparty != "NINO FRIEND" || r.CounterpartyAccount != "GE••TB••••9999" || r.Ref != "T8" {
+		t.Errorf("incoming transfer = %+v", r)
 	}
 	if len(st.Closing) != 1 || st.Closing[0].Minor != 360940 {
 		t.Errorf("closing = %+v", st.Closing)
 	}
-	if st.PeriodFrom.Day() != 1 || st.PeriodTo.Day() != 28 {
+	if st.PeriodFrom.Day() != 1 || st.PeriodTo.Day() != 30 {
 		t.Errorf("period = %v..%v", st.PeriodFrom, st.PeriodTo)
 	}
 }
@@ -80,17 +89,64 @@ func TestParseBOGFixture(t *testing.T) {
 	if st.Bank != "BOG" {
 		t.Fatalf("bank = %s", st.Bank)
 	}
-	if len(st.Rows) != 4 {
-		t.Fatalf("rows = %d", len(st.Rows))
+	if len(st.Errors) != 0 || len(st.Rows) != 11 {
+		t.Fatalf("rows = %d errors = %+v", len(st.Rows), st.Errors)
 	}
-	if r := st.Rows[0]; r.Type != store.TypeTransferIn || r.Amount != 20000 || r.AccountIBAN != "GE••BG••••6789" || r.Currency != "GEL" {
-		t.Errorf("row 1 = %+v", r)
+	for _, r := range st.Rows {
+		if r.AccountIBAN != "GE••BG••••6789" {
+			t.Fatalf("account from the details sheet = %q", r.AccountIBAN)
+		}
 	}
-	if r := st.Rows[1]; r.Type != store.TypePurchase || r.Merchant != "SPAR 45 BATUMI" {
-		t.Errorf("row 2 = %s %q", r.Type, r.Merchant)
+	if len(st.OwnerNames) != 1 {
+		t.Errorf("owner names = %q", st.OwnerNames)
 	}
-	if r := st.Rows[3]; r.Type != store.TypeFX {
-		t.Errorf("row 4 type = %s", r.Type)
+
+	in := st.Rows[0]
+	if in.Type != store.TypeTransferIn || in.Amount != 20000 || in.Currency != "GEL" ||
+		in.Counterparty != "გიორგი ექსამპლე" || in.CounterpartyAccount != "GE••TB••••0008" {
+		t.Errorf("incoming transfer = %+v", in)
+	}
+	spar := st.Rows[1]
+	if spar.Type != store.TypePurchase || spar.Merchant != "Spar" || spar.MCC != "5411" || spar.CardLast4 != "2567" {
+		t.Errorf("card payment = %s %q %q %q", spar.Type, spar.Merchant, spar.MCC, spar.CardLast4)
+	}
+	if want := time.Date(2026, 9, 11, 19, 5, 0, 0, store.Tbilisi); !spar.Date.Equal(want) || spar.PostedDate.Day() != 12 {
+		t.Errorf("card time = %v posted %v", spar.Date, spar.PostedDate)
+	}
+	if r := st.Rows[3]; r.Type != store.TypeFX || r.Currency != "GBP" || r.Amount != -651 {
+		t.Errorf("auto-conversion out = %s %s %d", r.Type, r.Currency, r.Amount)
+	}
+	if r := st.Rows[4]; r.Type != store.TypeFX || r.Currency != "GEL" || r.Amount != 2242 {
+		t.Errorf("auto-conversion in = %s %s %d", r.Type, r.Currency, r.Amount)
+	}
+	if r := st.Rows[5]; r.Merchant != "რუსთავის ავტობუსი" || r.Date.Hour() != 13 || r.Type != store.TypePurchase {
+		t.Errorf("bus fare = %q %v %s", r.Merchant, r.Date, r.Type)
+	}
+	if r := st.Rows[6]; r.Type != store.TypeTransferOut || r.Counterparty != "ნინო მეგობარი" || r.CounterpartyAccount != "GE••BG••••8498" {
+		t.Errorf("outgoing transfer = %+v", r)
+	}
+	if r := st.Rows[7]; r.Type != store.TypeATM || r.Merchant != "" {
+		t.Errorf("ATM = %s %q", r.Type, r.Merchant)
+	}
+	if r := st.Rows[8]; r.Type != store.TypeRefund || r.Currency != "USD" || r.Amount != 4752 {
+		t.Errorf("refund = %s %s %d", r.Type, r.Currency, r.Amount)
+	}
+	if r := st.Rows[9]; r.Merchant != "მაგთიკომი" || r.Type != store.TypePurchase {
+		t.Errorf("app payment = %q %s", r.Merchant, r.Type)
+	}
+	if r := st.Rows[10]; r.OriginalCurrency != "USD" || r.OriginalAmount != 121 || r.Merchant != "GOOGLE *TikTok Videos" {
+		t.Errorf("foreign card payment = %q %s %d", r.Merchant, r.OriginalCurrency, r.OriginalAmount)
+	}
+
+	closing := map[string]int64{}
+	for _, b := range st.Closing {
+		closing[b.Currency] = b.Minor
+		if b.AccountIBAN != "GE••BG••••6789" || b.At.Day() != 30 {
+			t.Errorf("closing balance %+v", b)
+		}
+	}
+	if closing["GEL"] != 9160 || closing["GBP"] != 349 || closing["USD"] != 4752 {
+		t.Errorf("closing = %v", closing)
 	}
 }
 

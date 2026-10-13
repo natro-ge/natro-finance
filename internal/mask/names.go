@@ -108,6 +108,44 @@ func (n *Names) Replace(s string) string {
 	return b.String()
 }
 
+// personLabelRe finds people named inside description text, e.g. BoG's
+// "ჩარიცხვა - …; გადმომრიცხავი: <name>; ანგარიში: …".
+var personLabelRe = regexp.MustCompile(`(?i)(?:გადმომრიცხავი|გამგზავნი|მიმღები|ბენეფიციარი|გადამხდელი|მომგზავნი|ანგარიშის მფლობელი|sender|receiver|recipient|beneficiary|payer|remitter|account holder)(?:'s)?(?: name)?\s*[:\-]\s*([^;|\n,]+)`)
+
+// soleTraderRe finds individual entrepreneurs, whose business name is a
+// person's name: "p/e ana beridze", "ი/მ ნინო ბერიძე".
+var soleTraderRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:p/e|i/e|ი/მ|ი\.მ\.?)\s+(\p{L}+(?:[ \-]\p{L}+)?)`)
+
+// LearnLabelled registers every person named after a sender/recipient label
+// in s, and sole traders trading under their own name.
+func (n *Names) LearnLabelled(s string) {
+	for _, m := range personLabelRe.FindAllStringSubmatch(s, -1) {
+		if v := strings.TrimSpace(m[1]); v != "" && !IsCompany(v) && hasLetters(v) {
+			n.AddPerson(v)
+		}
+	}
+	for _, m := range soleTraderRe.FindAllStringSubmatch(s, -1) {
+		if v := strings.TrimSpace(m[1]); len([]rune(v)) >= 3 {
+			n.AddPerson(v)
+		}
+	}
+}
+
+// Leaks reports whether s still contains any registered real name (a check
+// on already-masked output).
+func (n *Names) Leaks(s string) bool {
+	if len(n.pseudo) == 0 {
+		return false
+	}
+	before := n.Replaced
+	out := n.Replace(s)
+	n.Replaced = before
+	return out != s
+}
+
+// HasRawIBAN reports whether s contains an unmasked Georgian IBAN.
+func HasRawIBAN(s string) bool { return ibanRe.MatchString(s) }
+
 func key(name string) string { return textutil.Fold(strings.Join(strings.Fields(name), " ")) }
 
 func hasLetters(s string) bool {

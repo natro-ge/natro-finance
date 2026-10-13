@@ -23,6 +23,23 @@ func TestNames(t *testing.T) {
 		t.Errorf("georgian person = %q", got)
 	}
 
+	n.LearnLabelled("ჩარიცხვა - თანხა: GBP95.95; გადმომრიცხავი: ბერიძე ნინო; ანგარიში: GE••BG••••6975 GBP; ბანკი: Bank Of Georgia")
+	n.LearnLabelled("Transfer; Beneficiary: John Smith; Purpose: rent")
+	n.LearnLabelled("მიმღები: შპს რაღაც კომპანია; ანგარიში: x") // a company: not a person
+	if got := n.Replace("გადმომრიცხავი: ბერიძე ნინო; x"); got != "გადმომრიცხავი: PERSON-3; x" {
+		t.Errorf("labelled georgian name = %q", got)
+	}
+	if got := n.Replace("to JOHN SMITH"); got != "to PERSON-4" {
+		t.Errorf("labelled english name = %q", got)
+	}
+	n.LearnLabelled("POS wallet - p/e ana kapanadze, 31.00 GEL, Sep 19 2026")
+	if got := n.Replace("POS wallet - p/e ana kapanadze, 31.00 GEL"); got != "POS wallet - p/e PERSON-5, 31.00 GEL" {
+		t.Errorf("sole trader = %q", got)
+	}
+	if got := n.Replace("შპს რაღაც კომპანია"); got != "შპს რაღაც კომპანია" {
+		t.Errorf("company replaced = %q", got)
+	}
+
 	cases := map[string]string{
 		"Transfer to Nino Kapanadze for dinner": "Transfer to PERSON-1 for dinner",
 		"KAPANADZE NINO":                        "PERSON-1",

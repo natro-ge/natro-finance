@@ -1,40 +1,79 @@
 package parse
 
-// Synthetic statements used by tests here and in other packages. They mimic
-// the general shape of Georgian bank exports; they are NOT real formats.
-// Golden tests against real (masked) exports live next to the samples in
-// testdata/samples/ once those exist.
+// Synthetic statements used by tests here and in other packages. They copy the
+// *layout and wording* of real TBC and BoG exports (Oct 2026) with made-up
+// people, accounts and amounts. Golden tests against real masked exports run
+// from testdata/samples/ when present.
 
-// FixtureTBC is a TBC-style sheet: header block, debit/credit columns, footer.
+// FixtureTBC mirrors TBC's export: a bilingual Summary sheet, and a data sheet
+// named "<IBAN>-<CCY>" with Georgian then English header rows.
 func FixtureTBC() []Sheet {
-	return []Sheet{{Name: "Statement", Rows: [][]string{
-		{"TBC Bank"},
-		{"Account:", "GE29TB7894545082100008GEL"},
-		{"Period:", "01.09.2026 - 30.09.2026"},
-		{},
-		{"Date", "Description", "Additional information", "Paid Out", "Paid In", "Balance", "Partner's name", "Partner's account", "Transaction ID"},
-		{"01.09.2026 14:32", "POS - NIKORA 123, TBILISI, GE 34.50 GEL 01.09.2026 14:32 MCC:5411", "Card: ****1234", "34.50", "", "965.50", "", "", "T1"},
-		{"02.09.2026", "Payment - Merchant: BOLT.EU/O/2310011520; Amount: 12.00 GEL", "", "12", "", "953.50", "", "", "T2"},
-		{"03.09.2026", "POS - NETFLIX.COM LOS GATOS US 15.49 USD", "", "42.10", "", "911.40", "", "", "T3"},
-		{"05.09.2026", "ATM withdrawal TBC ATM VAKE", "", "100.00", "", "811.40", "", "", "T4"},
-		{"10.09.2026", "Transfer to own account", "", "200.00", "", "611.40", "Giorgi Example", "GE60BG0000000123456789", "T5"},
-		{"25.09.2026", "Salary September", "", "", "3,000.00", "3,611.40", "Employer LLC", "GE11TB0000000000000001", "T6"},
-		{"28.09.2026", "Service fee", "", "2.00", "", "3,609.40", "", "", "T7"},
-		{"Closing balance", "", "", "", "", "3,609.40"},
-	}}}
+	return []Sheet{
+		{Name: "Summary", Rows: [][]string{
+			{"ამონაწერი ანგარიშიდან:", "Account Statement:"},
+			{},
+			{"ანგარიშის ტიპი:", "Account Type:", "ბარათი"},
+			{"ანგარიშის ნომერი:", "Account No:", "GE29TB7894545082100008"},
+			{"ანგარიშის დასახელება ქართულად:", "Account Name in Georgian:", "გიორგი ექსამპლე"},
+			{"ანგარიშის დასახელება ინგლისურად:", "Account Name in English:", "GIORGI EXAMPLE"},
+			{"ვალუტა:", "Currency:", "GEL"},
+			{},
+			{"საწყისი თარიღი:", "Filter Date From:", "46265"},
+			{"ბოლო თარიღი:", "Filter Date To:", "46295"},
+			{},
+			{"საწყისი ნაშთი:", "Starting Balance:", "1000"},
+			{},
+			{"საბოლოო ნაშთი:", "Closing Balance:", "3609.4"},
+		}},
+		{Name: "GE29TB7894545082100008-GEL", Rows: [][]string{
+			{"თარიღი", "დანიშნულება", "დამატებითი ინფორმაცია", "გასული თანხა", "შემოსული თანხა", "ნაშთი", "ტრანზაქციის ტიპი", "საბუთის თარიღი", "საბუთის №", "პარტნიორის ანგარიში", "პარტნიორი", "ტრანზაქციის ID"},
+			{"Date", "Description", "Additional Information", "Paid Out", "Paid In", "Balance", "Type", "Document Date", "Document Number", "Partner's Account", "Partner", "Transaction ID"},
+			// Card payment: real time in the description, posted the next day.
+			{"46267", "POS - NIKORA 123, 34.50 GEL, Sep  1 2026  2:32PM, სურსათი, MCC: 5411, VISA, ••••1234", "CARD SETTLEMENT, TBCBGE22, GE11TB0000000000004003", "34.5", "", "965.5", "გადარიცხვა თანხის გატანა", "46266", "1001", "GE11TB0000000000004003", "CARD SETTLEMENT", "T1"},
+			{"46267", "POS wallet - BoltTaxi, 12.00 GEL, Sep  2 2026 12:00AM, ტრანსპორტი, MCC: 4121, VISA, ••••1234", "CARD SETTLEMENT, TBCBGE22, GE11TB0000000000004003", "12", "", "953.5", "გადარიცხვა თანხის გატანა", "46267", "1002", "GE11TB0000000000004003", "CARD SETTLEMENT", "T2"},
+			{"46269", "POS - NETFLIX.COM, 15.49 USD, Sep  3 2026 12:00AM, გართობა, MCC: 4899, VISA, ••••1234", "CARD SETTLEMENT, TBCBGE22, GE11TB0000000000004003", "42.1", "", "911.4", "გადარიცხვა თანხის გატანა", "46268", "1003", "GE11TB0000000000004003", "CARD SETTLEMENT", "T3"},
+			{"46270", "POS - TBC ATM VAKE, 100.00 GEL, Sep  5 2026 12:00AM, თანხის განაღდება, MCC: 6011, VISA, ••••1234", "CARD SETTLEMENT, TBCBGE22, GE11TB0000000000004003", "100", "", "811.4", "გადარიცხვა თანხის გატანა", "46270", "1004", "GE11TB0000000000004003", "CARD SETTLEMENT", "T4"},
+			// Card-to-card transfer to the owner's BoG account (MCC 6012).
+			{"46275", "POS - JSC BOG P2P TRANSFER, 200.00 GEL, Sep 10 2026 12:00AM, თანხის განაღდება, MCC: 6012, VISA, ••••1234", "CARD SETTLEMENT, TBCBGE22, GE11TB0000000000004003", "200", "", "611.4", "გადარიცხვა თანხის გატანა", "46275", "1005", "GE11TB0000000000004003", "CARD SETTLEMENT", "T5"},
+			{"46290", "ხელფასი სექტემბერი", "EMPLOYER LLC, TBCBGE22, GE11TB0000000000000001", "", "3000", "3611.4", "შემოსავალი", "46290", "1006", "GE11TB0000000000000001", "EMPLOYER LLC", "T6"},
+			{"46293", "მომსახურების საკომისიო", "", "2", "", "3609.4", "საკომისიო", "46293", "1007", "", "", "T7"},
+			{"46294", "პირადი გადარიცხვა თიბისიში", "NINO FRIEND, TBCBGE22, GE22TB0000000000009999", "", "25", "3634.4", "შემოსავალი", "46294", "1008", "GE22TB0000000000009999", "NINO FRIEND", "T8"},
+			{"46295", "კონვერტაცია", "გიორგი ექსამპლე, TBCBGE22, GE29TB7894545082100008", "25", "", "3609.4", "კონვერტაცია", "46295", "0", "GE29TB7894545082100008", "გიორგი ექსამპლე", "T9"},
+		}},
+	}
 }
 
-// FixtureBOG is a BoG-style sheet in Georgian with a signed amount column.
+// FixtureBOG mirrors BoG's export: a "დეტალები" (details) sheet with balances
+// one line per currency, and "ტრანზაქციები" with one amount column per currency.
 func FixtureBOG() []Sheet {
-	return []Sheet{{Name: "ამონაწერი", Rows: [][]string{
-		{"საქართველოს ბანკი"},
-		{"IBAN: GE60BG0000000123456789", "", "ვალუტა: GEL"},
-		{},
-		{"თარიღი", "ოპერაციის შინაარსი", "თანხა", "ნაშთი"},
-		{"11.09.2026", "გადარიცხვა - Giorgi Example", "200.00", "200.00"},
-		{"12.09.2026", "გადახდა - SPAR 45 BATUMI 8.40 GEL", "-8.40", "191.60"},
-		{"12.09.2026", "გადახდა - SPAR 45 BATUMI 8.40 GEL", "-8.40", "183.20"},
-		{"13.09.2026", "კონვერტაცია GEL-USD", "-100.00", "83.20"},
-		{"სულ", "", "91.60"},
-	}}}
+	return []Sheet{
+		{Name: "დეტალები", Rows: [][]string{
+			{"ანგარიშიდან ამონაწერი:"},
+			{"ანგარიშის მფლობელი:", "", "გიორგი ექსამპლე"},
+			{"ანგარიშის ნომერი:", "", "GE60BG0000000123456789"},
+			{"ბარათი:", "", "Student Card  (2567)"},
+			{"საწყისი თარიღი:", "", "01/09/2026"},
+			{"საბოლოო თარიღი:", "", "30/09/2026"},
+			{"საწყისი ნაშთი:", "", "0GEL"},
+			{"", "", "0USD"},
+			{"", "", "10GBP"},
+			{"საბოლოო ნაშთი:", "", "91.6GEL"},
+			{"", "", "47.52USD"},
+			{"", "", "3.49GBP"},
+		}},
+		{Name: "ტრანზაქციები", Rows: [][]string{
+			{"თარიღი", "დანიშნულება", "", "GEL", "USD", "EUR", "GBP"},
+			{"11/09/2026", "ჩარიცხვა - თანხა: GEL200.00; გადმომრიცხავი: გიორგი ექსამპლე; ანგარიში: GE29TB7894545082100008 GEL; ბანკი: TBC Bank TBCBGE22; დანიშნულება: პირადი გადარიცხვა", "", "200"},
+			{"12/09/2026", "გადახდა - თანხა: GEL8.40; ობიექტი: Spar, Batumi, Rustaveli 5; MCC:5411; თარიღი: 11/09/2026 19:05; ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 8.40 GEL", "", "-8.4"},
+			{"12/09/2026", "გადახდა - თანხა: GEL8.40; ობიექტი: Spar, Batumi, Rustaveli 5; MCC:5411; თარიღი: 11/09/2026 19:05; ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 8.40 GEL", "", "-8.4"},
+			{"13/09/2026", "გადახდა - თანხა GBP6.51; ავტომატური კონვერტაცია, კურსი: 3.442", "", "", "", "", "-6.51"},
+			{"13/09/2026", "ჩარიცხვა - თანხა GEL22.42; ავტომატური კონვერტაცია, კურსი: 3.442", "", "22.42"},
+			{"14/09/2026", "გადახდა - თანხა GEL2.50; გადახდა - თანხა: GEL2.50; რუსთავის ავტობუსი - მარშრუტის ნომერი 22; თარიღი: 14/09/2026 13:50:39; ბარათის No: ****2567 (ელ. საფულე)", "", "-2.5"},
+			{"15/09/2026", "გადარიცხვა - თანხა: GEL20.00; მიმღები: ნინო მეგობარი; ანგარიში: GE22BG0000000000008498 GEL; ბანკი: სს \"საქართველოს ბანკი\" BAGAGE22; დანიშნულება: ვახშამი", "", "-20"},
+			{"16/09/2026", "განაღდება - თანხა: GEL15.00; ბანკომატი: BOG ATM Kutaisi; MCC: 6011; თარიღი: 16/09/2026 16:49; ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 15.00 GEL", "", "-15"},
+			{"17/09/2026", "ჩარიცხვა - თანხა: USD47.52; ობიექტი: Refund Globalblue.com, Sweden; MCC: 9311; თარიღი: 17/09/2026 02:53; ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 47.52 USD", "", "", "47.52"},
+			{"19/09/2026", "გადახდა - თანხა GEL5.00; გადახდა, 19/09/2026 , შპს \"მაგთიკომი\", ტელეფონის ნომერი 5•• •• •• ••, გადახდის კოდი - •••••••••••", "", "-5"},
+			{"18/09/2026", "გადახდა - თანხა: GEL3.19; ობიექტი: GOOGLE *TikTok Videos, United States of America; MCC: 5734; თარიღი: 18/09/2026 00:00; ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 1.21 USD", "", "-3.19"},
+		}},
+	}
 }
