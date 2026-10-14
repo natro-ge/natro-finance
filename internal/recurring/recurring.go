@@ -57,6 +57,7 @@ type charge struct {
 	amount   int64 // positive, in the charge's own currency
 	gel      int64 // positive; 0 if not converted yet
 	category sql.NullInt64
+	bill     bool // in a category of bills (phone, utilities, rent, …)
 }
 
 type group struct {
@@ -64,6 +65,10 @@ type group struct {
 	merchantID          sql.NullInt64
 	charges             []charge
 }
+
+// billCategories are paid in parts at times (several phone top-ups a month),
+// so a monthly bill there may have more charges per month.
+var billCategories = map[string]bool{"Mobile & Internet": true, "Utilities": true, "Rent": true, "Subscriptions": true, "Education": true}
 
 // Found is a recurring charge detected in the ledger.
 type Found struct {
@@ -131,7 +136,7 @@ func dropOldPrices(fs []Found) []Found {
 func loadGroups(ctx context.Context, q store.Querier, now time.Time) ([]*group, error) {
 	rows, err := q.QueryContext(ctx, `SELECT t.occurred_at, t.amount_minor, t.currency, t.original_amount_minor,
 			t.original_currency, t.amount_gel_minor, t.merchant_id, COALESCE(m.normalized_name, ''), t.counterparty,
-			t.counterparty_account, t.category_id
+			t.counterparty_account, t.category_id, COALESCE(c.name, '')
 		FROM transactions t
 		LEFT JOIN merchants m ON m.id = t.merchant_id
 		LEFT JOIN categories c ON c.id = t.category_id
@@ -147,12 +152,12 @@ func loadGroups(ctx context.Context, q store.Querier, now time.Time) ([]*group, 
 	byKey := map[string]*group{}
 	var order []*group
 	for rows.Next() {
-		var at, ccy, merchant, counterparty, counterpartyAcc string
+		var at, ccy, merchant, counterparty, counterpartyAcc, category string
 		var amount int64
 		var origAmount, gel, merchantID, categoryID sql.NullInt64
 		var origCcy sql.NullString
 		if err := rows.Scan(&at, &amount, &ccy, &origAmount, &origCcy, &gel, &merchantID, &merchant, &counterparty,
-			&counterpartyAcc, &categoryID); err != nil {
+			&counterpartyAcc, &categoryID, &category); err != nil {
 			return nil, err
 		}
 		var key, name string
@@ -169,7 +174,7 @@ func loadGroups(ctx context.Context, q store.Querier, now time.Time) ([]*group, 
 		default:
 			continue
 		}
-		c := charge{amount: -amount, category: categoryID}
+		c := charge{amount: -amount, category: categoryID, bill: billCategories[category]}
 		if origCcy.Valid && origCcy.String != "" { // a foreign charge: its own price is what repeats
 			ccy, c.amount = origCcy.String, origAmount.Int64
 		}
@@ -286,9 +291,10 @@ func detect(g *group, all []charge, now time.Time) (Found, bool) {
 // least three consecutive calendar months, the last of them this month or
 // the one before, with most monthly totals within ±50% of their median.
 const (
-	billMonths    = 3
-	billPerMonth  = 2
-	billTolerance = 0.5
+	billMonths                 = 3
+	billPerMonth               = 2
+	billPerMonthInBillCategory = 6
+	billTolerance              = 0.5
 )
 
 func detectMonthlyBill(g *group, now time.Time) (Found, bool) {
@@ -309,7 +315,11 @@ func detectMonthlyBill(g *group, now time.Time) (Found, bool) {
 	months := 0
 	for m := last; ; m = m.AddDate(0, -1, 0) {
 		cs := byMonth[m]
-		if len(cs) == 0 || len(cs) > billPerMonth {
+		max := billPerMonth
+		if len(cs) > 0 && cs[len(cs)-1].bill {
+			max = billPerMonthInBillCategory
+		}
+		if len(cs) == 0 || len(cs) > max {
 			break
 		}
 		var total, gel int64

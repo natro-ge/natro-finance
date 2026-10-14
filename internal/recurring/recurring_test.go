@@ -230,6 +230,12 @@ func TestMonthlyBills(t *testing.T) {
 	for i, d := range []string{"2026-07-15", "2026-08-14", "2026-09-16", "2026-10-15"} {
 		l.pay(d, "TELASI", []int64{4500, 6200, 3800, 5100}[i], 0)
 	}
+	// Internet top-ups, sometimes several a month (a bill category).
+	silk, _ := store.CategoryIDByName(ctx, l.db, "Mobile & Internet")
+	for _, d := range []string{"2026-08-01", "2026-08-03", "2026-08-09", "2026-08-20", "2026-09-04", "2026-09-18", "2026-10-02", "2026-10-07", "2026-10-12"} {
+		l.pay(d, "SILKNET", 700, 0)
+	}
+	l.db.Exec(`UPDATE transactions SET category_id = ? WHERE merchant_raw = 'SILKNET'`, silk)
 	// Phone top-ups once or twice a month.
 	for _, d := range []string{"2026-08-02", "2026-08-20", "2026-09-05", "2026-10-01", "2026-10-12"} {
 		l.pay(d, "MAGTI", 1000, 0)
@@ -261,6 +267,9 @@ func TestMonthlyBills(t *testing.T) {
 	}
 	if f := got["MAGTI"]; !f.Varies || f.Amount != 2000 || f.Charges != 5 {
 		t.Errorf("top-ups = %+v", f)
+	}
+	if f := got["SILKNET"]; f.Period != "monthly" || f.Charges != 9 {
+		t.Errorf("several top-ups a month = %+v", f)
 	}
 	for _, name := range []string{"NIKORA", "OLD GYM"} {
 		if _, ok := got[name]; ok {

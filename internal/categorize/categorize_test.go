@@ -25,6 +25,13 @@ func TestNormalize(t *testing.T) {
 		"ORI NABIJI 17 TBILISI":             "ORI NABIJI",
 		"TBILISI ENERGY":                    "TBILISI ENERGY",
 		"PAYPAL *STEAM GAMES 4029357733 LU": "PAYPAL STEAM GAMES",
+		"SPOTIFY P3968D44E":                 "SPOTIFY",
+		"Spotify P38B2D, Stockholm":         "SPOTIFY",
+		"SPOTIFY AB":                        "SPOTIFY",
+		"HETZNER ONLINE GMBH":               "HETZNER ONLINE",
+		"GPC24 VAKE":                        "GPC VAKE",
+		"2GIS":                              "GIS",
+		"B2B MARKET":                        "B2B MARKET",
 	}
 	for in, want := range cases {
 		if got := Normalize(in); got != want {

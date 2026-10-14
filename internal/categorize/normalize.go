@@ -20,6 +20,15 @@ var legalForms = setOf(
 	"შპს", "შ.პ.ს", "სს", "ს.ს", "ი.მ", "იმ", "ი/მ", "I/E",
 )
 
+// Company suffixes from abroad, dropped after the first word only ("SPOTIFY
+// AB", "SOME SHOP SA").
+var foreignForms = setOf("AB", "AG", "BV", "NV", "OY", "OYJ", "SA", "SAS", "SRL", "SPA", "SARL", "LIMITED",
+	"PTE", "PTY", "KFT", "OOO", "SRO", "APS", "ASA", "SE")
+
+// NormalizeVersion changes whenever Normalize does, so stored merchants are
+// re-linked (ledger.RenormalizeMerchants).
+const NormalizeVersion = 2
+
 // Trailing tokens that are locations, not part of the merchant name.
 var locations = setOf(
 	// Countries
@@ -58,6 +67,11 @@ func Normalize(raw string) string {
 		tok = strings.TrimFunc(tok, unicode.IsDigit)
 		tok = strings.Trim(tok, ".-+")
 		if !hasLetter(tok) {
+			continue
+		}
+		// After the name: invoice references with digits inside
+		// ("SPOTIFY P3968D44E", a new one each month) and foreign company forms.
+		if len(tokens) > 0 && (strings.ContainsFunc(tok, unicode.IsDigit) || foreignForms[tok]) {
 			continue
 		}
 		if len([]rune(tok)) == 1 && tok != "&" {
