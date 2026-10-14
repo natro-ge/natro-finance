@@ -441,7 +441,7 @@ finance/
 - [x] Subscription detection, reminders, page, `/subs`
 - [x] Weekly and monthly summaries (+ `/report`)
 
-✅ 14 Oct 2026: built and tested; on the local copy of the real data (Jul–Oct) the reconstructed TBC balance matches the statement on all 27 days, and 3 recurring-charge candidates are found. Deployed when `deploy.ps1` runs; the database migrates itself.
+✅ 14 Oct 2026: live. Two years of statements imported (BoG Oct 2024 – Oct 2026 with its daily "ნაშთი" balance lines, TBC GEL and USD): 3,173 transactions. Net worth history checks out against the banks: 2,178 of 2,180 consecutive BoG daily balances add up exactly, and the worked-back TBC balance equals the statement's running balance on all 354 days. Fixed along the way: BoG converted card payments booked as exchanges (23, now spending), merchant names with invoice references ("SPOTIFY P3968D44E"), the cards table never filled for early imports.
 
 ### Phase 4: Own Android app (optional)
 
