@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -171,20 +172,11 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 			date, err := parseDate(get(fDate))
 			if err != nil {
 				if nonEmpty(cells) >= 3 {
-					st.Errors = append(st.Errors, RowError{sh.Name, i + 1, "date: " + err.Error()})
+					st.Errors = append(st.Errors, RowError{sh.Name, i + 1, "date: " + err.Error(), maskedCells(headers, cells)})
 				}
 				continue
 			}
-			row := Row{Sheet: info.Name, Line: i + 1, Date: date, Raw: map[string]string{}}
-			for c, v := range cells {
-				if v = strings.TrimSpace(v); v != "" {
-					h := fmt.Sprintf("col%d", c+1)
-					if c < len(headers) && strings.TrimSpace(headers[c]) != "" {
-						h = strings.TrimSpace(headers[c])
-					}
-					row.Raw[h] = mask.Cell(v)
-				}
-			}
+			row := Row{Sheet: info.Name, Line: i + 1, Date: date, Raw: maskedCells(headers, cells)}
 			if pd := get(fPostedDate); pd != "" {
 				if t, err := parseDate(pd); err == nil {
 					row.PostedDate = t
@@ -199,7 +191,7 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 				amount, row.Currency, err = currencyColumnAmount(cells, ccyCols, colCcy)
 			}
 			if err != nil {
-				st.Errors = append(st.Errors, RowError{sh.Name, i + 1, err.Error()})
+				st.Errors = append(st.Errors, RowError{sh.Name, i + 1, err.Error(), row.Raw})
 				continue
 			}
 			if isDebitMarker(get(fType)) && amount > 0 {
@@ -682,6 +674,54 @@ func isFooter(cells []string) bool {
 	}
 	return false
 }
+
+// maskedCells maps a row's non-empty cells to their headers, masked.
+func maskedCells(headers, cells []string) map[string]string {
+	out := map[string]string{}
+	for c, v := range cells {
+		if v = strings.TrimSpace(v); v != "" {
+			h := fmt.Sprintf("col%d", c+1)
+			if c < len(headers) && strings.TrimSpace(headers[c]) != "" {
+				h = strings.TrimSpace(headers[c])
+			}
+			out[h] = mask.Cell(v)
+		}
+	}
+	return out
+}
+
+// SummarizeErrors groups unreadable rows by reason, most frequent first:
+// "546× amount: … (e.g. ტრანზაქციები row 12)".
+func SummarizeErrors(errs []RowError, max int) []string {
+	type group struct {
+		n     int
+		first RowError
+	}
+	byReason := map[string]*group{}
+	var order []string
+	for _, e := range errs {
+		key := digitsRe.ReplaceAllString(e.Err, "#")
+		g := byReason[key]
+		if g == nil {
+			g = &group{first: e}
+			byReason[key] = g
+			order = append(order, key)
+		}
+		g.n++
+	}
+	sort.SliceStable(order, func(i, j int) bool { return byReason[order[i]].n > byReason[order[j]].n })
+	var out []string
+	for i, k := range order {
+		if i == max {
+			break
+		}
+		g := byReason[k]
+		out = append(out, fmt.Sprintf("%d× %s (e.g. %s row %d)", g.n, g.first.Err, g.first.Sheet, g.first.Line))
+	}
+	return out
+}
+
+var digitsRe = regexp.MustCompile(`\d+`)
 
 var closingWords = []string{"CLOSING BALANCE", "BALANCE AT THE END", "საბოლოო ნაშთი", "ნაშთი პერიოდის ბოლოს"}
 

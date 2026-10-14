@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,5 +75,32 @@ func TestRepairUnpairsWrongLeg(t *testing.T) {
 	}
 	if l.TransferPairID.Valid || !l.IsInternalTransfer || l.Type != store.TypeFX {
 		t.Errorf("exchange leg = %+v", l)
+	}
+}
+
+func TestUnreadableRowsKept(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	st := &parse.Statement{Bank: "BOG", Source: "bog_xlsx", Filename: "bog.xlsx",
+		Errors: []parse.RowError{{Sheet: "ტრანზაქციები", Line: 12, Err: `amount: bad amount "1.2.3"`,
+			Raw: map[string]string{"თარიღი": "12/09/2026", "GEL": "1.2.3"}}}}
+	for i := 0; i < 2; i++ {
+		res, err := Import(ctx, db, st)
+		if err != nil || res.Failed != 1 {
+			t.Fatalf("import: %+v %v", res, err)
+		}
+	}
+	var n int
+	var errText, body string
+	db.QueryRow(`SELECT COUNT(*), MAX(error), MAX(body) FROM raw_events WHERE parse_status = 'failed' AND source = 'bog_xlsx'`).Scan(&n, &errText, &body)
+	if n != 1 || !strings.Contains(errText, "bad amount") || !strings.Contains(body, `"line":12`) {
+		t.Errorf("kept %d: %s %s", n, errText, body)
+	}
+	// Retrying failed messages leaves statement rows alone.
+	if k, _ := store.RetryFailedEvents(ctx, db); k != 0 {
+		t.Errorf("retried %d statement rows", k)
+	}
+	if got := parse.SummarizeErrors(st.Errors, 3); len(got) != 1 || !strings.HasPrefix(got[0], "1× amount: bad amount") {
+		t.Errorf("summary = %q", got)
 	}
 }

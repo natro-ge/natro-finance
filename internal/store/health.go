@@ -71,7 +71,9 @@ func FailedEvents(ctx context.Context, q Querier, limit int) ([]FailedEvent, err
 
 // RetryFailedEvents puts failed messages back in the queue (after a parser fix).
 func RetryFailedEvents(ctx context.Context, q Querier) (int64, error) {
-	res, err := q.ExecContext(ctx, `UPDATE raw_events SET parse_status = 'pending', error = '' WHERE parse_status = 'failed'`)
+	// Statement rows are read again by importing the file again.
+	res, err := q.ExecContext(ctx, `UPDATE raw_events SET parse_status = 'pending', error = ''
+		WHERE parse_status = 'failed' AND source NOT IN ('tbc_xlsx', 'bog_xlsx')`)
 	if err != nil {
 		return 0, err
 	}

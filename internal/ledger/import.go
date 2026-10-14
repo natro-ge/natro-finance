@@ -268,6 +268,21 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 			}
 		}
 
+		// Rows no parser could read are kept (masked), with the reason, so a
+		// parser fix can be checked against them.
+		for _, e := range st.Errors {
+			cells, _ := json.Marshal(e.Raw)
+			sum := sha256.Sum256(append([]byte(e.Sheet+"|"), cells...))
+			body, _ := json.Marshal(rawBody{File: st.Filename, Sheet: e.Sheet, Line: e.Line, Cells: e.Raw})
+			if _, err := tx.ExecContext(ctx, `INSERT INTO raw_events (client_event_id, received_at, source,
+				sender_or_package, body, parse_status, parser_version, error) VALUES (?, ?, ?, ?, ?, 'failed', ?, ?)
+				ON CONFLICT (client_event_id) DO UPDATE SET error = excluded.error, received_at = excluded.received_at`,
+				"stmt-failed:"+st.Bank+":"+hex.EncodeToString(sum[:10]), now, st.Source, st.Filename, string(body),
+				ParserVersion, e.Err); err != nil {
+				return err
+			}
+		}
+
 		for _, b := range st.Closing {
 			accID, _, err := store.EnsureAccount(ctx, tx, st.Bank, b.AccountIBAN, b.Currency)
 			if err != nil {

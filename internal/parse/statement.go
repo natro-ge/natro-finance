@@ -35,6 +35,7 @@ type RowError struct {
 	Sheet string
 	Line  int
 	Err   string
+	Raw   map[string]string // header -> masked cell, kept so the row can be looked at
 }
 
 // SheetInfo describes how a sheet was read (shown on the import preview).

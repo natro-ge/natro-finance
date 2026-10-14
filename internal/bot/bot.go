@@ -362,7 +362,11 @@ func (c *Core) ImportStatement(ctx context.Context, fxc *fx.Client, r io.Reader,
 		text += fmt.Sprintf("\n%d card holds never posted (left out of totals)", res.StalePending)
 	}
 	if res.Failed > 0 {
-		text += fmt.Sprintf("\n⚠️ %d rows couldn't be read", res.Failed)
+		text += fmt.Sprintf("\n⚠️ %d rows couldn't be read:", res.Failed)
+		for _, r := range parse.SummarizeErrors(st.Errors, 3) {
+			text += "\n• " + esc(r)
+		}
+		text += "\nThey're listed on the dashboard's Health page."
 	}
 	return text
 }
