@@ -20,7 +20,13 @@ type Scheduler struct {
 	// SendReply posts a message with buttons (new subscription candidates);
 	// without it only the text is sent.
 	SendReply func(ctx context.Context, r Reply)
+	// LastBackup reports when the nightly backup last succeeded (false:
+	// backups aren't set up); a backup older than two days is reported.
+	LastBackup func() (time.Time, bool)
 }
+
+// backupOverdue is how old the last backup may get before the bot warns.
+const backupOverdue = 48 * time.Hour
 
 // Run checks once a minute until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) {
@@ -119,6 +125,18 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		}
 		if text != "" {
 			s.Send(ctx, text)
+		}
+	}
+
+	// The nightly backup stopped working.
+	if s.LastBackup != nil {
+		if at, ok := s.LastBackup(); ok && now.Sub(at) > backupOverdue {
+			if ok, err := once(ctx, db, "backup_overdue", now.Format("2006-01-02"), now); err != nil {
+				return err
+			} else if ok {
+				s.Send(ctx, fmt.Sprintf("⚠️ The last backup was %d days ago (%s). Check it with:\n<code>ssh root@natro-vps journalctl -u finance-backup -n 20</code>",
+					int(now.Sub(at).Hours()/24), at.In(store.Tbilisi).Format("02 Jan 15:04")))
+			}
 		}
 	}
 

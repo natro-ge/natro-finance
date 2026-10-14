@@ -11,6 +11,9 @@
     <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}sends every payment{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last TBC import</div><div class="tile-value small-value">{{with index .LastImports "TBC"}}{{dateLong .}}{{else}}never{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last BoG import</div><div class="tile-value small-value">{{with index .LastImports "BOG"}}{{dateLong .}}{{else}}never{{end}}</div></div>
+  <div class="tile"><div class="tile-label">Last backup</div>
+    <div class="tile-value small-value">{{if .BackupOn}}<span class="{{if .BackupLate}}worse{{end}}">{{dateLong .LastBackup}} {{clock .LastBackup}}</span>{{else}}not set up{{end}}</div>
+    <div class="tile-delta muted">{{if .BackupOn}}encrypted, in Cloudflare R2 · nightly{{else}}docs/GO-LIVE.md step 9{{end}}</div></div>
 </section>
 
 <section class="card">

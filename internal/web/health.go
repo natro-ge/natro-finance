@@ -17,6 +17,9 @@ type healthData struct {
 	Missing     []store.TxView // Wallet taps / gaps waiting for an amount
 	OldPending  []store.TxView // real-time captures no statement has confirmed yet
 	LastImports map[string]string
+	BackupOn    bool   // the nightly backup has run at least once
+	LastBackup  string // stored time format
+	BackupLate  bool
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +47,11 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if d.LastImports, err = store.LastImports(ctx, s.DB); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if s.LastBackup != nil {
+		if at, ok := s.LastBackup(); ok {
+			d.BackupOn, d.LastBackup, d.BackupLate = true, store.FormatTime(at), now.Sub(at) > 48*time.Hour
+		}
 	}
 	s.render(w, r, "health", page{Title: "Health", Active: "health", D: d})
 }

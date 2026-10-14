@@ -212,6 +212,17 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	srv.NoAuth, srv.TrustCloudflare = *noAuth, *cloudflare
+	// deploy/backup.sh writes the time of each successful backup next to the database.
+	stampPath := filepath.Join(filepath.Dir(*dbPath), "last-backup")
+	lastBackup := func() (time.Time, bool) {
+		b, err := os.ReadFile(stampPath)
+		if err != nil {
+			return time.Time{}, false
+		}
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+		return t, err == nil
+	}
+	srv.LastBackup = lastBackup
 
 	// Phone capture: /ingest is enabled when FINANCE_INGEST_TOKEN is set.
 	proc := ingest.NewProcessor(db)
@@ -238,7 +249,7 @@ func serve(ctx context.Context, args []string) error {
 			return fmt.Errorf("telegram: %w", err)
 		}
 		b.FX = fxc
-		sched := &bot.Scheduler{Core: core, Send: b.SendText, SendReply: func(ctx context.Context, r bot.Reply) {
+		sched := &bot.Scheduler{Core: core, Send: b.SendText, LastBackup: lastBackup, SendReply: func(ctx context.Context, r bot.Reply) {
 			if _, err := b.Send(ctx, r); err != nil {
 				log.Printf("telegram: send: %v", err)
 			}

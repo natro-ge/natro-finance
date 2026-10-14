@@ -43,6 +43,7 @@ func setup(t *testing.T) (*store.DB, http.Handler) {
 	}
 	srv.Now = func() time.Time { return time.Date(2026, 9, 29, 12, 0, 0, 0, store.Tbilisi) }
 	srv.NoAuth = true
+	srv.LastBackup = func() (time.Time, bool) { return time.Date(2026, 9, 29, 3, 40, 0, 0, store.Tbilisi), true }
 	return db, srv.Handler([]string{"localhost", "example.com"})
 }
 
@@ -71,7 +72,7 @@ func TestPagesRender(t *testing.T) {
 		"/settings":                   "GE••TB••••0008",
 		"/transactions/1/edit":        "Use this category for every transaction",
 		"/transactions/1/row":         "tx-1",
-		"/health":                     "Sources",
+		"/health":                     "Last backup",
 		"/api/summary":                "spent_minor",
 		"/networth":                   "networth-data",
 		"/networth?range=all":         "Bank accounts",

@@ -50,6 +50,8 @@ type Server struct {
 	// BotOn is shown on the Health page; OnRetry wakes the message processor.
 	BotOn   bool
 	OnRetry func()
+	// LastBackup reports when the nightly backup last succeeded (Health page).
+	LastBackup func() (time.Time, bool)
 
 	pages map[string]*template.Template
 

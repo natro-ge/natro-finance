@@ -79,3 +79,29 @@ func TestBudgetAverages(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupOverdue(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 20, 12, 0, 0, 0, store.Tbilisi)
+	c, _ := setup(t, now)
+	var sent []string
+	s := &Scheduler{Core: c, Send: func(ctx context.Context, text string) { sent = append(sent, text) }}
+	last, ok := now.Add(-30*time.Hour), true
+	s.LastBackup = func() (time.Time, bool) { return last, ok }
+	s.Tick(ctx)
+	if len(sent) != 0 {
+		t.Fatalf("warned about a recent backup: %q", sent)
+	}
+	last = now.Add(-73 * time.Hour)
+	s.Tick(ctx)
+	s.Tick(ctx)
+	if len(sent) != 1 || !strings.Contains(sent[0], "last backup was 3 days ago") {
+		t.Fatalf("sent = %q", sent)
+	}
+	ok = false // not set up: nothing to say
+	c.Now = func() time.Time { return now.AddDate(0, 0, 1) }
+	s.Tick(ctx)
+	if len(sent) != 1 {
+		t.Errorf("warned without backups set up: %q", sent)
+	}
+}
