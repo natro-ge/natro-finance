@@ -54,17 +54,17 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 	now := s.Core.now()
 	db := s.Core.DB
 
-	// Sunday 20:00: weekly summary + statement reminder.
+	// Sunday 20:00: weekly report + statement reminder.
 	if now.Weekday() == time.Sunday && now.Hour() >= 20 {
 		y, w := now.ISOWeek()
 		if ok, err := once(ctx, db, "weekly", fmt.Sprintf("%d-W%02d", y, w), now); err != nil {
 			return err
 		} else if ok {
-			text, err := s.Core.Week(ctx)
+			text, err := s.Core.WeeklyReport(ctx)
 			if err != nil {
 				return err
 			}
-			s.Send(ctx, "🗓 "+text+"\n\nTime to import this week's statements: export them in the bank apps and send the .xlsx files here.")
+			s.Send(ctx, text)
 		}
 	}
 
@@ -74,12 +74,11 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		if ok, err := once(ctx, db, "monthly", prev.Format("2006-01"), now); err != nil {
 			return err
 		} else if ok {
-			before := prev.AddDate(0, -1, 0)
-			text, err := s.Core.Summary(ctx, prev.Format("January 2006"), prev, prev.AddDate(0, 1, 0), before, prev, "")
+			text, err := s.Core.MonthlyReport(ctx, prev)
 			if err != nil {
 				return err
 			}
-			s.Send(ctx, "📊 "+text)
+			s.Send(ctx, text)
 		}
 	}
 

@@ -1,0 +1,280 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"tuxa.ge/finance/internal/money"
+	"tuxa.ge/finance/internal/networth"
+	"tuxa.ge/finance/internal/store"
+	"tuxa.ge/finance/internal/textutil"
+)
+
+func gel(minor int64) string { return money.FormatCurrency(minor, "GEL") }
+
+// change renders a difference as "▲ 12.00 ₾" / "▼ 12.00 ₾".
+func change(d int64) string {
+	if d < 0 {
+		return "▼ " + gel(-d)
+	}
+	return "▲ " + gel(d)
+}
+
+func dayStart(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, store.Tbilisi)
+}
+
+// WeeklyReport is Sunday evening's message: the week's spending, budgets at
+// risk, charges coming up, net worth, and what's waiting for an answer or a
+// statement.
+func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
+	now := c.now()
+	day := dayStart(now)
+	start := day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7)) // Monday
+	end := start.AddDate(0, 0, 7)
+	tot, err := store.PeriodTotals(ctx, c.DB, start, end)
+	if err != nil {
+		return "", err
+	}
+	prev, err := store.PeriodTotals(ctx, c.DB, start.AddDate(0, 0, -7), start)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "🗓 <b>Week %s – %s</b>\nSpent <b>%s</b>", start.Format("2 Jan"), end.AddDate(0, 0, -1).Format("2 Jan"), gel(tot.Spending))
+	if prev.Spending > 0 {
+		fmt.Fprintf(&b, " (%s vs last week)", change(tot.Spending-prev.Spending))
+	}
+	if tot.Income > 0 {
+		fmt.Fprintf(&b, "\nIncome %s", gel(tot.Income))
+	}
+	cats, err := store.CategoryTotals(ctx, c.DB, start, end, "expense")
+	if err != nil {
+		return "", err
+	}
+	var top []string
+	for i, ct := range cats {
+		if i == 3 {
+			break
+		}
+		top = append(top, fmt.Sprintf("%s %s %s", ct.Icon, esc(ct.Name), gel(ct.Amount)))
+	}
+	if len(top) > 0 {
+		b.WriteString("\n" + strings.Join(top, " · "))
+	}
+
+	// Budgets: only the ones that need attention.
+	m, err := store.Budgets(ctx, c.DB, now)
+	if err != nil {
+		return "", err
+	}
+	if budgeted := m.Budgeted(); len(budgeted) > 0 {
+		var warn []string
+		for _, l := range budgeted {
+			if l.Percent() >= 80 {
+				icon := "⚠️"
+				if l.Percent() >= 100 {
+					icon = "🚨"
+				}
+				warn = append(warn, fmt.Sprintf("%s %s %d%%", icon, esc(l.Name), l.Percent()))
+			}
+		}
+		fmt.Fprintf(&b, "\n\n<b>Budgets</b> (%s left in %s): ", textutil.Plural(m.DaysLeft, "day"), m.Start.Format("January"))
+		if len(warn) == 0 {
+			b.WriteString("all under 80% ✓")
+		} else {
+			b.WriteString(strings.Join(warn, " · "))
+		}
+	}
+
+	// Charges in the coming week.
+	subs, err := store.RecurringList(ctx, c.DB, store.RecurringConfirmed)
+	if err != nil {
+		return "", err
+	}
+	var soon []string
+	for _, r := range subs {
+		if d := r.DaysUntil(now); d >= 0 && d <= 7 {
+			next, _ := time.ParseInLocation(store.DateLayout, r.NextExpected, store.Tbilisi)
+			soon = append(soon, fmt.Sprintf("• %s: %s on %s", esc(c.subName(r)), subAmount(r), next.Format("Mon 2 Jan")))
+		}
+	}
+	if len(soon) > 0 {
+		b.WriteString("\n\n<b>Coming up</b>\n" + strings.Join(soon, "\n"))
+	}
+
+	if book, err := networth.Load(ctx, c.DB); err != nil {
+		return "", err
+	} else if s := book.Now(now); s.HasData() {
+		before := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))
+		fmt.Fprintf(&b, "\n\n💰 Net worth %s (%s this week)", gel(s.Total), change(s.Total-before))
+	}
+
+	todo, err := c.todo(ctx)
+	if err != nil {
+		return "", err
+	}
+	if todo != "" {
+		b.WriteString("\n\n" + todo)
+	}
+	b.WriteString("\n\nTime to import this week's statements: export them in the bank apps and send the .xlsx files here.")
+	return b.String(), nil
+}
+
+// todo lists what waits for the owner: categories, gap answers, amounts.
+func (c *Core) todo(ctx context.Context) (string, error) {
+	cov, err := store.GetCoverage(ctx, c.DB)
+	if err != nil {
+		return "", err
+	}
+	var gaps, amounts, pending int
+	err = c.DB.QueryRowContext(ctx, `SELECT
+			COUNT(*) FILTER (WHERE status = 'missing' AND amount_minor != 0),
+			COUNT(*) FILTER (WHERE status = 'missing' AND amount_minor = 0),
+			COUNT(*) FILTER (WHERE status = 'pending')
+		FROM transactions WHERE is_internal_transfer = 0`).Scan(&gaps, &amounts, &pending)
+	if err != nil {
+		return "", err
+	}
+	var parts []string
+	if cov.Uncategorized > 0 {
+		parts = append(parts, "❓ "+textutil.Plural(cov.Uncategorized, "payment")+" without a category")
+	}
+	if gaps > 0 {
+		parts = append(parts, "🔎 "+textutil.Plural(gaps, "balance gap")+" to explain")
+	}
+	if amounts > 0 {
+		parts = append(parts, "💳 "+textutil.Plural(amounts, "payment")+" without an amount")
+	}
+	if pending > 0 {
+		parts = append(parts, "⏳ "+textutil.Plural(pending, "capture")+" waiting for a statement")
+	}
+	return strings.Join(parts, "\n"), nil
+}
+
+// MonthlyReport describes a finished month: income and spending against the
+// month before and the average, category changes, budgets kept, recurring
+// charges and net worth.
+func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, error) {
+	start := store.MonthStart(month)
+	end := start.AddDate(0, 1, 0)
+	prevStart := start.AddDate(0, -1, 0)
+	tot, err := store.PeriodTotals(ctx, c.DB, start, end)
+	if err != nil {
+		return "", err
+	}
+	prev, err := store.PeriodTotals(ctx, c.DB, prevStart, start)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "📊 <b>%s</b>\nSpent <b>%s</b> · income %s · ", start.Format("January 2006"), gel(tot.Spending), gel(tot.Income))
+	if net := tot.Income - tot.Spending; net >= 0 {
+		fmt.Fprintf(&b, "saved <b>%s</b>", gel(net))
+		if tot.Income > 0 {
+			fmt.Fprintf(&b, " (%d%%)", net*100/tot.Income)
+		}
+	} else {
+		fmt.Fprintf(&b, "<b>%s more out than in</b>", gel(-net))
+	}
+	var cmp []string
+	if prev.Count > 0 {
+		cmp = append(cmp, fmt.Sprintf("%s vs %s", change(tot.Spending-prev.Spending), prevStart.Format("January")))
+	}
+	// Average of up to three months before, counting only months with data.
+	var sum int64
+	n := 0
+	for i := 1; i <= 3; i++ {
+		ms := start.AddDate(0, -i, 0)
+		t, err := store.PeriodTotals(ctx, c.DB, ms, ms.AddDate(0, 1, 0))
+		if err != nil {
+			return "", err
+		}
+		if t.Count > 0 {
+			sum += t.Spending
+			n++
+		}
+	}
+	if n > 1 {
+		cmp = append(cmp, fmt.Sprintf("%s vs the %d-month average", change(tot.Spending-sum/int64(n)), n))
+	}
+	if len(cmp) > 0 {
+		b.WriteString("\nSpending " + strings.Join(cmp, ", "))
+	}
+	if tot.Count == 0 {
+		b.WriteString("\nNo transactions that month.")
+		return b.String(), nil
+	}
+
+	cats, err := store.CategoryTotals(ctx, c.DB, start, end, "expense")
+	if err != nil {
+		return "", err
+	}
+	prevCats, err := store.CategoryTotals(ctx, c.DB, prevStart, start, "expense")
+	if err != nil {
+		return "", err
+	}
+	before := map[int64]int64{}
+	for _, ct := range prevCats {
+		before[ct.CategoryID] = ct.Amount
+	}
+	b.WriteString("\n\n<b>Top categories</b>")
+	for i, ct := range cats {
+		if i == 5 {
+			break
+		}
+		fmt.Fprintf(&b, "\n%s %s %s", ct.Icon, esc(ct.Name), gel(ct.Amount))
+		if p, ok := before[ct.CategoryID]; ok && prev.Count > 0 {
+			fmt.Fprintf(&b, " (%s)", change(ct.Amount-p))
+		} else if prev.Count > 0 {
+			b.WriteString(" (new)")
+		}
+	}
+
+	// Budgets against that month's spending (today's limits).
+	m, err := store.Budgets(ctx, c.DB, end.Add(-time.Second))
+	if err != nil {
+		return "", err
+	}
+	if budgeted := m.Budgeted(); len(budgeted) > 0 {
+		var over []string
+		for _, l := range budgeted {
+			if l.Left() < 0 {
+				over = append(over, fmt.Sprintf("%s (+%s)", esc(l.Name), gel(-l.Left())))
+			}
+		}
+		fmt.Fprintf(&b, "\n\n<b>Budgets</b>: %d of %d kept", len(budgeted)-len(over), len(budgeted))
+		if len(over) > 0 {
+			sort.Strings(over)
+			b.WriteString(" · over: " + strings.Join(over, ", "))
+		} else {
+			b.WriteString(" ✓")
+		}
+	}
+
+	subs, err := store.RecurringList(ctx, c.DB, store.RecurringConfirmed)
+	if err != nil {
+		return "", err
+	}
+	if len(subs) > 0 {
+		var monthly int64
+		for _, r := range subs {
+			monthly += r.MonthlyGEL()
+		}
+		fmt.Fprintf(&b, "\n\n🔁 Subscriptions &amp; bills: %s a month (%d)", gel(monthly), len(subs))
+	}
+
+	book, err := networth.Load(ctx, c.DB)
+	if err != nil {
+		return "", err
+	}
+	if book.Now(c.now()).HasData() {
+		last := book.TotalAt(end.AddDate(0, 0, -1).Format(store.DateLayout))
+		first := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))
+		fmt.Fprintf(&b, "\n💰 Net worth %s at the end of %s (%s)", gel(last), start.Format("January"), change(last-first))
+	}
+	return b.String(), nil
+}

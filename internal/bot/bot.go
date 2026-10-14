@@ -69,6 +69,7 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "balance", Description: "Balances and net worth"},
 		{Command: "budget", Description: "This month's budgets"},
 		{Command: "subs", Description: "Subscriptions and bills"},
+		{Command: "report", Description: "Last month's report"},
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},
@@ -293,6 +294,8 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		text, err = b.Core.Undo(ctx)
 	case "/budget":
 		text, err = b.Core.Budget(ctx)
+	case "/report":
+		text, err = b.Core.MonthlyReport(ctx, store.MonthStart(b.Core.now()).AddDate(0, -1, 0))
 	case "/subs":
 		r, err := b.Core.Subs(ctx)
 		if err != nil {
