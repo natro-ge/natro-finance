@@ -7,18 +7,6 @@ import (
 	"unicode"
 )
 
-// Upper upper-cases Latin/Cyrillic text but leaves Georgian Mkhedruli letters
-// alone. Go's strings.ToUpper maps them to Mtavruli (Unicode 11), which banks
-// never use and which would make "ნიკორა" and "ᲜᲘᲙᲝᲠᲐ" different keys.
-func Upper(s string) string {
-	return strings.Map(func(r rune) rune {
-		if isGeorgian(r) {
-			return r
-		}
-		return unicode.ToUpper(r)
-	}, s)
-}
-
 // Fold maps Mtavruli capitals back to Mkhedruli and upper-cases everything
 // else, so text typed either way compares equal.
 func Fold(s string) string {

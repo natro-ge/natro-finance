@@ -29,23 +29,13 @@ type Worker struct {
 	S  suggester
 	// OnSuggested is told which transactions just got an AI category.
 	OnSuggested func(ctx context.Context, txIDs []int64)
-
-	wake chan struct{}
 }
 
 func NewWorker(db *store.DB, s suggester) *Worker {
-	return &Worker{DB: db, S: s, wake: make(chan struct{}, 1)}
+	return &Worker{DB: db, S: s}
 }
 
-// Notify asks the worker to run soon (after an import).
-func (w *Worker) Notify() {
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
-}
-
-// Run works through new merchants every 10 minutes or when notified.
+// Run works through new merchants every 10 minutes.
 func (w *Worker) Run(ctx context.Context) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
@@ -65,7 +55,6 @@ func (w *Worker) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-w.wake:
 		case <-t.C:
 		}
 	}

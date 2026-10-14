@@ -35,7 +35,7 @@ func TestGoldenStatements(t *testing.T) {
 	for _, bank := range []string{"tbc", "bog"} {
 		files, _ := filepath.Glob(filepath.Join("..", "..", "testdata", "samples", bank, "*.xlsx"))
 		if len(files) == 0 {
-			t.Logf("no %s samples in testdata/samples/%s (see docs/PHASE0.md)", bank, bank)
+			t.Logf("no %s samples in testdata/samples/%s (see docs/STATEMENTS.md)", bank, bank)
 			continue
 		}
 		for _, path := range files {

@@ -188,7 +188,7 @@ A **candidate** is a merchant with ≥ 2–3 charges that have:
 
 You confirm or dismiss each candidate. Confirmed ones get a "next expected" date and a reminder 2 days before.
 
-**As built (Phase 3).** Payees are merchants, or for transfers (rent) the counterparty's account. Foreign charges compare their own price, not the GEL amount. Charges far from the median (a one-off purchase from the same shop) are left out; monthly gaps may be 25–35 days, or twice that (one skipped charge); a price change continues the same subscription. Two charges are enough for a monthly plan when the amounts match within 2%; weekly needs three. Detection runs daily (new candidates arrive in Telegram with ✓/✗ buttons), and on the Subscriptions page and `/subs`. Candidates that stop qualifying disappear; confirmed ones stay and show as late.
+**As built (Phase 3).** Payees are merchants, or for transfers (rent) the counterparty's account. Foreign charges compare their own price, not the GEL amount. Charges far from the median (a one-off purchase from the same shop) are left out; monthly gaps may be 25–35 days, or twice that (one skipped charge); a price change continues the same subscription. Two charges are enough for a monthly plan when the amounts match within 2%; weekly needs three. Detection runs daily (new candidates arrive in Telegram with Yes / No buttons), and on the Subscriptions page and `/subs`. Candidates that stop qualifying disappear; confirmed ones stay and show as late.
 
 ### 7.8 Net worth
 - Latest balance per account × currency (SMS snapshot or statement closing balance).
@@ -204,11 +204,12 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 **Real-time messages**
 
 ```
-🛒 −34.50 ₾ · NIKORA · TBC •1234
-→ Groceries
+−34.50 ₾ · NIKORA            (bold amount)
+Groceries · TBC •1234         (category in italics)
 [Change category] [Add note] [Ignore]
 ```
-- AI-suggested category: `🤖 Groceries?` with buttons `[✓ Confirm] [Change]`.
+- AI-suggested category: `Groceries? (suggested)` with buttons `[Confirm] [Change]`.
+- No emojis: messages use bold titles, italics and bullets (Telegram HTML).
 - Missing amount (Google Wallet without amount / balance gap): "You paid at 14:32 — how much?" Reply `3.5` to log it.
 - Budget alerts: "Food delivery: 82% of 300 ₾ used, 11 days left."
 - Parser failure / source silence: "No BoG SMS for 3 days — is capture working?"
@@ -220,7 +221,7 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 | `/today`, `/week`, `/month [category]` | Spending summary |
 | `/budget` | Progress per category |
 | `/balance` | Balances per account + net worth in GEL |
-| `/subs` | Subscriptions + next charges, with ✓/✗ buttons for new candidates |
+| `/subs` | Subscriptions + next charges, with Yes / No buttons for new candidates |
 | `/report` | Last month's report |
 | `/add 15 taxi` | Log a cash expense |
 | `/undo` | Revert last change |
@@ -233,7 +234,7 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 | Sunday 20:00 | Weekly summary + reminder to import statements |
 | 1st of the month | Monthly report |
 | 2 days before renewal | Subscription reminder |
-| Daily | New subscription/bill candidates (with ✓/✗ buttons) |
+| Daily | New subscription/bill candidates (with Yes / No buttons) |
 | When a budget reaches 80% / 100% | Budget alert (once per level and month) |
 
 ## 9. Dashboard (HTTPS + password + 2FA)

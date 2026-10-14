@@ -29,7 +29,6 @@ type overviewData struct {
 	YearAgo          int64        // spent in the same month a year ago, up to the same day
 	YearAgoLabel     string       // "Oct 2025"; "" when the ledger doesn't reach back
 	Categories       []catRow
-	MaxCategory      int64
 	Latest           []store.TxView
 	Coverage         store.Coverage
 	NetWorth         networth.Summary
@@ -118,9 +117,6 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		d.Categories = append(d.Categories, catRow{c, prevBy[c.CategoryID]})
-		if c.Amount > d.MaxCategory {
-			d.MaxCategory = c.Amount
-		}
 		d.Donut.Labels = append(d.Donut.Labels, c.Name)
 		d.Donut.Values = append(d.Donut.Values, float64(c.Amount)/100)
 		d.Donut.Colors = append(d.Donut.Colors, categoryColor(c.Icon))
@@ -173,18 +169,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 // ---------- Transactions ----------
 
 type txListData struct {
-	F          store.TxFilter
-	Rows       []txRowData
-	Total      int
-	Page, Last int
-	Accounts   []store.Account
-	Categories []store.Category
-	Types      []string
-	Statuses   []string
-	Sources    []struct {
-		Bit  int
-		Name string
-	}
+	F           store.TxFilter
+	Rows        []txRowData
+	Total       int
+	Page, Last  int
+	Accounts    []store.Account
+	Categories  []store.Category
+	Types       []string
+	Statuses    []string
 	QueryNoPage template.URL
 	Quick       []quickLink
 }
@@ -248,7 +240,7 @@ func (s *Server) transactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := txListData{F: f, Total: total, Page: pg, Last: (total + pageSize - 1) / pageSize,
-		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses, Sources: store.SourceNames}
+		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses}
 	for _, t := range rows {
 		d.Rows = append(d.Rows, txRowData{T: t, Categories: cats})
 	}
@@ -604,7 +596,7 @@ func (s *Server) importPreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, parse.ErrNoHeader) {
-			msg += ". The column names in this file aren't known yet — run the inspect tool on it (see docs/PHASE0.md) so the parser can be taught this format."
+			msg += ". The column names in this file aren't known yet — run the inspect tool on it (see docs/STATEMENTS.md) so the parser can be taught this format."
 		}
 		s.renderImport(w, r, importData{Error: msg})
 		return

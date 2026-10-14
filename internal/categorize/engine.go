@@ -149,16 +149,6 @@ func (e *Engine) Categorize(in Input) Result {
 	return Result{Origin: "none"}
 }
 
-// MatchingRule returns the first rule that matches (for "why this category?").
-func (e *Engine) MatchingRule(in Input) (store.Rule, bool) {
-	for _, r := range e.rules {
-		if e.matches(r, in) {
-			return r.Rule, true
-		}
-	}
-	return store.Rule{}, false
-}
-
 func (e *Engine) matches(r compiledRule, in Input) bool {
 	var target string
 	switch r.Field {

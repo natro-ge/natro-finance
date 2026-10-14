@@ -4,13 +4,14 @@ A personal finance tracker for TBC Bank and Bank of Georgia: statement imports,
 automatic categorization, own-transfer detection, and a web dashboard. One Go
 binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 
-**Status:** Phase 1 done on real data (TBC + BoG, Jul–Oct 2026, 99%
-categorized). Phase 2 is live at fin.tuxa.ge: login with 2FA, phone capture
-via `/ingest` and the TBC/BoG SMS parsers, the Telegram bot, AI suggestions,
-Health page (setup steps in [docs/GO-LIVE.md](docs/GO-LIVE.md)). Phase 3 adds
-net worth (accounts plus assets and debts by hand), budgets with alerts,
-subscription and bill detection with reminders, balance-gap checks on TBC
-SMS, and weekly/monthly reports.
+**Status:** live at fin.tuxa.ge with two years of TBC and BoG history.
+Payments arrive in real time from bank SMS (via MacroDroid) and are confirmed
+by the weekly statement import. Categorization is automatic (rules, MCC codes,
+AI suggestions), and there's net worth, budgets, subscriptions, trends,
+year-over-year comparisons, a Telegram bot with reports and alerts, 2FA login
+and nightly encrypted backups. The full list is in
+[docs/FEATURES.md](docs/FEATURES.md); setup steps are in
+[docs/GO-LIVE.md](docs/GO-LIVE.md).
 
 ## Run
 
@@ -63,16 +64,24 @@ go test ./...
 cmd/server        the finance binary (serve, import, …)
 cmd/mask          mask / inspect real exports for samples
 internal/store    SQLite schema, migrations, seed categories & rules, queries
-internal/parse    statement parsers (generic .xlsx reader + TBC / BoG profiles)
-internal/ledger   import, dedupe, reconciliation, own-transfer detection
+internal/parse    statement and SMS parsers (generic .xlsx reader + TBC / BoG profiles)
+internal/ingest   /ingest endpoint for phone capture, and the message processor
+internal/ledger   import, dedupe, reconciliation, own-transfer detection, gap checks
 internal/categorize  merchant normalization and the rules engine
+internal/ai       AI category suggestions for unknown merchants
 internal/networth balances and net worth from statement / SMS anchors
 internal/recurring   subscription and bill detection
 internal/bot      Telegram bot: payment messages, commands, reports, alerts
 internal/fx       National Bank of Georgia rates
+internal/money    amounts in minor units: parsing and formatting
+internal/textutil Georgian-aware string helpers
+internal/auth     password + TOTP login, sessions, recovery codes
 internal/mask     masking of IBANs, cards, IDs, phones, names
 internal/web      dashboard (html/template + htmx + Chart.js, embedded)
-docs/PHASE0.md    what's needed from you next
+deploy/           systemd unit, server setup, deploy and backup scripts
+docs/STATEMENTS.md   exporting statements, teaching the parser a new format
+docs/FEATURES.md     every feature, numbered
+docs/GO-LIVE.md      server, tunnel, bot and backup setup
 ```
 
 ## Security notes
