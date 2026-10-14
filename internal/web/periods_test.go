@@ -5,8 +5,31 @@ import (
 	"testing"
 	"time"
 
+	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/store"
 )
+
+func TestBankCardLines(t *testing.T) {
+	acc := func(id int64, iban, ccy string, bal int64) networth.AccountBalance {
+		return networth.AccountBalance{Account: store.Account{ID: id, Bank: "BOG", IBANMasked: iban, Currency: ccy}, Balance: bal, GEL: bal}
+	}
+	s := networth.Summary{Accounts: []networth.AccountBalance{
+		acc(1, "GE••7720", "EUR", 0), acc(2, "GE••7720", "GBP", 7636), acc(3, "GE••7720", "GEL", 0), acc(4, "GE••7720", "USD", 0),
+		acc(5, "GE••8888", "EUR", 0), acc(6, "GE••8888", "GEL", 0),
+	}}
+	cards := bankCards(s, "/", false)
+	if len(cards) != 2 {
+		t.Fatalf("%d cards", len(cards))
+	}
+	// Zero balances are left off; a non-GEL one left shows the GEL total.
+	if l := cards[0].Lines; len(l) != 1 || l[0].Currency != "GBP" || !cards[0].Multi {
+		t.Errorf("card 1 lines = %+v, multi %v", l, cards[0].Multi)
+	}
+	// An all-zero card keeps its GEL line.
+	if l := cards[1].Lines; len(l) != 1 || l[0].Currency != "GEL" || cards[1].Multi {
+		t.Errorf("card 2 lines = %+v, multi %v", l, cards[1].Multi)
+	}
+}
 
 func day(s string) time.Time {
 	t, err := time.ParseInLocation(store.DateLayout, s, store.Tbilisi)

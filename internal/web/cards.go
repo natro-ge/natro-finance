@@ -106,17 +106,24 @@ func bankCards(s networth.Summary, back string, detailed bool) []bankCard {
 	}
 	out := make([]bankCard, 0, len(cards))
 	for _, c := range cards {
-		// GEL first, then the others as they came (by currency code).
+		// GEL first, then the others as they came (by currency code). Empty
+		// currencies are left off, unless the whole card is empty: then it
+		// keeps its first line.
 		lines := make([]cardLine, 0, len(c.Lines))
-		for _, l := range c.Lines {
-			if l.Currency == "GEL" {
-				lines = append(lines, l)
+		for _, gel := range []bool{true, false} {
+			for _, l := range c.Lines {
+				if (l.Currency == "GEL") == gel && !(l.Known && l.Balance == 0) {
+					lines = append(lines, l)
+					c.Multi = c.Multi || (!gel && l.Known)
+				}
 			}
 		}
-		for _, l := range c.Lines {
-			if l.Currency != "GEL" {
-				lines = append(lines, l)
-				c.Multi = c.Multi || l.Known
+		if len(lines) == 0 && len(c.Lines) > 0 {
+			lines = append(lines, c.Lines[0])
+			for _, l := range c.Lines {
+				if l.Currency == "GEL" {
+					lines[0] = l
+				}
 			}
 		}
 		c.Lines = lines
