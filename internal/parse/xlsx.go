@@ -283,15 +283,7 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 					row.Balance = &v
 				}
 			}
-			row.Type = detectType(get(fType), row.Description+" | "+row.Merchant, row.Amount, row.Merchant != "", row.MCC)
-			switch row.Type {
-			case store.TypeTransferIn, store.TypeTransferOut, store.TypeSalary:
-				// A transfer has a counterparty, not a merchant ("JSC BOG P2P TRANSFER" becomes the counterparty).
-				row.Counterparty = firstNonEmpty(row.Counterparty, row.Merchant)
-				row.Merchant = ""
-			case store.TypeATM, store.TypeFX:
-				row.Merchant = ""
-			}
+			finishRow(&row, get(fType))
 			sheetRows = append(sheetRows, row)
 		}
 		info.Rows = len(sheetRows)

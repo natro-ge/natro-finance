@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"tuxa.ge/finance/internal/categorize"
+	"tuxa.ge/finance/internal/mask"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/store"
 	"tuxa.ge/finance/internal/textutil"
@@ -54,15 +55,18 @@ func mccType(mcc string, amount int64) string {
 // detectType classifies a row from its MCC, type column and description.
 func detectType(typeCell, description string, amount int64, hasMerchant bool, mcc string) string {
 	text := textutil.Fold(typeCell + " | " + description)
-	// Currency exchanges are recognizable whatever else the row says
-	// (BoG: "გადახდა - თანხა GBP6.51; ავტომატური კონვერტაცია").
+	// A card operation is what its MCC says, even when the bank notes the
+	// rate it converted at (BoG: "…; MCC:5815; …; ბანკის კონვერტაციის კურსი
+	// (USD-GEL): 2.67").
+	if mcc != "" {
+		return mccType(mcc, amount)
+	}
+	// Otherwise currency exchanges are recognizable whatever else the row
+	// says (BoG: "გადახდა - თანხა GBP6.51; ავტომატური კონვერტაცია").
 	for _, w := range typeKeywords[2].words {
 		if categorize.ContainsWord(text, w) {
 			return store.TypeFX
 		}
-	}
-	if mcc != "" {
-		return mccType(mcc, amount)
 	}
 	for _, k := range typeKeywords {
 		for _, w := range k.words {
@@ -99,6 +103,55 @@ func detectType(typeCell, description string, amount int64, hasMerchant bool, mc
 	return store.TypeOther
 }
 
+// isConversionFee recognizes the bank's fee for converting a card payment:
+// BoG books it as a second row with the payment's description, so its
+// amount differs from the payment amount the description states.
+func isConversionFee(desc, currency string, amount int64) bool {
+	if !conversionRateRe.MatchString(desc) {
+		return false
+	}
+	m := statedAmountRe.FindStringSubmatch(desc)
+	if m == nil || !strings.EqualFold(m[1], currency) {
+		return false
+	}
+	stated, err := money.Parse(m[2])
+	if err != nil {
+		return false
+	}
+	if amount < 0 {
+		amount = -amount
+	}
+	return stated != amount
+}
+
+// finishRow sets a row's type from what was read, then moves the merchant
+// where the type says it belongs. Shared by the parser and Reread.
+func finishRow(row *Row, typeCell string) {
+	row.Type = detectType(typeCell, row.Description+" | "+row.Merchant, row.Amount, row.Merchant != "", row.MCC)
+	if row.Type == store.TypePurchase && isConversionFee(row.Description, row.Currency, row.Amount) {
+		row.Type, row.Merchant = store.TypeFee, "" // the bank's fee, not a second payment to the merchant
+	}
+	switch row.Type {
+	case store.TypeTransferIn, store.TypeTransferOut, store.TypeSalary:
+		// A transfer has a counterparty, not a merchant ("JSC BOG P2P TRANSFER" becomes the counterparty).
+		row.Counterparty = firstNonEmpty(row.Counterparty, row.Merchant)
+		row.Merchant = ""
+	case store.TypeATM, store.TypeFX:
+		row.Merchant = ""
+	}
+}
+
+// Reread classifies a stored statement row again from its (masked)
+// description, as the parser now would. It repairs rows an older parser read
+// wrongly; statements without a type or merchant column (BoG) lose nothing.
+func Reread(description, currency string, amount int64) Row {
+	found := extractFromDescription(description, currency)
+	row := Row{Description: description, Currency: currency, Amount: amount, Merchant: found.merchant,
+		MCC: found.mcc, CardLast4: mask.CardLast4(description)}
+	finishRow(&row, "")
+	return row
+}
+
 // amountPat matches "34.50", "1,234.50" or "1 234,50".
 const amountPat = `\d{1,3}(?:[, ]\d{3})+[.,]\d{2}|\d+[.,]\d{2}`
 
@@ -124,6 +177,10 @@ var (
 	accountLabelRe      = regexp.MustCompile(`(?i)(?:ანგარიში|account)\s*:\s*([^;|\n]+)`)
 	atmLabelRe          = regexp.MustCompile(`(?i)(?:ბანკომატი|ATM)\s*:\s*([^;|\n]+)`)
 	quotedCompanyRe     = regexp.MustCompile(`(?:შპს|სს|ს\.ს\.|LLC|LTD|JSC)\s*["“„«]([^"”“»]{2,60})["”»]`)
+	// BoG card payments in another currency: "…; ბანკის კონვერტაციის კურსი (USD-GEL): 2.67".
+	conversionRateRe = regexp.MustCompile(`კონვერტაციის კურსი|(?i)conversion rate`)
+	// The payment amount a BoG description starts with: "გადახდა - თანხა: GEL10.29;".
+	statedAmountRe = regexp.MustCompile(`(?i)(?:თანხა|amount)\s*:?\s*(` + ccyPat + `)\s?(` + amountPat + `)`)
 )
 
 // extracted holds what description parsing found.

@@ -192,6 +192,11 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
+	if n, err := ledger.RepairCardConversions(ctx, db); err != nil {
+		return fmt.Errorf("repair: %w", err)
+	} else if n > 0 {
+		log.Printf("repaired %d converted card payments that were booked as currency exchanges", n)
+	}
 
 	var fxc *fx.Client
 	if *useFX {

@@ -242,3 +242,23 @@ func TestParseDate(t *testing.T) {
 		}
 	}
 }
+
+func TestConvertedCardPayment(t *testing.T) {
+	// BoG books a card payment it converted as two rows with the same text:
+	// the payment, and its conversion fee.
+	desc := "გადახდა - თანხა: GEL10.29; ობიექტი: GOOGLE *YouTube, United States of America; MCC:5815; თარიღი: 10/09/2026 00:00; " +
+		"ბარათის No: ****2567; გადახდის ოპერაციის თანხა და ვალუტა: 10.29 GEL; საბარათე სქემის კონვერტაციის კურსი (USD-GEL): 2.6713; " +
+		"ბანკის კონვერტაციის კურსი (USD-GEL): 2.7213"
+	pay := Reread(desc, "GEL", -1029)
+	if pay.Type != store.TypePurchase || pay.Merchant != "GOOGLE *YouTube" || pay.MCC != "5815" || pay.CardLast4 != "2567" {
+		t.Errorf("payment = %+v", pay)
+	}
+	fee := Reread(desc, "GEL", -15)
+	if fee.Type != store.TypeFee || fee.Merchant != "" {
+		t.Errorf("fee = %+v", fee)
+	}
+	// A real automatic conversion stays an exchange.
+	if r := Reread("გადახდა - თანხა GBP3.03; ავტომატური კონვერტაცია, კურსი: 3.451", "GBP", -303); r.Type != store.TypeFX {
+		t.Errorf("conversion = %+v", r)
+	}
+}
