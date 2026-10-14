@@ -28,6 +28,8 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Language | **Go**: single binary, ~15–30 MB RAM, instant pages, trivial deploy |
 | AI categorization | Yes. Only the **merchant name** is sent (Claude Haiku 5.5), never amounts or account data |
 | Bank credentials | **Never stored or used.** No scraping of internet banking |
+| Net worth | Tracked TBC/BoG accounts, plus assets and debts entered by hand (another bank's account, a loan, savings elsewhere) |
+| Balance history | Starts with the statements (Jul 2026). The SMS export's older balances aren't imported |
 
 ## 3. Data sources
 
@@ -98,7 +100,8 @@ Core principles:
 | `budgets` | id, category_id, monthly_limit_gel_minor, alert_at (e.g. 80,100) | |
 | `balance_snapshots` | account_id, at, balance_minor, source | From SMS and statement closing balances |
 | `fx_rates` | date, currency, rate_to_gel | NBG official |
-| `recurring` | id, merchant_id, typical_amount, currency, period_days, last_seen, next_expected, status (candidate/confirmed/dismissed) | Subscriptions & bills |
+| `recurring` | id, match_key (merchant or counterparty), name, typical_amount, currency, typical_gel, period (weekly/monthly/quarterly/yearly), charges, first/last_seen, next_expected, status (candidate/confirmed/dismissed) | Subscriptions & bills |
+| `manual_items`, `manual_values` | name, kind (asset/debt), currency; dated values | Net worth items the app can't see |
 | `alerts_sent` | kind, key, sent_at | Avoid duplicate alerts |
 | `devices` | id, name, upload_public_key, login_public_key, created_at, last_seen, revoked_at | Paired phones (Phase 4 app) |
 
@@ -143,6 +146,11 @@ SMS include the balance after each transaction. For consecutive SMS on the same 
 
 Caveat: SMS balance is usually the *available* balance (it includes holds), so compare only consecutive SMS. Treat this as a hint, not truth.
 
+**As built (Phase 3).** Measured on the real SMS export (`cmd/mask -inspect -sms -gaps`): BoG SMS state **no balance**, so this only works for TBC. Of 773 consecutive TBC balance pairs, 207 don't add up, mostly by less than 1 ₾ or by money coming in (transfers TBC doesn't text about). So:
+- the check counts everything captured between the two SMS (and the SMS's own transaction), and skips windows with a foreign-currency payment, a payment without an amount, or more than 4 days between the SMS;
+- only money **going out, at least 1.00**, becomes a placeholder (source "Balance check", status `missing`); money coming in is left to the statement;
+- a late SMS for that amount fills the placeholder in; the statement import confirms it with the matching row (its time, merchant, category), or retires it as `not_in_statement` once the statement covers that day without one.
+
 ### 7.5 Own-transfer detection
 Mark both sides as `is_internal_transfer` (excluded from income/expense) when:
 - an outgoing transfer from your account A matches an incoming transfer to your account B,
@@ -180,10 +188,14 @@ A **candidate** is a merchant with ≥ 2–3 charges that have:
 
 You confirm or dismiss each candidate. Confirmed ones get a "next expected" date and a reminder 2 days before.
 
+**As built (Phase 3).** Payees are merchants, or for transfers (rent) the counterparty's account. Foreign charges compare their own price, not the GEL amount. Charges far from the median (a one-off purchase from the same shop) are left out; monthly gaps may be 25–35 days, or twice that (one skipped charge); a price change continues the same subscription. Two charges are enough for a monthly plan when the amounts match within 2%; weekly needs three. Detection runs daily (new candidates arrive in Telegram with ✓/✗ buttons), and on the Subscriptions page and `/subs`. Candidates that stop qualifying disappear; confirmed ones stay and show as late.
+
 ### 7.8 Net worth
 - Latest balance per account × currency (SMS snapshot or statement closing balance).
 - Converted to GEL with the NBG rate for that date.
 - A daily series feeds the trend chart.
+
+**As built (Phase 3).** Balances banks state are anchors: statement closing balances (the booked balance at the end of the statement's last day) and TBC SMS (the available balance). The balance at any time is the nearest earlier anchor plus the transactions since, or before the first anchor, the first anchor minus the transactions in between. Statement rows follow their booking date. After a statement, captures it hasn't booked (from up to 10 days before its end) are added, which gives the available balance. On real data the end-of-day TBC balance matches the statement's running balance on every day. Rates: the newest stored NBG rate on or before each day; today's are fetched daily.
 
 ## 8. Telegram bot
 
@@ -208,7 +220,8 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 | `/today`, `/week`, `/month [category]` | Spending summary |
 | `/budget` | Progress per category |
 | `/balance` | Balances per account + net worth in GEL |
-| `/subs` | Subscriptions + next charges |
+| `/subs` | Subscriptions + next charges, with ✓/✗ buttons for new candidates |
+| `/report` | Last month's report |
 | `/add 15 taxi` | Log a cash expense |
 | `/undo` | Revert last change |
 | *(send .xlsx file)* | Import a bank statement directly from the phone |
@@ -220,6 +233,8 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 | Sunday 20:00 | Weekly summary + reminder to import statements |
 | 1st of the month | Monthly report |
 | 2 days before renewal | Subscription reminder |
+| Daily | New subscription/bill candidates (with ✓/✗ buttons) |
+| When a budget reaches 80% / 100% | Budget alert (once per level and month) |
 
 ## 9. Dashboard (HTTPS + password + 2FA)
 
@@ -420,11 +435,13 @@ finance/
 
 ### Phase 3: Insights
 - [x] NBG FX rates, GEL conversion everywhere (done early, in Phase 1)
-- [ ] Balance snapshots, net worth page, `/balance`
-- [ ] Gap detection + missing-amount prompts
-- [ ] Budgets + 80/100% alerts, `/budget`
-- [ ] Subscription detection, reminders, page, `/subs`
-- [ ] Weekly and monthly summaries
+- [x] Balance snapshots, net worth page, `/balance` (accounts from statement and SMS anchors, assets and debts by hand, daily history)
+- [x] Gap detection + missing-amount prompts (TBC only: BoG SMS state no balance)
+- [x] Budgets + 80/100% alerts, `/budget`
+- [x] Subscription detection, reminders, page, `/subs`
+- [x] Weekly and monthly summaries (+ `/report`)
+
+✅ 14 Oct 2026: built and tested; on the local copy of the real data (Jul–Oct) the reconstructed TBC balance matches the statement on all 27 days, and 3 recurring-charge candidates are found. Deployed when `deploy.ps1` runs; the database migrates itself.
 
 ### Phase 4: Own Android app (optional)
 
@@ -470,5 +487,5 @@ finance/
 - [ ] Subdomain name: `fin.tuxa.ge` by default, easy to change
 - [x] SMS language: **TBC in Georgian, BoG in English**
 - [x] Salary is paid into an own account at **Liberty Bank** (not imported) and moved to BoG; transfers from it count as salary (Settings → Salary accounts)
-- [ ] Monthly budget amounts per category (can be set after Phase 1 shows real averages)
+- [ ] Monthly budget amounts per category: set them on the Budgets page (it suggests 3-month averages rounded up to 10 ₾)
 - [ ] Telegram detail level: full (amount + merchant) or minimal (amount + category)

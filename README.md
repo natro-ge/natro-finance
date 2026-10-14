@@ -5,10 +5,12 @@ automatic categorization, own-transfer detection, and a web dashboard. One Go
 binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 
 **Status:** Phase 1 done on real data (TBC + BoG, Jul–Oct 2026, 99%
-categorized). Phase 2 server side is built: login with 2FA, `/ingest`, the
-Telegram bot, AI suggestions, Health page, deploy scripts. Going live needs
-the steps in [docs/GO-LIVE.md](docs/GO-LIVE.md), and the SMS parsers need
-the SMS export described in [docs/PHASE0.md](docs/PHASE0.md).
+categorized). Phase 2 is live at fin.tuxa.ge: login with 2FA, phone capture
+via `/ingest` and the TBC/BoG SMS parsers, the Telegram bot, AI suggestions,
+Health page (setup steps in [docs/GO-LIVE.md](docs/GO-LIVE.md)). Phase 3 adds
+net worth (accounts plus assets and debts by hand), budgets with alerts,
+subscription and bill detection with reminders, balance-gap checks on TBC
+SMS, and weekly/monthly reports.
 
 ## Run
 
@@ -64,6 +66,9 @@ internal/store    SQLite schema, migrations, seed categories & rules, queries
 internal/parse    statement parsers (generic .xlsx reader + TBC / BoG profiles)
 internal/ledger   import, dedupe, reconciliation, own-transfer detection
 internal/categorize  merchant normalization and the rules engine
+internal/networth balances and net worth from statement / SMS anchors
+internal/recurring   subscription and bill detection
+internal/bot      Telegram bot: payment messages, commands, reports, alerts
 internal/fx       National Bank of Georgia rates
 internal/mask     masking of IBANs, cards, IDs, phones, names
 internal/web      dashboard (html/template + htmx + Chart.js, embedded)
