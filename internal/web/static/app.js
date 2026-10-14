@@ -19,6 +19,16 @@
     if (t.matches('input[name="ids"], [data-select-all]')) updateBulk();
     if (t.matches("[data-autosubmit]")) t.form.submit();
   });
+
+  // ----- Budgets: fill empty limits with the suggested averages -----
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest("[data-fill-suggestions]");
+    if (!btn) return;
+    btn.form.querySelectorAll("input[data-suggest]").forEach(function (input) {
+      const v = input.dataset.suggest;
+      if (input.value === "" && v && v !== "0.00") input.value = v;
+    });
+  });
   document.addEventListener("htmx:afterSwap", updateBulk);
 
   // ----- Trends chart -----

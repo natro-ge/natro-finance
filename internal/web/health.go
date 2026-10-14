@@ -76,6 +76,20 @@ func (s *Server) apiSummary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error", http.StatusInternalServerError)
 		return
 	}
+	bm, err := store.Budgets(ctx, s.DB, now)
+	if err != nil {
+		http.Error(w, "error", http.StatusInternalServerError)
+		return
+	}
+	type budget struct {
+		Category string `json:"category"`
+		Limit    int64  `json:"limit_minor"`
+		Spent    int64  `json:"spent_minor"`
+	}
+	budgets := []budget{}
+	for _, l := range bm.Budgeted() {
+		budgets = append(budgets, budget{l.Name, l.Limit, l.Spent})
+	}
 	last := map[string]string{}
 	for _, src := range sources {
 		if src.Last != "" && src.Source != "unknown" {
@@ -92,6 +106,8 @@ func (s *Server) apiSummary(w http.ResponseWriter, r *http.Request) {
 		"income_minor": tot.Income,
 		"transactions": tot.Count,
 		"unconverted":  tot.Unconverted,
+		"budgets":      budgets,
+		"days_left":    bm.DaysLeft,
 		"last_capture": last,
 		"generated_at": now.Format(time.RFC3339),
 	})

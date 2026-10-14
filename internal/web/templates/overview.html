@@ -48,6 +48,24 @@
 <p class="notice">{{.This.Unconverted}} foreign-currency transactions this month have no GEL amount yet and are left out of totals. <a href="/settings">Fetch NBG rates</a>.</p>
 {{end}}
 
+{{with .BudgetTop}}
+<section class="card">
+  <div class="card-head"><h2>Budgets</h2><a href="/budgets">{{plural $.Budgets.DaysLeft "day"}} left{{if $.BudgetMore}} · {{$.BudgetMore}} more{{end}} →</a></div>
+  <ul class="barlist cols-2">
+  {{range .}}
+    <li>
+      <a class="barlist-label" href="/transactions?from={{$.MonthFrom}}&amp;category={{.CategoryID}}">{{.Icon}} {{.Name}}</a>
+      <span class="barlist-value">{{.Percent}}%</span>
+      <span class="bar {{budgetClass .Percent}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></span>
+      <small class="barlist-sub muted">{{gel .Spent}} of {{gel .Limit}}{{if lt .Left 0}} · <span class="worse">over by {{gel (neg .Left)}}</span>{{end}}</small>
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{else}}
+<p class="muted small">No budgets yet. <a href="/budgets">Set monthly budgets</a>: the page suggests amounts from your average spending.</p>
+{{end}}
+
 <div class="grid-2">
   <section class="card">
     <div class="card-head"><h2>Top categories</h2><a href="/trends">Trends →</a></div>

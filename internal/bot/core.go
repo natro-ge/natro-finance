@@ -484,6 +484,7 @@ func (c *Core) Balances(ctx context.Context) (string, error) {
 const Help = `<b>Commands</b>
 /today, /week, /month [category] — spending
 /balance — balances and net worth
+/budget — this month's budgets
 /add 15 taxi — log a cash expense
 /undo — revert the last change
 Send a statement (.xlsx) to import it.`

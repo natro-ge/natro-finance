@@ -74,6 +74,7 @@ func TestPagesRender(t *testing.T) {
 		"/api/summary":                "spent_minor",
 		"/networth":                   "networth-data",
 		"/networth?range=all":         "Bank accounts",
+		"/budgets":                    "Monthly budgets",
 	}
 	for path, want := range pages {
 		rec := do(t, h, "GET", path, nil, "")
@@ -116,6 +117,40 @@ func TestNetWorthManualItems(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*) FROM manual_items`).Scan(&n)
 	if n != 0 {
 		t.Errorf("items after delete = %d", n)
+	}
+}
+
+func TestBudgetsSave(t *testing.T) {
+	db, h := setup(t)
+	ctx := context.Background()
+	groceries, _ := store.CategoryIDByName(ctx, db, "Groceries")
+	taxi, _ := store.CategoryIDByName(ctx, db, "Taxi")
+	form := url.Values{"limit_" + store.Itoa(groceries): {"40"}, "limit_" + store.Itoa(taxi): {"1,000.5"}}
+	rec := do(t, h, "POST", "/budgets", strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
+	}
+	var n int
+	var sum int64
+	db.QueryRow(`SELECT COUNT(*), SUM(monthly_limit_gel_minor) FROM budgets`).Scan(&n, &sum)
+	if n != 2 || sum != 4000+100050 {
+		t.Fatalf("budgets = %d, %d", n, sum)
+	}
+	body := do(t, h, "GET", "/budgets", nil, "").Body.String()
+	if !strings.Contains(body, "Budgeted") || !strings.Contains(body, `value="40.00"`) {
+		t.Errorf("page doesn't show the budgets")
+	}
+	if !strings.Contains(do(t, h, "GET", "/", nil, "").Body.String(), "Budgets</h2>") {
+		t.Errorf("overview lacks the budget card")
+	}
+	// An empty box removes the budget; a bad amount is refused.
+	form = url.Values{"limit_" + store.Itoa(taxi): {""}}
+	do(t, h, "POST", "/budgets", strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	form = url.Values{"limit_" + store.Itoa(groceries): {"lots"}}
+	rec = do(t, h, "POST", "/budgets", strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	db.QueryRow(`SELECT COUNT(*), SUM(monthly_limit_gel_minor) FROM budgets`).Scan(&n, &sum)
+	if n != 1 || sum != 4000 || !strings.Contains(rec.Header().Get("Location"), "isn") {
+		t.Errorf("after removing: %d budgets, %d; redirect %s", n, sum, rec.Header().Get("Location"))
 	}
 }
 

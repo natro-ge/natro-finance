@@ -80,6 +80,16 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		}
 	}
 
+	// Budgets that crossed 80% / 100% (statement imports and dashboard edits
+	// land here; captured payments also check right away).
+	alerts, err := s.Core.BudgetAlerts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range alerts {
+		s.Send(ctx, a)
+	}
+
 	// Source silence: a bank that used to send SMS has gone quiet.
 	for _, src := range []struct{ source, name string }{{"tbc_sms", "TBC SMS"}, {"bog_sms", "BoG SMS"}} {
 		var last string

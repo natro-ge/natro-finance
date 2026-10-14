@@ -32,6 +32,9 @@ type overviewData struct {
 	Coverage         store.Coverage
 	NetWorth         networth.Summary
 	NetWorthPrev     int64 // at the end of last month
+	Budgets          store.BudgetMonth
+	BudgetTop        []store.BudgetLine // the fullest few
+	BudgetMore       int
 	HasData          bool
 	MonthFrom        string
 }
@@ -104,6 +107,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.NetWorth = book.Now(now)
+	if d.Budgets, err = store.Budgets(ctx, s.DB, now); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.BudgetTop = d.Budgets.Budgeted()
+	if n := len(d.BudgetTop); n > 6 {
+		d.BudgetTop, d.BudgetMore = d.BudgetTop[:6], n-6
+	}
 	d.NetWorthPrev = book.TotalAt(thisStart.AddDate(0, 0, -1).Format(store.DateLayout))
 	d.HasData = d.Coverage.Total+d.Coverage.Internal > 0
 	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})

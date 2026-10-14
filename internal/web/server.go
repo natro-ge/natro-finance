@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
+	"tuxa.ge/finance/internal/textutil"
 )
 
 //go:embed templates/*.html
@@ -72,8 +72,24 @@ func New(db *store.DB, fxc *fx.Client) (*Server, error) {
 }
 
 var funcs = template.FuncMap{
-	"money": money.FormatCurrency,
-	"gel":   func(minor int64) string { return money.FormatCurrency(minor, "GEL") },
+	"money":   money.FormatCurrency,
+	"decimal": money.Decimal,
+	"budgetClass": func(pct int64) string {
+		switch {
+		case pct >= 100:
+			return "over"
+		case pct >= 80:
+			return "warn"
+		}
+		return ""
+	},
+	"perDay": func(left int64, days int) int64 {
+		if days <= 0 || left <= 0 {
+			return 0
+		}
+		return left / int64(days)
+	},
+	"gel": func(minor int64) string { return money.FormatCurrency(minor, "GEL") },
 	"gelSigned": func(minor int64) string {
 		return money.FormatSigned(minor) + " ₾"
 	},
@@ -118,14 +134,9 @@ var funcs = template.FuncMap{
 		}
 		return a
 	},
-	"eq64": func(a, b int64) bool { return a == b },
-	"itoa": store.Itoa,
-	"plural": func(n int, word string) string {
-		if n == 1 {
-			return "1 " + word
-		}
-		return strconv.Itoa(n) + " " + word + "s"
-	},
+	"eq64":   func(a, b int64) bool { return a == b },
+	"itoa":   store.Itoa,
+	"plural": textutil.Plural,
 	"monthLabel": func(ym string) string {
 		t, err := time.Parse("2006-01", ym)
 		if err != nil {
@@ -275,6 +286,8 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("POST /transactions/bulk", s.txBulk)
 	mux.HandleFunc("GET /trends", s.trends)
 	mux.HandleFunc("GET /networth", s.networth)
+	mux.HandleFunc("GET /budgets", s.budgets)
+	mux.HandleFunc("POST /budgets", s.budgetsSave)
 	mux.HandleFunc("POST /networth/items", s.manualAdd)
 	mux.HandleFunc("POST /networth/items/{id}/value", s.manualValue)
 	mux.HandleFunc("POST /networth/items/{id}/delete", s.manualDelete)

@@ -66,6 +66,7 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "week", Description: "Spending this week"},
 		{Command: "month", Description: "Spending this month (optionally: /month food)"},
 		{Command: "balance", Description: "Balances and net worth"},
+		{Command: "budget", Description: "This month's budgets"},
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},
@@ -155,6 +156,13 @@ func (b *Bot) NotifyTransaction(ctx context.Context, txID int64, created bool) {
 	}
 	if r.ForceText {
 		b.expectReply(id, "amount", txID)
+	}
+	alerts, err := b.Core.BudgetAlerts(ctx)
+	if err != nil {
+		log.Printf("telegram: budgets: %v", err)
+	}
+	for _, a := range alerts {
+		b.SendText(ctx, a)
 	}
 }
 
@@ -275,8 +283,10 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		text, err = b.Core.AddCash(ctx, args)
 	case "/undo":
 		text, err = b.Core.Undo(ctx)
-	case "/budget", "/subs":
-		text = "Budgets and subscriptions arrive in Phase 3."
+	case "/budget":
+		text, err = b.Core.Budget(ctx)
+	case "/subs":
+		text = "Subscriptions arrive in the next update."
 	default:
 		text = "I didn't get that.\n\n" + Help
 	}

@@ -1,0 +1,103 @@
+{{define "content"}}
+<div class="page-head">
+  <h1>Budgets · {{.Month}}</h1>
+  <span class="muted">{{plural .M.DaysLeft "day"}} left this month</span>
+</div>
+
+{{if .Limit}}
+<section class="tiles">
+  <div class="tile">
+    <div class="tile-label">Budgeted</div>
+    <div class="tile-value">{{gel .Limit}}</div>
+    <div class="tile-delta muted">{{plural (len .M.Budgeted) "category"}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Spent in them</div>
+    <div class="tile-value">{{gel .Spent}}</div>
+    <div class="tile-delta"><span class="{{if gt .Spent .Limit}}worse{{else}}muted{{end}}">{{pct .Spent .Limit}}% of the budgets</span></div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Left</div>
+    {{$left := sub64 .Limit .Spent}}
+    <div class="tile-value">{{gel $left}}</div>
+    <div class="tile-delta muted">{{if gt $left 0}}≈ {{gel (perDay $left .M.DaysLeft)}} a day{{else}}nothing left{{end}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">On pace would be</div>
+    <div class="tile-value">{{gel .Pace}}</div>
+    {{$d := sub64 .Spent .Pace}}
+    <div class="tile-delta"><span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{gel (abs64 $d)}} {{if gt $d 0}}ahead of{{else}}under{{end}}</span> an even pace</div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>This month</h2><small class="muted">fullest first</small></div>
+  {{$from := .M.Start.Format "2006-01-02"}}
+  <ul class="barlist">
+  {{range .M.Budgeted}}
+    <li>
+      <a class="barlist-label" href="/transactions?from={{$from}}&amp;category={{.CategoryID}}">{{.Icon}} {{.Name}}</a>
+      <span class="barlist-value">{{gel .Spent}} <span class="muted">/ {{gel .Limit}}</span></span>
+      <span class="bar {{budgetClass .Percent}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></span>
+      <small class="barlist-sub">{{.Percent}}% · {{if lt .Left 0}}<span class="worse">over by {{gel (neg .Left)}}</span>{{else}}<span class="muted">{{gel .Left}} left</span>{{end}}</small>
+    </li>
+  {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>Monthly budgets</h2><small class="muted">in GEL · leave a box empty for no budget</small></div>
+  <form method="post" action="/budgets">
+    <div class="table-wrap">
+    <table class="simple budget-table">
+      <thead><tr>
+        <th>Category</th>
+        <th class="num">Average{{if .M.Months}} ({{.M.Months}} mo){{end}}</th>
+        <th class="num hide-sm">Last month</th>
+        <th class="num">This month</th>
+        <th class="num">Budget</th>
+      </tr></thead>
+      <tbody>
+      {{range .M.Lines}}
+        <tr>
+          <td>{{.Icon}} {{.Name}}</td>
+          <td class="num">{{if .Average}}{{gel .Average}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="num hide-sm">{{if .LastMonth}}{{gel .LastMonth}}{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="num">{{if .Spent}}<span class="{{if and .Limit (gt .Spent .Limit)}}worse{{end}}">{{gel .Spent}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
+          <td class="num"><input type="text" inputmode="decimal" name="limit_{{.CategoryID}}" value="{{if .Limit}}{{decimal .Limit}}{{end}}"
+            {{if .Suggest}}placeholder="{{decimal .Suggest}}" data-suggest="{{decimal .Suggest}}"{{end}} aria-label="Monthly budget for {{.Name}}"></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    </div>
+    <div class="actions-row form-foot">
+      <button type="submit" class="primary">Save budgets</button>
+      <button type="button" class="ghost" data-fill-suggestions>Fill empty boxes with the averages</button>
+    </div>
+    <p class="muted small">The grey suggestions are your average spending per month{{if .M.Months}} over the last {{plural .M.Months "full month"}}{{end}}, rounded up to 10 ₾. Telegram warns you at 80% and again at 100% of a budget.</p>
+  </form>
+</section>
+
+{{if .History}}
+<section class="card">
+  <div class="card-head"><h2>History</h2><small class="muted">spending per month against today's budget</small></div>
+  <div class="table-wrap">
+  <table class="simple">
+    <thead><tr><th>Category</th>{{range .HistMonths}}<th class="num">{{monthLabel .}}</th>{{end}}<th class="num">Budget</th></tr></thead>
+    <tbody>
+    {{range .History}}{{$limit := .Limit}}
+      <tr>
+        <td>{{.Icon}} {{.Name}}</td>
+        {{range .Values}}<td class="num">{{if .}}<span class="{{if gt . $limit}}worse{{end}}">{{gel .}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
+        <td class="num"><strong>{{gel .Limit}}</strong></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">Red: more than the budget. The last column is the current month so far.</p>
+</section>
+{{end}}
+{{end}}
