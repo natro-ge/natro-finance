@@ -413,7 +413,7 @@ finance/
 
 ### Phase 2: Real time
 - [x] VPS: systemd service and deploy script on `natro-vps` (live 14 Oct 2026, data copied over)
-- [ ] Encrypted nightly backups to R2 (`deploy/backup.sh` ready; GO-LIVE.md step 9)
+- [x] Encrypted nightly backups to R2 (14 Oct 2026: age-encrypted, 03:30 UTC, 30 days kept; restore tested; Health shows the last one and the bot warns after 2 days)
 - [x] Cloudflare: tunnel + `fin.tuxa.ge` route, Always Use HTTPS, Bot Fight Mode off, WAF rule (section 12.1). Checked from outside on 14 Oct: GET /ingest blocked, origin ports closed
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
@@ -465,7 +465,7 @@ finance/
 - [ ] Monthly report (HTML/PDF)
 - [ ] Cash wallet tracking
 - [ ] Split transactions, tags, savings goals
-- [ ] Year-over-year comparisons
+- [x] Year-over-year comparisons (Trends view, Overview, monthly report)
 
 ## 15. Risks & mitigations
 
