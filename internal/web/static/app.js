@@ -98,7 +98,7 @@
     const key = opt.dataset.icon;
     if (key && /^[a-z-]+$/.test(key)) {
       const ico = document.createElement("span");
-      ico.className = "cat-ico" + (opt.hasAttribute("data-dark") ? " dark" : "");
+      ico.className = "cat-ico";
       ico.style.setProperty("--c", opt.dataset.color || "#7c8a9a");
       ico.innerHTML = svg("c-" + key);
       el.appendChild(ico);
@@ -413,10 +413,12 @@
   const fmtAxis = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
   const gel = function (v) { return fmt.format(v) + " ₾"; };
   const axisGel = function (v) { return fmtAxis.format(v) + " ₾"; };
+  // Flat colours: white for the line, blue for spending, green for income,
+  // grey for "a year ago" and "Other"; categories bring their own.
   const C = {
-    text: "#aab3be", muted: "#78828e", grid: "rgba(255,255,255,0.06)", axis: "rgba(255,255,255,0.14)",
-    accent: "#22d3ee", accentDeep: "#0e7f99", pos: "#3ddc97", posDeep: "#14805a", steel: "#5b6470", steelHi: "#8b95a1",
-    neutral: "#5b6470", gap: "#15191e",
+    text: "rgba(255,255,255,0.7)", muted: "rgba(255,255,255,0.46)", grid: "rgba(255,255,255,0.08)", axis: "rgba(255,255,255,0.18)",
+    blue: "#0a84ff", pos: "#30d158", white: "#ffffff", lastYear: "rgba(255,255,255,0.28)", neutral: "#6f737b",
+    gap: "rgba(0,0,0,0)",
   };
   const charts = {};
 
@@ -431,14 +433,14 @@
     d.animation.duration = 500;
     d.animation.easing = "easeOutQuart";
     const tt = d.plugins.tooltip;
-    tt.backgroundColor = "rgba(22,26,32,0.96)";
+    tt.backgroundColor = "rgba(28,28,30,0.95)";
     tt.borderColor = "rgba(255,255,255,0.14)";
     tt.borderWidth = 1;
     tt.padding = 10;
-    tt.cornerRadius = 10;
-    tt.titleColor = "#e9edf2";
-    tt.bodyColor = "#c7ced6";
-    tt.footerColor = "#e9edf2";
+    tt.cornerRadius = 12;
+    tt.titleColor = "#ffffff";
+    tt.bodyColor = "rgba(255,255,255,0.8)";
+    tt.footerColor = "#ffffff";
     tt.boxPadding = 4;
     tt.usePointStyle = true;
     d.plugins.legend.labels.usePointStyle = true;
@@ -449,17 +451,6 @@
     d.plugins.legend.labels.padding = 16;
   }
 
-  // vertical gradient for bars and areas
-  function gradient(top, bottom) {
-    return function (ctx) {
-      const area = ctx.chart.chartArea;
-      if (!area) return top;
-      const g = ctx.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
-      g.addColorStop(0, top);
-      g.addColorStop(1, bottom);
-      return g;
-    };
-  }
 
   function data(id) {
     const el = document.getElementById(id);
@@ -488,7 +479,7 @@
       data: {
         labels: d.labels,
         datasets: d.series.map(function (s) {
-          const color = s.color || (s.label === "Other" ? C.neutral : "#8b929c");
+          const color = s.color || (s.label === "Other" ? C.neutral : "#8e8e93");
           return { label: s.label, data: s.values, backgroundColor: color, hoverBackgroundColor: color, borderColor: C.gap,
             borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false, maxBarThickness: 26, stack: "spend" };
         }),
@@ -519,9 +510,9 @@
       data: {
         labels: d.labels,
         datasets: [{
-          label: "Net worth", data: d.values, borderColor: C.accent, borderWidth: 2.2, pointRadius: 0, pointHoverRadius: 5,
-          pointHoverBackgroundColor: C.accent, pointHoverBorderColor: "#fff", tension: 0, fill: true,
-          backgroundColor: gradient("rgba(34,211,238,0.30)", "rgba(34,211,238,0)"),
+          label: "Net worth", data: d.values, borderColor: C.white, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+          pointHoverBackgroundColor: C.white, pointHoverBorderColor: C.blue, tension: 0, fill: true,
+          backgroundColor: "rgba(255,255,255,0.07)",
         }],
       },
       options: {
@@ -532,8 +523,8 @@
     });
   }
 
-  function roundBars(label, values, top, bottom) {
-    return { label: label, data: values, backgroundColor: gradient(top, bottom), hoverBackgroundColor: top, borderRadius: 6,
+  function roundBars(label, values, color) {
+    return { label: label, data: values, backgroundColor: color, hoverBackgroundColor: color, borderRadius: 6,
       borderSkipped: "bottom", maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.85 };
   }
 
@@ -542,7 +533,7 @@
     if (!d) return;
     make("yoy-chart", {
       type: "bar",
-      data: { labels: d.labels, datasets: [roundBars(d.names[0], d.last, C.steelHi, C.steel), roundBars(d.names[1], d.this, C.accent, C.accentDeep)] },
+      data: { labels: d.labels, datasets: [roundBars(d.names[0], d.last, C.lastYear), roundBars(d.names[1], d.this, C.blue)] },
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
         scales: { x: catAxis, y: Object.assign({ beginAtZero: true }, gelAxis) },
@@ -570,7 +561,7 @@
     if (!d) return;
     make("flow-chart", {
       type: "bar",
-      data: { labels: d.labels, datasets: [roundBars("Income", d.income, C.pos, C.posDeep), roundBars("Spending", d.spending, C.accent, C.accentDeep)] },
+      data: { labels: d.labels, datasets: [roundBars("Income", d.income, C.pos), roundBars("Spending", d.spending, C.blue)] },
       options: {
         responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
         scales: { x: catAxis, y: Object.assign({ beginAtZero: true }, gelAxis, { ticks: { color: C.muted, callback: axisGel, maxTicksLimit: 5 } }) },
@@ -600,7 +591,7 @@
       data: {
         labels: d.labels,
         datasets: [{ data: d.values, backgroundColor: d.colors.map(function (c) { return c || C.neutral; }),
-          borderColor: C.gap, borderWidth: 2, hoverOffset: 6, borderRadius: 4 }],
+          borderWidth: 0, spacing: 3, hoverOffset: 6, borderRadius: 5 }],
       },
       options: {
         responsive: true, maintainAspectRatio: false, cutout: "74%", layout: { padding: 6 },

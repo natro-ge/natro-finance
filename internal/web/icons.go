@@ -11,117 +11,147 @@ import (
 	"sync"
 )
 
-// Icons are line drawings on a 24×24 grid, served as one SVG sprite
-// (/static/icons.svg) and drawn with <use>. Stroke and colour come from CSS.
-// Several shapes follow Feather Icons (MIT, © 2013-2017 Cole Bemis) and
-// Lucide (ISC, © Lucide Contributors).
+// Icons are solid glyphs on a 24×24 grid, served as one SVG sprite
+// (/static/icons.svg) and drawn with <use>; they take the text colour. A few
+// shapes follow Feather Icons (MIT, © 2013-2017 Cole Bemis) and Lucide (ISC,
+// © Lucide Contributors).
+
+// line draws a heavy stroke for the parts of a glyph that are lines.
+func line(d string) string {
+	return `<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="` + d + `"/>`
+}
+
+// solid fills a shape; inner subpaths cut holes (even-odd).
+func solid(d string) string { return `<path fill-rule="evenodd" d="` + d + `"/>` }
+
+func dot(cx, cy, r float64) string { return fmt.Sprintf(`<circle cx="%g" cy="%g" r="%g"/>`, cx, cy, r) }
+
+// ring is a closed circular subpath, for cutting holes with solid().
+func ring(cx, cy, r float64) string {
+	return fmt.Sprintf("M%g %ga%g %g 0 1 0 %g 0a%g %g 0 1 0 %g 0z", cx-r, cy, r, r, 2*r, r, r, -2*r)
+}
 
 // catIcon is a category icon: its glyph and the colour of the disc behind it.
 type catIcon struct {
 	Label string
 	Color string
-	Dark  bool // dark glyph on a light disc
 	SVG   string
 }
 
 // categoryIcons are the icons a category can have; categories.icon stores the key.
 var categoryIcons = map[string]catIcon{
-	"cart":      {"Cart", "#30a46c", false, `<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 2-1.5L22 8H6"/>`},
-	"utensils":  {"Restaurant", "#f76b15", false, `<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/>`},
-	"scooter":   {"Delivery", "#e5484d", false, `<rect x="3" y="7" width="7" height="6" rx="1"/><path d="M6.5 13v2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 18h7"/><path d="M14 4h3l1 14"/>`},
-	"car":       {"Car", "#f5c400", true, `<path d="M5 17H3v-5l2-5h14l2 5v5h-2"/><path d="M3 12h18"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/><path d="M9.5 17h5"/>`},
-	"fuel":      {"Fuel", "#a07553", false, `<path d="M3 22h12"/><path d="M4 22V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v18"/><path d="M4 10h11"/><path d="M15 13h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V9l-3-3"/>`},
-	"bus":       {"Bus", "#05a2c2", false, `<rect x="4" y="3" width="16" height="15" rx="3"/><path d="M4 11h16"/><path d="M6 18v2M18 18v2"/><path d="M8 14.5h.01M16 14.5h.01"/>`},
-	"bulb":      {"Light bulb", "#ffb224", true, `<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/>`},
-	"wifi":      {"Wi-Fi", "#3e63dd", false, `<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/>`},
-	"home":      {"Home", "#6e56cf", false, `<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>`},
-	"pill":      {"Pill", "#12a594", false, `<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7z"/><path d="m8.5 8.5 7 7"/>`},
-	"bag":       {"Shopping bag", "#d6409f", false, `<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>`},
-	"film":      {"Film", "#ab4aba", false, `<rect x="2" y="2" width="20" height="20" rx="2.2"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/>`},
-	"repeat":    {"Repeat", "#0091ff", false, `<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>`},
-	"plane":     {"Plane", "#5eb1ef", true, `<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>`},
-	"cap":       {"Graduation cap", "#8da4ef", true, `<path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/><path d="M22 10v6"/>`},
-	"gift":      {"Gift", "#e54666", false, `<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C9.5 3 12 5.5 12 8c0-2.5 2.5-5 4.5-5a2.5 2.5 0 0 1 0 5"/>`},
-	"percent":   {"Percent", "#8b8d98", false, `<path d="M19 5 5 19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>`},
-	"banknote":  {"Banknote", "#99d52a", true, `<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>`},
-	"arrows":    {"Arrows", "#6f6e77", false, `<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>`},
-	"briefcase": {"Briefcase", "#46a758", false, `<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M2 13h20"/>`},
-	"coins":     {"Coins", "#29a383", false, `<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>`},
-	"users":     {"People", "#ff977d", true, `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>`},
-	"scissors":  {"Scissors", "#e796f3", true, `<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/>`},
-	"landmark":  {"Building with columns", "#978365", false, `<path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 20 7H4z"/>`},
-	"tag":       {"Tag", "#7c8a9a", false, `<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><path d="M7 7h.01"/>`},
-	"paw":       {"Paw", "#c2a499", true, `<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.05Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10z"/>`},
-	"dumbbell":  {"Dumbbell", "#ec5d5e", false, `<path d="M6.5 6.5v11M17.5 6.5v11M3 9v6M21 9v6M6.5 12h11"/>`},
-	"baby":      {"Baby", "#f3a8c5", true, `<circle cx="12" cy="13" r="8"/><path d="M9.5 12h.01M14.5 12h.01M10 16c.6.4 1.2.6 2 .6s1.4-.2 2-.6"/><path d="M12 5a2 2 0 1 1 2-2"/>`},
-	"shirt":     {"Clothes", "#9e8cfc", false, `<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>`},
-	"coffee":    {"Coffee", "#ad7f58", false, `<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/><path d="M6 2v2M10 2v2M14 2v2"/>`},
-	"wine":      {"Wine glass", "#b8336a", false, `<path d="M8 22h8M12 15v7"/><path d="M7 2h10l1 6a6 6 0 0 1-12 0z"/>`},
-	"gamepad":   {"Game controller", "#7d66d9", false, `<rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/>`},
-	"music":     {"Music", "#e93d82", false, `<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>`},
-	"book":      {"Book", "#3d9a50", false, `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`},
-	"laptop":    {"Laptop", "#5b5bd6", false, `<rect x="4" y="4" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>`},
-	"wrench":    {"Wrench", "#8e8c99", false, `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`},
-	"shield":    {"Shield", "#0d74ce", false, `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>`},
-	"heart":     {"Heart", "#dc3e42", false, `<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>`},
-	"phone":     {"Phone", "#2870bd", false, `<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>`},
-	"globe":     {"Globe", "#0797b9", false, `<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>`},
-	"piggy":     {"Piggy bank", "#f17da6", true, `<path d="M19 9.5c-.5-2.5-3.5-4.5-7-4.5-4.4 0-8 2.7-8 6 0 1.8 1 3.4 2.6 4.5L7 19h3l.5-1.5c.5.1 1 .1 1.5.1s1 0 1.5-.1L14 19h3l.6-2.5c.9-.6 1.6-1.4 2-2.5H21v-4z"/><path d="M8 5.5 7 3"/><path d="M16 11h.01"/>`},
-	"card":      {"Card", "#4c5fd5", false, `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`},
-	"trend":     {"Rising chart", "#2b9a66", false, `<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>`},
-	"building":  {"Building", "#7b7f8c", false, `<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>`},
-	"leaf":      {"Leaf", "#5bb98b", true, `<path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>`},
-	"sun":       {"Sun", "#ffa057", true, `<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>`},
-	"umbrella":  {"Umbrella", "#3a5bc7", false, `<path d="M22 12a10.06 10.06 0 0 0-20 0z"/><path d="M12 12v8a2 2 0 0 0 4 0"/><path d="M12 2v1"/>`},
-	"star":      {"Star", "#e2a336", true, `<path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/>`},
-	"box":       {"Parcel", "#b08a5a", false, `<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>`},
+	"cart": {"Cart", "#34b25e", solid("M6 5.5h14.6a.8.8 0 0 1 .78 1l-1.7 7a2 2 0 0 1-1.94 1.5H8.3z") +
+		line("M2.5 3h2.3l2.7 12.5h10.2") + dot(9, 20, 1.8) + dot(17, 20, 1.8)},
+	"utensils": {"Restaurant", "#f48525", solid("M5 2h1.3v5.5h1.1V2h1.3v5.5h1.1V2H11v7a2.5 2.5 0 0 1-2 2.45V21a1 1 0 0 1-2 0v-9.55A2.5 2.5 0 0 1 5 9z") +
+		solid("M18.2 2c.5 0 .8.4.8.9V21a1 1 0 0 1-2 0v-6.5h-2a.5.5 0 0 1-.5-.5V9c0-3.5 1.6-6.4 3.7-7z")},
+	"scooter": {"Delivery", "#e7423c", solid("M3.5 6h7a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z") +
+		dot(6, 18.5, 2.6) + dot(18.5, 18.5, 2.6) + line("M9 18.5h6.5M14.5 4h2.6l1.4 14.5")},
+	"car": {"Car", "#e9ae0c", solid("M7.5 4.5h9a2.5 2.5 0 0 1 2.3 1.6l1.7 4.4h.5a1 1 0 0 1 1 1V17a1 1 0 0 1-1 1h-1v1.5a1.5 1.5 0 0 1-3 0V18H7v1.5a1.5 1.5 0 0 1-3 0V18H3a1 1 0 0 1-1-1v-5.5a1 1 0 0 1 1-1h.5l1.7-4.4a2.5 2.5 0 0 1 2.3-1.6z" +
+		"M6.4 10.5h11.2l-1.2-3.4a1 1 0 0 0-.94-.66H8.54a1 1 0 0 0-.94.66z" + ring(6.4, 14, 1.3) + ring(17.6, 14, 1.3))},
+	"fuel": {"Fuel", "#9b7350", solid("M6 2h7a2 2 0 0 1 2 2v16h.5a1 1 0 0 1 0 2h-12a1 1 0 0 1 0-2H4V4a2 2 0 0 1 2-2zM6.5 5v4.5h6V5z") +
+		line("M15 9h1.5a2 2 0 0 1 2 2v5.5a1.5 1.5 0 0 0 3 0V8l-2.5-2.5")},
+	"bus": {"Bus", "#24aacc", solid("M8 2h8a4 4 0 0 1 4 4v11a2 2 0 0 1-1 1.73v1.77a1.5 1.5 0 0 1-3 0V19H8v1.5a1.5 1.5 0 0 1-3 0v-1.77A2 2 0 0 1 4 17V6a4 4 0 0 1 4-4z" +
+		"M6.5 6.5v5h11v-5z" + ring(8.2, 15, 1.2) + ring(15.8, 15, 1.2))},
+	"bulb": {"Light bulb", "#c1b61f", solid("M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z") +
+		solid("M9 19.5h6V21a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z")},
+	"wifi": {"Wi-Fi", "#5466de", `<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M2 8.8a15 15 0 0 1 20 0M5.2 12.2a10.5 10.5 0 0 1 13.6 0M8.4 15.6a5.6 5.6 0 0 1 7.2 0"/>` + dot(12, 19.3, 1.9)},
+	"home": {"Home", "#9d5ed4", solid("M11.3 2.6a1 1 0 0 1 1.4 0l8.6 8a1 1 0 0 1-.7 1.7h-1.1V20a2 2 0 0 1-2 2h-3v-6h-5v6h-3a2 2 0 0 1-2-2v-7.7H3.4a1 1 0 0 1-.7-1.7z")},
+	"pill": {"Pill", "#e9496f", solid("M3.5 13.5l10-10a4.95 4.95 0 0 1 7 7l-10 10a4.95 4.95 0 0 1-7-7zM7.6 8.3l8.1 8.1 1.2-1.2-8.1-8.1z")},
+	"bag":  {"Shopping bag", "#d449a6", solid("M4.6 7.5h14.8l-.95 12.6A2 2 0 0 1 16.46 22H7.54a2 2 0 0 1-1.99-1.9z") + line("M8.5 9.5V6.5a3.5 3.5 0 0 1 7 0v3")},
+	"film": {"Ticket", "#816adc", solid("M4 5h16a2 2 0 0 1 2 2v2.6a2.5 2.5 0 0 0 0 4.8V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-2.6a2.5 2.5 0 0 0 0-4.8V7a2 2 0 0 1 2-2z" +
+		"M14.2 6.5v2.2h1.6V6.5zM14.2 10.9v2.2h1.6v-2.2zM14.2 15.3v2.2h1.6v-2.2z")},
+	"repeat": {"Repeat", "#2086f3", line("M17 2.5l3.5 3.5-3.5 3.5M3.5 11V10a4 4 0 0 1 4-4h13M7 21.5 3.5 18 7 14.5M20.5 13v1a4 4 0 0 1-4 4h-13")},
+	"plane":  {"Plane", "#27a599", solid("M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z")},
+	"cap":    {"Graduation cap", "#619f38", solid("M12 3 1.5 8.5 12 14l10.5-5.5z") + solid("M5.5 11.4v4.6c0 1.5 3 3.5 6.5 3.5s6.5-2 6.5-3.5v-4.6L12 14.8z") + line("M21.5 9v5")},
+	"gift": {"Gift", "#be55be", solid("M4 7h16a1 1 0 0 1 1 1v2.5a.5.5 0 0 1-.5.5h-17a.5.5 0 0 1-.5-.5V8a1 1 0 0 1 1-1zM11 7v4h2V7z") +
+		solid("M4.5 12.5h15V20a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2zM11 12.5V22h2v-9.5z") +
+		line("M12 7c-.8-2.6-3.3-4.3-4.6-3.2C6.2 4.9 8 7 12 7c4 0 5.8-2.1 4.6-3.2C15.3 2.7 12.8 4.4 12 7")},
+	"percent":  {"Percent", "#7a8190", `<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M19 5 5 19"/>` + dot(6.5, 6.5, 3) + dot(17.5, 17.5, 3)},
+	"banknote": {"Banknote", "#25936a", solid("M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" + ring(12, 12, 2.8) + ring(5.8, 12, 1.1) + ring(18.2, 12, 1.1))},
+	"arrows":   {"Arrows", "#656972", line("M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4")},
+	"briefcase": {"Briefcase", "#319b3f", solid("M4 7h16a2 2 0 0 1 2 2v3.2H2V9a2 2 0 0 1 2-2z") + solid("M2 13.8h20V19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z") +
+		line("M8.5 7V5.5a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2V7")},
+	"coins": {"Coins", "#29997f", `<ellipse cx="12" cy="6" rx="8" ry="3.2"/>` +
+		solid("M4 8.9c0 1.8 3.6 3.2 8 3.2s8-1.4 8-3.2v2.8c0 1.8-3.6 3.2-8 3.2s-8-1.4-8-3.2z") +
+		solid("M4 14.4c0 1.8 3.6 3.2 8 3.2s8-1.4 8-3.2v2.8c0 1.8-3.6 3.2-8 3.2s-8-1.4-8-3.2z")},
+	"users": {"People", "#e47458", dot(9, 7.5, 3.6) + solid("M9 12.6a7 7 0 0 1 7 7v.9a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-.9a7 7 0 0 1 7-7z") +
+		dot(16.8, 7.8, 3) + solid("M17.6 12.9A6 6 0 0 1 22.5 18.8v1.7a.5.5 0 0 1-.5.5h-4.1v-1.4a8.5 8.5 0 0 0-2.7-6.2c.8-.4 1.6-.5 2.4-.5z")},
+	"scissors": {"Scissors", "#b975d1", line("M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12") +
+		`<g fill="none" stroke="currentColor" stroke-width="2.6"><circle cx="6" cy="6" r="2.8"/><circle cx="6" cy="18" r="2.8"/></g>`},
+	"landmark": {"Building with columns", "#9a855b", solid("M11.5 2.2a1 1 0 0 1 1 0l8.5 4.6a1 1 0 0 1 .5.9V9h-19V7.7a1 1 0 0 1 .5-.9z") +
+		solid("M4.5 10.5h3v7.5h-3zM10.5 10.5h3v7.5h-3zM16.5 10.5h3v7.5h-3zM3 19.5h18a1 1 0 0 1 1 1V22H2v-1.5a1 1 0 0 1 1-1z")},
+	"tag": {"Tag", "#6e7d91", solid("M3.5 2h7.4a2 2 0 0 1 1.4.6l9.1 9.1a2 2 0 0 1 0 2.8l-7.4 7.4a2 2 0 0 1-2.8 0L2.6 12.3A2 2 0 0 1 2 10.9V3.5A1.5 1.5 0 0 1 3.5 2z" + ring(7.2, 7.2, 1.7))},
+	"paw": {"Paw", "#b67854", dot(5.6, 10, 2.1) + dot(9.4, 5.6, 2.1) + dot(14.6, 5.6, 2.1) + dot(18.4, 10, 2.1) +
+		solid("M12 11c-3 0-6.5 4.2-6.5 7a2.5 2.5 0 0 0 3.2 2.4c1.2-.4 2.1-.6 3.3-.6s2.1.2 3.3.6A2.5 2.5 0 0 0 18.5 18c0-2.8-3.5-7-6.5-7z")},
+	"dumbbell": {"Dumbbell", "#c43131", solid("M7.5 10.8h9v2.4h-9zM4.8 6.5h2.4a1.2 1.2 0 0 1 1.2 1.2v8.6a1.2 1.2 0 0 1-1.2 1.2H4.8a1.2 1.2 0 0 1-1.2-1.2V7.7a1.2 1.2 0 0 1 1.2-1.2zM16.8 6.5h2.4a1.2 1.2 0 0 1 1.2 1.2v8.6a1.2 1.2 0 0 1-1.2 1.2h-2.4a1.2 1.2 0 0 1-1.2-1.2V7.7a1.2 1.2 0 0 1 1.2-1.2zM1.5 9.5h1.6v5H1.5a.5.5 0 0 1-.5-.5v-4a.5.5 0 0 1 .5-.5zM20.9 9.5h1.6a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-1.6z")},
+	"baby":     {"Baby", "#e085a6", solid(ring(12, 13.5, 8)+ring(9.2, 12.8, 1.15)+ring(14.8, 12.8, 1.15)) + line("M12 5.5c0-1.6 1.4-2.8 2.8-2.3")},
+	"shirt":    {"Clothes", "#8057c7", solid("M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z")},
+	"coffee":   {"Coffee", "#91603b", solid("M3 8h13v7a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z") + line("M16 10h1.5a2.5 2.5 0 0 1 0 5H16M7 2.5v2.5M11 2.5v2.5")},
+	"wine":     {"Wine glass", "#a12b56", solid("M7 2h10l.9 6.2A6 6 0 0 1 12 15a6 6 0 0 1-5.9-6.8z") + line("M12 15v6M8 21.5h8")},
+	"gamepad": {"Game controller", "#5447c2", solid("M7 6h10a5 5 0 0 1 4.9 6l-.9 4.4A3 3 0 0 1 16 17.5L14.5 16h-5L8 17.5a3 3 0 0 1-5-1.1L2.1 12A5 5 0 0 1 7 6z" +
+		"M6.2 9.4v1.6H4.6v1.6h1.6v1.6h1.6v-1.6h1.6V11H7.8V9.4z" + ring(15.6, 10.4, 1.1) + ring(17.8, 12.8, 1.1))},
+	"music":  {"Music", "#dd3c92", dot(6.5, 18, 3) + dot(17.5, 16, 3) + solid("M9.5 5.6 21.5 3V16h-2V6.4l-8 1.7V18h-2z")},
+	"book":   {"Book", "#3f833f", solid("M6 2h13a1 1 0 0 1 1 1v15H6.5A2.5 2.5 0 0 0 4 20.5V4a2 2 0 0 1 2-2z") + solid("M6.5 19.5H20V22H6.5a1.25 1.25 0 0 1 0-2.5z")},
+	"laptop": {"Laptop", "#3d5ab8", solid("M6 3h12a2 2 0 0 1 2 2v10H4V5a2 2 0 0 1 2-2z") + solid("M1.5 17h21v1a2 2 0 0 1-2 2h-17a2 2 0 0 1-2-2z")},
+	"wrench": {"Wrench", "#67737e", solid("M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z")},
+	"shield": {"Shield", "#2075b6", solid("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z")},
+	"heart":  {"Heart", "#da2f40", solid("M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z")},
+	"phone":  {"Phone", "#3771be", solid("M8 1.5h8a2.5 2.5 0 0 1 2.5 2.5v16a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 20V4A2.5 2.5 0 0 1 8 1.5zM10 18.4v1.4h4v-1.4z")},
+	"globe":  {"Globe", "#2b89ab", `<g fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></g>`},
+	"piggy":  {"Piggy bank", "#e17099", solid("M19 9.5c-.5-2.5-3.5-4.5-7-4.5-4.4 0-8 2.7-8 6 0 1.8 1 3.4 2.6 4.5L7 19h3l.5-1.5c.5.1 1 .1 1.5.1s1 0 1.5-.1L14 19h3l.6-2.5c.9-.6 1.6-1.4 2-2.5H21v-4z"+ring(16, 10.8, 1)) + line("M8.5 5.6 7.5 3")},
+	"card":   {"Card", "#4659b9", solid("M4 5h16a2 2 0 0 1 2 2v1.5H2V7a2 2 0 0 1 2-2zM2 11h20v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM5 15v1.6h5V15z")},
+	"trend":  {"Rising chart", "#339966", line("m2.5 17 6-6 4 4 9-9M15.5 6h6v6")},
+	"building": {"Building", "#5a6272", solid("M6 2h12a2 2 0 0 1 2 2v18h-5.5v-4h-5v4H4V4a2 2 0 0 1 2-2z" +
+		"M7.5 5.5v2h2v-2zM11 5.5v2h2v-2zM14.5 5.5v2h2v-2zM7.5 9.5v2h2v-2zM11 9.5v2h2v-2zM14.5 9.5v2h2v-2zM7.5 13.5v2h2v-2zM11 13.5v2h2v-2zM14.5 13.5v2h2v-2z")},
+	"leaf":     {"Leaf", "#4fa33e", solid("M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10z") + line("M2.5 21.5c0-3 1.8-5.4 5-6C10 15 12 13.5 13 12")},
+	"sun":      {"Sun", "#f3a216", dot(12, 12, 4.5) + line("M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41")},
+	"umbrella": {"Umbrella", "#3555b6", solid("M22 12.5H2a10 10 0 0 1 20 0z") + line("M12 12.5V19a2 2 0 0 0 4 0M12 2v.5")},
+	"star":     {"Star", "#ecb913", solid("M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z")},
+	"box":      {"Parcel", "#a6763f", solid("M12 2.6 20.6 7 12 11.4 3.4 7z") + solid("M2.8 8.7l8.3 4.3V21.4l-8.3-4.3z") + solid("M21.2 8.7l-8.3 4.3V21.4l8.3-4.3z")},
 }
 
 // uncategorized is drawn for transactions without a category.
-var uncategorized = catIcon{"Uncategorized", "#5f646d", false, `<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>`}
+var uncategorized = catIcon{"Uncategorized", "#6f737b",
+	`<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M8.6 8.6a3.5 3.5 0 0 1 6.8 1.2c0 2.3-3.4 3-3.4 4.7"/>` + dot(12, 18.6, 1.5)}
 
 // uiIcons are the interface glyphs (navigation, buttons, hints).
 var uiIcons = map[string]string{
-	"menu":          `<path d="M4 6h16M4 12h16M4 18h16"/>`,
-	"x":             `<path d="M18 6 6 18M6 6l12 12"/>`,
-	"overview":      `<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>`,
-	"receipt":       `<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>`,
-	"trends":        `<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>`,
-	"wallet":        `<path d="M20 7V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-1"/><path d="M22 10h-5a2 2 0 0 0 0 4h5z"/>`,
-	"target":        `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>`,
-	"repeat":        `<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>`,
-	"upload":        `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>`,
-	"sliders":       `<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>`,
-	"pulse":         `<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>`,
-	"settings":      `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`,
-	"logout":        `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>`,
-	"chevron-down":  `<path d="m6 9 6 6 6-6"/>`,
-	"chevron-up":    `<path d="m18 15-6-6-6 6"/>`,
-	"chevron-left":  `<path d="m15 18-6-6 6-6"/>`,
-	"chevron-right": `<path d="m9 18 6-6-6-6"/>`,
-	"search":        `<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>`,
-	"check":         `<path d="M20 6 9 17l-5-5"/>`,
-	"plus":          `<path d="M12 5v14M5 12h14"/>`,
-	"trash":         `<path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`,
-	"pencil":        `<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>`,
-	"calendar":      `<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>`,
-	"filter":        `<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>`,
-	"sparkles":      `<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>`,
-	"note":          `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h5"/>`,
-	"alert":         `<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>`,
-	"info":          `<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>`,
-	"arrow-right":   `<path d="M5 12h14M12 5l7 7-7 7"/>`,
-	"arrow-left":    `<path d="M19 12H5M12 19l-7-7 7-7"/>`,
-	"landmark":      `<path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="M12 2 20 7H4z"/>`,
-	"lock":          `<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`,
-	"refresh":       `<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/>`,
-	"cloud":         `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/>`,
-	"send":          `<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>`,
-	"phone":         `<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>`,
-	"file":          `<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>`,
-	"help":          uncategorized.SVG,
-	"arrows":        `<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>`,
-	"more":          `<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`,
+	"menu":          solid("M4 5h16a1.2 1.2 0 0 1 0 2.4H4A1.2 1.2 0 0 1 4 5zM4 10.8h16a1.2 1.2 0 0 1 0 2.4H4a1.2 1.2 0 0 1 0-2.4zM4 16.6h16a1.2 1.2 0 0 1 0 2.4H4a1.2 1.2 0 0 1 0-2.4z"),
+	"x":             line("M18 6 6 18M6 6l12 12"),
+	"overview":      solid("M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zM15 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z"),
+	"receipt":       solid("M5 2.5h14a1 1 0 0 1 1 1V21l-2.6-1.6L15 21l-3-1.6L9 21l-2.4-1.6L4 21V3.5a1 1 0 0 1 1-1zM8 7v1.8h8V7zM8 11v1.8h8V11zM8 15v1.8h5V15z"),
+	"trends":        solid("M4.5 13h3a1 1 0 0 1 1 1v7h-5v-7a1 1 0 0 1 1-1zM10.5 8h3a1 1 0 0 1 1 1v12h-5V9a1 1 0 0 1 1-1zM16.5 3h3a1 1 0 0 1 1 1v17h-5V4a1 1 0 0 1 1-1z"),
+	"wallet":        solid("M6 4h11a2 2 0 0 1 2 2v1H6.5a.75.75 0 0 0 0 1.5H20a1 1 0 0 1 1 1V18a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z" + ring(16.5, 14, 1.6)),
+	"target":        solid(ring(12, 12, 9.5) + ring(12, 12, 6.5) + ring(12, 12, 3.5)),
+	"repeat":        line("M17 2.5l3.5 3.5-3.5 3.5M3.5 11V10a4 4 0 0 1 4-4h13M7 21.5 3.5 18 7 14.5M20.5 13v1a4 4 0 0 1-4 4h-13"),
+	"upload":        solid("M3 14h4.5l1.5 2.5h6l1.5-2.5H21v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") + line("M12 3v8.5M8 6.5 12 2.8l4 3.7"),
+	"sliders":       line("M3 7h18M3 17h18") + dot(8.5, 7, 3) + dot(15.5, 17, 3),
+	"pulse":         line("M2.5 12h4l2.5-6.5 5 13 2.5-6.5h5"),
+	"settings":      solid("M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" + ring(12, 12, 3)),
+	"logout":        solid("M6 2h7a2 2 0 0 1 2 2v3h-2.2V4.2H6.2v15.6h6.6V17H15v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z") + line("M10 12h11M17.5 8.5 21 12l-3.5 3.5"),
+	"chevron-down":  line("m6 9 6 6 6-6"),
+	"chevron-up":    line("m18 15-6-6-6 6"),
+	"chevron-left":  line("m15 18-6-6 6-6"),
+	"chevron-right": line("m9 18 6-6-6-6"),
+	"search":        `<path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M10.5 3.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5l-4.6-4.6"/>`,
+	"check":         `<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"/>`,
+	"plus":          `<path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M12 5v14M5 12h14"/>`,
+	"trash":         solid("M9 2h6a1 1 0 0 1 1 1v1h4a1 1 0 1 1 0 2H4a1 1 0 0 1 0-2h4V3a1 1 0 0 1 1-1z") + solid("M5.5 7.5h13l-1 12.7A2 2 0 0 1 15.5 22h-7a2 2 0 0 1-2-1.8z"),
+	"pencil":        solid("M16.6 2.8a2.2 2.2 0 0 1 3.1 0l1.5 1.5a2.2 2.2 0 0 1 0 3.1L9.4 19.2 3 21l1.8-6.4z"),
+	"calendar":      solid("M7 2a1 1 0 0 1 1 1v1h8V3a1 1 0 1 1 2 0v1h1a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h1V3a1 1 0 0 1 1-1zM4.2 10v9a.8.8 0 0 0 .8.8h14a.8.8 0 0 0 .8-.8v-9z"),
+	"filter":        solid("M4.5 3h15a1.5 1.5 0 0 1 1.1 2.5L14 13v6.2a1 1 0 0 1-.55.9l-2 1A1 1 0 0 1 10 20.2V13L3.4 5.5A1.5 1.5 0 0 1 4.5 3z"),
+	"sparkles":      solid("M11 2.5l1.9 5.1L18 9.5l-5.1 1.9L11 16.5l-1.9-5.1L4 9.5l5.1-1.9zM18.5 14.5l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9z"),
+	"note":          solid("M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM8 12v1.8h8V12zM8 16v1.8h5V16z"),
+	"alert":         solid("M10.3 3.4a2 2 0 0 1 3.4 0l8.4 14.6A2 2 0 0 1 20.4 21H3.6a2 2 0 0 1-1.7-3zM11 8.5v5.5h2V8.5z" + ring(12, 17.2, 1.2)),
+	"info":          solid(ring(12, 12, 10) + "M11 10.5V17h2v-6.5z" + ring(12, 7.6, 1.25)),
+	"arrow-right":   line("M5 12h14M13 6l6 6-6 6"),
+	"arrow-left":    line("M19 12H5M11 18l-6-6 6-6"),
+	"landmark":      solid("M11.5 2.2a1 1 0 0 1 1 0l8.5 4.6a1 1 0 0 1 .5.9V9h-19V7.7a1 1 0 0 1 .5-.9zM4.5 10.5h3v7.5h-3zM10.5 10.5h3v7.5h-3zM16.5 10.5h3v7.5h-3zM3 19.5h18a1 1 0 0 1 1 1V22H2v-1.5a1 1 0 0 1 1-1z"),
+	"lock":          solid("M6 10.5h12a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7.5a2 2 0 0 1 2-2z") + line("M8 10.5V7a4 4 0 0 1 8 0v3.5"),
+	"refresh":       line("M20.5 12a8.5 8.5 0 0 1-14.6 5.9L3.5 15.5M3.5 20.5v-5h5M3.5 12a8.5 8.5 0 0 1 14.6-5.9l2.4 2.4M20.5 3.5v5h-5"),
+	"file":          solid("M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"),
+	"more":          dot(5, 12, 2) + dot(12, 12, 2) + dot(19, 12, 2),
+	"arrows":        line("M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"),
 }
 
 // iconChoices lists category icons for the picker, alphabetically by label.
@@ -146,6 +176,17 @@ func lookupIcon(key string) catIcon {
 		return ic
 	}
 	return categoryIcons["tag"]
+}
+
+// iconID is the sprite id of a category icon (without the "c-" prefix).
+func iconID(key string) string {
+	if key == "" {
+		return "none"
+	}
+	if _, ok := categoryIcons[key]; ok {
+		return key
+	}
+	return "tag"
 }
 
 var (
@@ -197,38 +238,14 @@ func uiIcon(name string) template.HTML {
 // categoryBadge draws a category icon on its coloured disc ("" = uncategorized).
 func categoryBadge(key string) template.HTML {
 	buildSprite()
-	ic := lookupIcon(key)
-	id := "c-none"
-	if key != "" {
-		id = "c-tag"
-		if _, ok := categoryIcons[key]; ok {
-			id = "c-" + key
-		}
-	}
-	cls := "cat-ico"
-	if ic.Dark {
-		cls += " dark"
-	}
-	return template.HTML(`<span class="` + cls + `" style="--c:` + ic.Color + `" aria-hidden="true"><svg class="ico"><use href="` +
-		spriteURL + `#` + id + `"></use></svg></span>`)
+	return template.HTML(`<span class="cat-ico" style="--c:` + lookupIcon(key).Color + `" aria-hidden="true"><svg class="ico"><use href="` +
+		spriteURL + `#c-` + iconID(key) + `"></use></svg></span>`)
 }
 
 // iconAttrs are the data attributes the custom dropdown reads to draw an
 // option's icon.
 func iconAttrs(key string) template.HTMLAttr {
-	ic := lookupIcon(key)
-	id := "none"
-	if key != "" {
-		id = "tag"
-		if _, ok := categoryIcons[key]; ok {
-			id = key
-		}
-	}
-	dark := ""
-	if ic.Dark {
-		dark = ` data-dark`
-	}
-	return template.HTMLAttr(`data-icon="` + id + `" data-color="` + ic.Color + `"` + dark)
+	return template.HTMLAttr(`data-icon="` + iconID(key) + `" data-color="` + lookupIcon(key).Color + `"`)
 }
 
 // categoryColor is the colour charts use for a category.
