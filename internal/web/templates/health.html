@@ -49,8 +49,14 @@
 
 {{if .Missing}}
 <section class="card">
-  <div class="card-head"><h2>Waiting for an amount</h2><small class="muted">payments seen without an amount</small></div>
-  <table class="tx"><tbody>{{range .Missing}}<tr><td class="when">{{date .OccurredAt}} {{clock .OccurredAt}}</td><td class="what"><strong>{{.MerchantName}}</strong><small class="muted">{{.AccountLabel}}</small></td></tr>{{end}}</tbody></table>
+  <div class="card-head"><h2>Waiting for an answer</h2><small class="muted">payments seen without an amount, and money a balance check found missing</small></div>
+  <table class="tx"><tbody>{{range .Missing}}<tr>
+    <td class="when">{{date .OccurredAt}}<small class="muted">{{clock .OccurredAt}}</small></td>
+    <td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else}}Not in any message{{end}}</strong><small class="muted desc">{{if .Description}}{{.Description}}{{else}}{{.AccountLabel}}{{end}}</small></td>
+    <td class="num">{{if .AmountMinor}}{{template "amount" .}}{{else}}<span class="muted">amount?</span>{{end}}</td>
+    <td class="act"><a class="button ghost" href="/transactions?status=missing">Edit</a></td>
+  </tr>{{end}}</tbody></table>
+  <p class="muted small">Balance checks compare the balance in each TBC SMS with the previous one plus everything captured in between. The next statement import replaces these with the real payments.</p>
 </section>
 {{end}}
 

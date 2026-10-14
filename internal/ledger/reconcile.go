@@ -27,8 +27,11 @@ func findPendingMatch(ctx context.Context, q store.Querier, t *store.Transaction
 	}
 	from := store.FormatTime(at.AddDate(0, 0, -matchDays))
 	to := store.FormatTime(at.AddDate(0, 0, matchDays+1))
-	cands, err := store.QueryTransactions(ctx, q, `account_id = ? AND status = 'pending' AND occurred_at >= ? AND occurred_at < ?
-		ORDER BY occurred_at`, t.AccountID, from, to)
+	// Real-time captures, and balance-check placeholders for payments no
+	// message mentioned.
+	cands, err := store.QueryTransactions(ctx, q, `account_id = ? AND occurred_at >= ? AND occurred_at < ?
+		AND (status = 'pending' OR (status = 'missing' AND amount_minor != 0 AND (sources & ?) != 0))
+		ORDER BY occurred_at`, t.AccountID, from, to, store.SourceGap)
 	if err != nil {
 		return 0, err
 	}
@@ -99,21 +102,38 @@ func confirmPending(ctx context.Context, q store.Querier, id int64, row *store.T
 			original_amount_minor = COALESCE(?, original_amount_minor),
 			original_currency = COALESCE(?, original_currency),
 			posted_at = ?,
-			description = CASE WHEN description = '' THEN ? ELSE description END,
+			occurred_at = CASE WHEN (sources & ?) != 0 THEN ? ELSE occurred_at END,
+			description = CASE WHEN description = '' OR (sources & ?) != 0 THEN ? ELSE description END,
+			type = CASE WHEN (sources & ?) != 0 THEN ? ELSE type END,
 			merchant_raw = CASE WHEN merchant_raw = '' THEN ? ELSE merchant_raw END,
 			counterparty = CASE WHEN counterparty = '' THEN ? ELSE counterparty END,
 			counterparty_account = CASE WHEN counterparty_account = '' THEN ? ELSE counterparty_account END,
 			statement_ref = ?, import_key = ?,
 			balance_after_minor = COALESCE(?, balance_after_minor),
 			mcc = CASE WHEN mcc = '' THEN ? ELSE mcc END,
-			sources = sources | ?,
+			sources = (sources & ~?) | ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')
 		WHERE id = ?`,
 		row.AmountMinor, row.Currency, row.Currency, row.AmountMinor, row.Currency,
 		row.OriginalAmountMinor, row.OriginalCurrency,
 		sql.NullString{String: postedOrOccurred(row), Valid: true},
-		row.Description, row.MerchantRaw, row.Counterparty, row.CounterpartyAccount,
-		row.StatementRef, row.ImportKey, row.BalanceAfterMinor, row.MCC, store.SourceStatement, id)
+		store.SourceGap, row.OccurredAt, store.SourceGap, row.Description, store.SourceGap, row.Type, row.MerchantRaw, row.Counterparty, row.CounterpartyAccount,
+		row.StatementRef, row.ImportKey, row.BalanceAfterMinor, row.MCC, store.SourceGap, store.SourceStatement, id)
+	return err
+}
+
+// categorizeConfirmed picks a category for a confirmed capture that had none
+// (a balance-check placeholder now knows its merchant).
+func categorizeConfirmed(ctx context.Context, q store.Querier, eng *categorize.Engine, id int64) error {
+	t, err := store.GetTransaction(ctx, q, id)
+	if err != nil || t.CategoryID.Valid || t.CategoryOrigin == "user" {
+		return err
+	}
+	if err := applyCategory(ctx, q, eng, &t); err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE transactions SET category_id = ?, category_origin = ?, merchant_id = ? WHERE id = ?`,
+		t.CategoryID, t.CategoryOrigin, t.MerchantID, id)
 	return err
 }
 

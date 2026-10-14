@@ -16,6 +16,9 @@ const (
 	SourceGWallet   = 1 << 3
 	SourceStatement = 1 << 4
 	SourceManual    = 1 << 5
+	// SourceGap marks a placeholder for money an SMS balance says left the
+	// account without a message about it (PLAN.md 7.4).
+	SourceGap = 1 << 6
 )
 
 // SourceNames lists bitmask values in display order.
@@ -29,6 +32,7 @@ var SourceNames = []struct {
 	{SourceGWallet, "Google Wallet"},
 	{SourceStatement, "Statement"},
 	{SourceManual, "Manual"},
+	{SourceGap, "Balance check"},
 }
 
 // Transaction types.

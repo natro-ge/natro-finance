@@ -189,3 +189,33 @@ func TestScheduler(t *testing.T) {
 		t.Errorf("parse failure alerts = %q", sent)
 	}
 }
+
+func TestGapMessage(t *testing.T) {
+	ctx := context.Background()
+	c, db := setup(t, time.Date(2026, 10, 2, 16, 0, 0, 0, store.Tbilisi))
+	var acc int64
+	db.QueryRow(`SELECT id FROM accounts`).Scan(&acc)
+	gap := store.Transaction{AccountID: acc, OccurredAt: "2026-10-02T14:59:59", AmountMinor: -1000, Currency: "GEL",
+		Type: store.TypeOther, Status: store.StatusMissing, Sources: store.SourceGap,
+		Description: "Balance check: not in any message between 02 Oct 12:00 and 15:00"}
+	if err := store.InsertTransaction(ctx, db, &gap); err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.TxMessage(ctx, gap.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"🔎 <b>−10.00 ₾</b>", "between 02 Oct 12:00 and 15:00", "What was it?"} {
+		if !strings.Contains(r.Text, want) {
+			t.Errorf("gap message lacks %q:\n%s", want, r.Text)
+		}
+	}
+	if r.ForceText || len(r.Keyboard) != 1 || r.Keyboard[0][0].Text != "Choose category" {
+		t.Errorf("gap buttons = %+v", r)
+	}
+	cat, _ := store.CategoryIDByName(ctx, db, "Restaurants & Cafés")
+	r, _, err = c.SetCategory(ctx, gap.ID, cat)
+	if err != nil || strings.Contains(r.Text, "What was it?") || !strings.Contains(r.Text, "Restaurants") {
+		t.Errorf("after answering: %q %v", r.Text, err)
+	}
+}

@@ -53,7 +53,8 @@ var ErrUnknownAccount = errors.New("can't tell which account this is")
 // RealtimeResult says what AddRealtime did.
 type RealtimeResult struct {
 	TxID    int64
-	Created bool // false: merged into an existing transaction
+	Created bool  // false: merged into an existing transaction
+	GapTxID int64 // a balance-check placeholder this message's balance revealed
 }
 
 // AddRealtime records an event from an SMS / notification: merged into the
@@ -71,6 +72,14 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 		}
 		bit := SourceBit(ev.Source)
 
+		// The message a balance check missed, arriving late.
+		if id, err := fillGap(ctx, tx, eng, accID, ev, bit); err != nil {
+			return err
+		} else if id != 0 {
+			res.TxID, res.Created = id, true
+			return afterEvent(ctx, tx, accID, ev, &res)
+		}
+
 		if id, err := findSameEvent(ctx, tx, accID, ev, bit); err != nil {
 			return err
 		} else if id != 0 {
@@ -83,7 +92,7 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			if err != nil {
 				return err
 			}
-			return recordBalance(ctx, tx, accID, ev)
+			return afterEvent(ctx, tx, accID, ev, &res)
 		}
 		if ev.Amount != 0 && !ev.Declined {
 			if id, err := findPlaceholder(ctx, tx, accID, ev, bit); err != nil {
@@ -102,7 +111,7 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 				if err != nil {
 					return err
 				}
-				return recordBalance(ctx, tx, accID, ev)
+				return afterEvent(ctx, tx, accID, ev, &res)
 			}
 		}
 
@@ -162,7 +171,7 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 				return err
 			}
 		}
-		return recordBalance(ctx, tx, accID, ev)
+		return afterEvent(ctx, tx, accID, ev, &res)
 	})
 	return res, err
 }
@@ -261,9 +270,21 @@ func findPlaceholder(ctx context.Context, q store.Querier, accID int64, ev *pars
 	return id, err
 }
 
-func recordBalance(ctx context.Context, q store.Querier, accID int64, ev *parse.Event) error {
+// afterEvent records the balance a message states and checks that it adds up.
+func afterEvent(ctx context.Context, q store.Querier, accID int64, ev *parse.Event, res *RealtimeResult) error {
+	balAcc, err := recordBalance(ctx, q, accID, ev)
+	if err != nil || balAcc == 0 {
+		return err
+	}
+	res.GapTxID, err = checkGap(ctx, q, balAcc, ev)
+	return err
+}
+
+// recordBalance stores the balance a message states and returns the account
+// it belongs to (0 if none).
+func recordBalance(ctx context.Context, q store.Querier, accID int64, ev *parse.Event) (int64, error) {
 	if ev.Balance == nil {
-		return nil
+		return 0, nil
 	}
 	// The balance can be in another currency than the payment (a USD payment
 	// from a GEL card): it belongs to that currency's account.
@@ -272,15 +293,15 @@ func recordBalance(ctx context.Context, q store.Querier, accID int64, ev *parse.
 			JOIN accounts a2 ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked
 			WHERE a.id = ? AND a2.currency = ?`, accID, ev.BalanceCcy).Scan(&accID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil // no account in that currency: can't tell whose balance it is
+			return 0, nil // no account in that currency: can't tell whose balance it is
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 	_, err := q.ExecContext(ctx, `INSERT OR REPLACE INTO balance_snapshots (account_id, at, balance_minor, source)
 		VALUES (?, ?, ?, ?)`, accID, store.FormatTime(ev.At), *ev.Balance, ev.Source)
-	return err
+	return accID, err
 }
 
 // learnCards remembers which account each card number belongs to, from

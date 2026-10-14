@@ -33,6 +33,7 @@ type ImportResult struct {
 	InternalMarked  int
 	AccountsCreated int
 	StalePending    int
+	GapsDropped     int // balance-check placeholders the statement's own rows replace
 	PeriodFrom      time.Time
 	PeriodTo        time.Time
 }
@@ -239,6 +240,9 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 				if err := confirmPending(ctx, tx, matchID, &t); err != nil {
 					return err
 				}
+				if err := categorizeConfirmed(ctx, tx, eng, matchID); err != nil {
+					return err
+				}
 				t.ID = matchID
 				res.Matched++
 			} else {
@@ -281,6 +285,10 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 				return err
 			}
 			res.StalePending += n
+			if n, err = dropCoveredGaps(ctx, tx, accID, st.PeriodFrom, st.PeriodTo); err != nil {
+				return err
+			}
+			res.GapsDropped += n
 		}
 
 		if !st.PeriodFrom.IsZero() {

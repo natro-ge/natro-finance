@@ -107,6 +107,9 @@ func (p *Processor) ProcessPending(ctx context.Context) (int, error) {
 			p.mark(ctx, e.id, "parsed", "", res.TxID)
 			if p.OnTransaction != nil {
 				p.OnTransaction(ctx, res.TxID, res.Created)
+				if res.GapTxID != 0 {
+					p.OnTransaction(ctx, res.GapTxID, true) // "what was this?"
+				}
 			}
 		}
 		handled++

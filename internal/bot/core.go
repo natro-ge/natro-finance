@@ -85,8 +85,12 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 	}
 	var b strings.Builder
 	icon := typeIcon[v.Type]
-	if v.Status == store.StatusDeclined {
+	isGap := v.Status == store.StatusMissing && v.AmountMinor != 0 && v.Sources&store.SourceGap != 0
+	switch {
+	case v.Status == store.StatusDeclined:
 		icon = "⛔ Declined:"
+	case isGap:
+		icon = "🔎"
 	}
 	b.WriteString(icon + " <b>" + esc(amount) + "</b>")
 	if c.Detail != "minimal" && who != "" {
@@ -106,6 +110,12 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 	}
 	if v.Note != "" {
 		b.WriteString("\n📝 " + esc(v.Note))
+	}
+	if isGap {
+		b.WriteString("\n" + esc(v.Description))
+		if v.CategoryName == "" && v.Note == "" && !v.IsInternalTransfer {
+			b.WriteString("\nWhat was it? Choose a category or add a note; Ignore leaves it out of your totals. The statement import replaces it with the real payment.")
+		}
 	}
 	if v.Status == store.StatusMissing && v.AmountMinor == 0 {
 		at, _ := store.ParseTime(v.OccurredAt)
