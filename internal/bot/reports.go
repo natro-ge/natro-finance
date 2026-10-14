@@ -184,6 +184,16 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 	if prev.Count > 0 {
 		cmp = append(cmp, fmt.Sprintf("%s vs %s", change(tot.Spending-prev.Spending), prevStart.Format("January")))
 	}
+	yearAgo := start.AddDate(-1, 0, 0)
+	if first, err := store.FirstTransaction(ctx, c.DB); err != nil {
+		return "", err
+	} else if !first.IsZero() && !yearAgo.Before(first) {
+		ly, err := store.Spending(ctx, c.DB, yearAgo, yearAgo.AddDate(0, 1, 0), 0)
+		if err != nil {
+			return "", err
+		}
+		cmp = append(cmp, fmt.Sprintf("%s vs %s", change(tot.Spending-ly), yearAgo.Format("January 2006")))
+	}
 	// Average of up to three months before, counting only months with data.
 	var sum int64
 	n := 0

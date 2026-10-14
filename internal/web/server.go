@@ -84,6 +84,17 @@ var funcs = template.FuncMap{
 		return ""
 	},
 	"mul64": func(a, b int64) int64 { return a * b },
+	// pctChange is the relative change from before to now ("+12%"), or "" without a base.
+	"pctChange": func(now, before int64) string {
+		if before <= 0 {
+			return ""
+		}
+		p := (now - before) * 100 / before
+		if p > 0 {
+			return fmt.Sprintf("+%d%%", p)
+		}
+		return fmt.Sprintf("%d%%", p)
+	},
 	"inDays": func(d int) string {
 		switch {
 		case d == 0:

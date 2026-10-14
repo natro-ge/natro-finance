@@ -22,6 +22,9 @@
         <span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}}</span>
         vs {{.PrevMonth}} at this point
       {{else}}<span class="muted">nothing to compare yet</span>{{end}}
+      {{if .YearAgoLabel}}{{$y := sub64 .This.Spending .YearAgo}}
+        <br><a class="quiet" href="/trends?view=yoy"><span class="{{if gt $y 0}}worse{{else}}better{{end}}">{{if gt $y 0}}▲{{else}}▼{{end}} {{gel (abs64 $y)}}</span> vs {{.YearAgoLabel}}</a>
+      {{end}}
     </div>
   </div>
   <div class="tile">

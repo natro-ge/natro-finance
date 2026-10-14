@@ -135,7 +135,55 @@
     });
   }
 
-  function drawAll() { drawTrends(); drawNetWorth(); }
+  // ----- Year over year: each month next to the same month a year earlier -----
+  let yoyChart = null;
+
+  function drawYoY() {
+    const el = document.getElementById("yoy-chart");
+    const dataEl = document.getElementById("yoy-data");
+    if (!el || !dataEl || !window.Chart) return;
+    const data = JSON.parse(dataEl.textContent);
+    const last = css("--series-other"), now = css("--series-1");
+    const bars = function (label, values, color) {
+      return { label: label, data: values, backgroundColor: color, hoverBackgroundColor: color,
+        borderRadius: 3, maxBarThickness: 18, categoryPercentage: 0.7, barPercentage: 0.9 };
+    };
+    if (yoyChart) yoyChart.destroy();
+    yoyChart = new Chart(el, {
+      type: "bar",
+      data: { labels: data.labels, datasets: [bars(data.names[0], data.last, last), bars(data.names[1], data.this, now)] },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { grid: { display: false }, border: { color: css("--axis") }, ticks: { color: css("--muted"), maxRotation: 0 } },
+          y: { beginAtZero: true, border: { display: false }, grid: { color: css("--grid"), lineWidth: 1 },
+               ticks: { color: css("--muted"), callback: function (v) { return fmtAxis.format(v) + " ₾"; } } },
+        },
+        plugins: {
+          legend: { position: "bottom", labels: { color: css("--text-2"), boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 2 } },
+          tooltip: {
+            callbacks: {
+              label: function (ctx) {
+                return ctx.raw == null ? " " + ctx.dataset.label + ": no data" : " " + ctx.dataset.label + ": " + fmt.format(ctx.raw) + " ₾";
+              },
+              footer: function (items) {
+                const a = items.find(function (i) { return i.datasetIndex === 0; });
+                const b = items.find(function (i) { return i.datasetIndex === 1; });
+                if (!a || !b || a.raw == null) return "";
+                const d = b.raw - a.raw;
+                return (d >= 0 ? "▲ " : "▼ ") + fmt.format(Math.abs(d)) + " ₾ vs a year earlier";
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function drawAll() { drawTrends(); drawNetWorth(); drawYoY(); }
   document.addEventListener("DOMContentLoaded", drawAll);
 
   // Installable web app: the worker only provides an offline notice.

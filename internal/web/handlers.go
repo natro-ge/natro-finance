@@ -26,6 +26,8 @@ type overviewData struct {
 	Month, PrevMonth string
 	This, Prev       store.Totals
 	PrevSamePoint    store.Totals // last month up to the same day
+	YearAgo          int64        // spent in the same month a year ago, up to the same day
+	YearAgoLabel     string       // "Oct 2025"; "" when the ledger doesn't reach back
 	Categories       []catRow
 	MaxCategory      int64
 	Latest           []store.TxView
@@ -69,6 +71,17 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	if d.PrevSamePoint, err = store.PeriodTotals(ctx, s.DB, prevStart, samePoint); err != nil {
 		s.fail(w, err)
 		return
+	}
+	yearAgo := thisStart.AddDate(-1, 0, 0)
+	if first, err := store.FirstTransaction(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	} else if !first.IsZero() && !yearAgo.Before(first) {
+		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.Add(now.Sub(thisStart)), 0); err != nil {
+			s.fail(w, err)
+			return
+		}
+		d.YearAgoLabel = yearAgo.Format("Jan 2006")
 	}
 	cats, err := store.CategoryTotals(ctx, s.DB, thisStart, nextStart, "expense")
 	if err != nil {
@@ -356,6 +369,18 @@ type trendsData struct {
 	Categories []store.Category
 	From, To   string
 	MonthTotal []int64
+
+	// View "yoy": this year against last year.
+	View     string
+	YoY      store.YoY
+	YoYChart yoyChart
+}
+
+type yoyChart struct {
+	Labels []string   `json:"labels"`
+	This   []float64  `json:"this"`
+	Last   []*float64 `json:"last"` // null where last year isn't covered
+	Names  [2]string  `json:"names"`
 }
 
 type chartData struct {
@@ -381,6 +406,10 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	}
 	catID, _ := strconv.ParseInt(r.URL.Query().Get("category"), 10, 64)
 	now := s.Now().In(store.Tbilisi)
+	if r.URL.Query().Get("view") == "yoy" {
+		s.trendsYoY(w, r, now, catID)
+		return
+	}
 
 	ms, err := store.Monthly(ctx, s.DB, now, months, catID)
 	if err != nil {
@@ -443,6 +472,48 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	if d.Merchants, err = store.TopMerchants(ctx, s.DB, from, to, catID, 15); err != nil {
 		s.fail(w, err)
 		return
+	}
+	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
+}
+
+// trendsYoY is the Trends page's year-over-year view.
+func (s *Server) trendsYoY(w http.ResponseWriter, r *http.Request, now time.Time, catID int64) {
+	ctx := r.Context()
+	cats, err := store.Categories(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := trendsData{View: "yoy", Months: 12, CategoryID: catID, Categories: cats}
+	for _, c := range cats {
+		if c.ID == catID {
+			d.Category = c.Icon + " " + c.Name
+		}
+	}
+	if d.YoY, err = store.YearOverYear(ctx, s.DB, now, catID); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if len(d.YoY.Months) > 0 {
+		first := d.YoY.Months[0].Month
+		d.YoYChart.Names = [2]string{
+			first.AddDate(-1, 0, 0).Format("Jan 2006") + " – " + now.AddDate(-1, 0, 0).Format("Jan 2006"),
+			first.Format("Jan 2006") + " – " + now.Format("Jan 2006"),
+		}
+	}
+	for _, m := range d.YoY.Months {
+		label := m.Month.Format("Jan")
+		if m.ToDate {
+			label += " (to date)"
+		}
+		d.YoYChart.Labels = append(d.YoYChart.Labels, label)
+		d.YoYChart.This = append(d.YoYChart.This, float64(m.This)/100)
+		if m.HasLast {
+			v := float64(m.Last) / 100
+			d.YoYChart.Last = append(d.YoYChart.Last, &v)
+		} else {
+			d.YoYChart.Last = append(d.YoYChart.Last, nil)
+		}
 	}
 	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
 }

@@ -77,6 +77,8 @@ func TestPagesRender(t *testing.T) {
 		"/networth?range=all":         "Bank accounts",
 		"/budgets":                    "Monthly budgets",
 		"/subscriptions":              "Nothing confirmed yet",
+		"/trends?view=yoy":            "yoy-data",
+		"/trends?view=yoy&category=1": "Year over year",
 	}
 	for path, want := range pages {
 		rec := do(t, h, "GET", path, nil, "")
