@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -75,6 +76,7 @@ func TestPagesRender(t *testing.T) {
 		"/networth":                   "networth-data",
 		"/networth?range=all":         "Bank accounts",
 		"/budgets":                    "Monthly budgets",
+		"/subscriptions":              "Nothing confirmed yet",
 	}
 	for path, want := range pages {
 		rec := do(t, h, "GET", path, nil, "")
@@ -151,6 +153,42 @@ func TestBudgetsSave(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*), SUM(monthly_limit_gel_minor) FROM budgets`).Scan(&n, &sum)
 	if n != 1 || sum != 4000 || !strings.Contains(rec.Header().Get("Location"), "isn") {
 		t.Errorf("after removing: %d budgets, %d; redirect %s", n, sum, rec.Header().Get("Location"))
+	}
+}
+
+func TestSubscriptionsPage(t *testing.T) {
+	db, h := setup(t)
+	ctx := context.Background()
+	var acc int64
+	db.QueryRow(`SELECT id FROM accounts LIMIT 1`).Scan(&acc)
+	m, _ := store.EnsureMerchant(ctx, db, "MEGOGO")
+	for _, d := range []string{"2026-08-16", "2026-09-16"} {
+		tx := store.Transaction{AccountID: acc, OccurredAt: d + "T09:00:00", AmountMinor: -1500, Currency: "GEL",
+			AmountGELMinor: sql.NullInt64{Int64: -1500, Valid: true}, Type: store.TypePurchase, MerchantRaw: "MEGOGO",
+			MerchantID: sql.NullInt64{Int64: m.ID, Valid: true}, Status: store.StatusConfirmed, Sources: store.SourceStatement}
+		if err := store.InsertTransaction(ctx, db, &tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := do(t, h, "GET", "/subscriptions", nil, "").Body.String()
+	if !strings.Contains(body, "Found in your payments") || !strings.Contains(body, "MEGOGO") {
+		t.Fatalf("candidate not shown")
+	}
+	var id int64
+	db.QueryRow(`SELECT id FROM recurring`).Scan(&id)
+	form := url.Values{"status": {"confirmed"}}
+	rec := do(t, h, "POST", "/subscriptions/"+store.Itoa(id), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("confirm: %d", rec.Code)
+	}
+	body = do(t, h, "GET", "/subscriptions", nil, "").Body.String()
+	if !strings.Contains(body, "Confirmed</h2>") || !strings.Contains(body, "15.00 ₾") || strings.Contains(body, "Found in your payments") {
+		t.Errorf("after confirming the page is wrong")
+	}
+	form = url.Values{"status": {"bogus"}}
+	rec = do(t, h, "POST", "/subscriptions/"+store.Itoa(id), strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	if !strings.Contains(rec.Header().Get("Location"), "bad+status") {
+		t.Errorf("bad status accepted: %s", rec.Header().Get("Location"))
 	}
 }
 

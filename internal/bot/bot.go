@@ -19,6 +19,7 @@ import (
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/parse"
+	"tuxa.ge/finance/internal/store"
 )
 
 const maxStatementSize = 20 << 20
@@ -67,6 +68,7 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "month", Description: "Spending this month (optionally: /month food)"},
 		{Command: "balance", Description: "Balances and net worth"},
 		{Command: "budget", Description: "This month's budgets"},
+		{Command: "subs", Description: "Subscriptions and bills"},
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},
@@ -222,6 +224,12 @@ func (b *Bot) callback(ctx context.Context, q *models.CallbackQuery) {
 		}
 		catID, _ := strconv.ParseInt(parts[2], 10, 64)
 		r, answer, err = b.Core.SetCategory(ctx, txID, catID)
+	case "rc", "rd": // subscription candidate: confirm / dismiss
+		status := store.RecurringConfirmed
+		if parts[0] == "rd" {
+			status = store.RecurringDismissed
+		}
+		r, answer, err = b.Core.SetSubStatus(ctx, txID, status)
 	case "i":
 		r, err = b.Core.Ignore(ctx, txID)
 		answer = "Left out of totals. /undo to revert."
@@ -286,7 +294,13 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 	case "/budget":
 		text, err = b.Core.Budget(ctx)
 	case "/subs":
-		text = "Subscriptions arrive in the next update."
+		r, err := b.Core.Subs(ctx)
+		if err != nil {
+			b.SendText(ctx, "⚠️ "+esc(err.Error()))
+			return
+		}
+		b.Send(ctx, r)
+		return
 	default:
 		text = "I didn't get that.\n\n" + Help
 	}

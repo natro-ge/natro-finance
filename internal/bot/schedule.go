@@ -17,6 +17,9 @@ const silenceAfter = 72 * time.Hour
 type Scheduler struct {
 	Core *Core
 	Send func(ctx context.Context, text string)
+	// SendReply posts a message with buttons (new subscription candidates);
+	// without it only the text is sent.
+	SendReply func(ctx context.Context, r Reply)
 }
 
 // Run checks once a minute until ctx ends.
@@ -88,6 +91,36 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 	}
 	for _, a := range alerts {
 		s.Send(ctx, a)
+	}
+
+	// Once a day: look for new subscriptions and bills.
+	if now.Hour() >= 8 {
+		if ok, err := once(ctx, db, "recurring", now.Format("2006-01-02"), now); err != nil {
+			return err
+		} else if ok {
+			r, err := s.Core.DetectSubs(ctx)
+			if err != nil {
+				return err
+			}
+			if r.Text != "" {
+				if s.SendReply != nil {
+					s.SendReply(ctx, r)
+				} else {
+					s.Send(ctx, r.Text)
+				}
+			}
+		}
+	}
+
+	// Reminders for confirmed subscriptions due within two days.
+	if now.Hour() >= 10 {
+		text, err := s.Core.SubReminders(ctx)
+		if err != nil {
+			return err
+		}
+		if text != "" {
+			s.Send(ctx, text)
+		}
 	}
 
 	// Source silence: a bank that used to send SMS has gone quiet.

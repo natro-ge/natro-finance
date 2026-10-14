@@ -485,6 +485,7 @@ const Help = `<b>Commands</b>
 /today, /week, /month [category] — spending
 /balance — balances and net worth
 /budget — this month's budgets
+/subs — subscriptions and bills
 /add 15 taxi — log a cash expense
 /undo — revert the last change
 Send a statement (.xlsx) to import it.`

@@ -228,7 +228,11 @@ func serve(ctx context.Context, args []string) error {
 			return fmt.Errorf("telegram: %w", err)
 		}
 		b.FX = fxc
-		sched := &bot.Scheduler{Core: core, Send: b.SendText}
+		sched := &bot.Scheduler{Core: core, Send: b.SendText, SendReply: func(ctx context.Context, r bot.Reply) {
+			if _, err := b.Send(ctx, r); err != nil {
+				log.Printf("telegram: send: %v", err)
+			}
+		}}
 		proc.OnTransaction = b.NotifyTransaction
 		proc.OnFailure = sched.ParseFailure
 		if aiWorker != nil {

@@ -83,6 +83,20 @@ var funcs = template.FuncMap{
 		}
 		return ""
 	},
+	"mul64": func(a, b int64) int64 { return a * b },
+	"inDays": func(d int) string {
+		switch {
+		case d == 0:
+			return "today"
+		case d == 1:
+			return "tomorrow"
+		case d > 1:
+			return "in " + textutil.Plural(d, "day")
+		case d == -1:
+			return "due yesterday"
+		}
+		return "due " + textutil.Plural(-d, "day") + " ago"
+	},
 	"perDay": func(left int64, days int) int64 {
 		if days <= 0 || left <= 0 {
 			return 0
@@ -287,6 +301,8 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("GET /trends", s.trends)
 	mux.HandleFunc("GET /networth", s.networth)
 	mux.HandleFunc("GET /budgets", s.budgets)
+	mux.HandleFunc("GET /subscriptions", s.subscriptions)
+	mux.HandleFunc("POST /subscriptions/{id}", s.subscriptionStatus)
 	mux.HandleFunc("POST /budgets", s.budgetsSave)
 	mux.HandleFunc("POST /networth/items", s.manualAdd)
 	mux.HandleFunc("POST /networth/items/{id}/value", s.manualValue)
