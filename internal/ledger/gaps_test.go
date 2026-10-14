@@ -78,6 +78,18 @@ func TestBalanceGaps(t *testing.T) {
 	if addSMS(t, db, sms(at(4, 18, 0), -100, 355000, "SPAR", "GEL")).GapTxID == 0 { // − 1.00 − 20.00
 		t.Fatal("20.00 gap not found")
 	}
+	// A payment another source saw a minute after the SMS time: the SMS's
+	// own transaction still counts.
+	var acc int64
+	db.QueryRow(`SELECT id FROM accounts`).Scan(&acc)
+	push := store.Transaction{AccountID: acc, OccurredAt: "2026-10-04T19:01:00", AmountMinor: -300, Currency: "GEL",
+		Type: store.TypePurchase, Status: store.StatusPending, Sources: store.SourceBOGPush}
+	if err := store.InsertTransaction(ctx, db, &push); err != nil {
+		t.Fatal(err)
+	}
+	if r := addSMS(t, db, sms(at(4, 19, 0), -300, 354700, "SPAR", "GEL")); r.TxID != push.ID || r.GapTxID != 0 {
+		t.Errorf("merged SMS: %+v", r)
+	}
 	// A week later than the last SMS: too long ago to check.
 	if r := addSMS(t, db, sms(at(12, 9, 0), -100, 100, "SPAR", "GEL")); r.GapTxID != 0 {
 		t.Error("gap over a long silence")

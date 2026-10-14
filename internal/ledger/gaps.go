@@ -34,9 +34,10 @@ func gapLabel(from, to time.Time) string {
 }
 
 // checkGap compares the balance an SMS states with the previous SMS balance
-// of the same account plus everything captured in between. Money missing
+// of the same account plus everything captured in between, and the SMS's own
+// transaction txID (wherever another source put its time). Money missing
 // from the messages becomes a placeholder; its id is returned (0 if none).
-func checkGap(ctx context.Context, q store.Querier, accID int64, ev *parse.Event) (int64, error) {
+func checkGap(ctx context.Context, q store.Querier, accID int64, ev *parse.Event, txID int64) (int64, error) {
 	if ev.Balance == nil {
 		return 0, nil
 	}
@@ -66,8 +67,9 @@ func checkGap(ctx context.Context, q store.Querier, accID int64, ev *parse.Event
 	err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(amount_minor), 0),
 			COUNT(*) FILTER (WHERE currency != ? OR (status = 'missing' AND amount_minor = 0))
 		FROM transactions
-		WHERE account_id = ? AND occurred_at > ? AND occurred_at <= ? AND status IN ('pending', 'confirmed', 'missing')`,
-		ccy, accID, prevAt, store.FormatTime(ev.At)).Scan(&sum, &unknown)
+		WHERE account_id = ? AND status IN ('pending', 'confirmed', 'missing')
+		  AND (id = ? OR (occurred_at > ? AND occurred_at <= ?))`,
+		ccy, accID, txID, prevAt, store.FormatTime(ev.At)).Scan(&sum, &unknown)
 	if err != nil || unknown > 0 {
 		return 0, err
 	}

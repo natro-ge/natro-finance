@@ -276,7 +276,7 @@ func afterEvent(ctx context.Context, q store.Querier, accID int64, ev *parse.Eve
 	if err != nil || balAcc == 0 {
 		return err
 	}
-	res.GapTxID, err = checkGap(ctx, q, balAcc, ev)
+	res.GapTxID, err = checkGap(ctx, q, balAcc, ev, res.TxID)
 	return err
 }
 
