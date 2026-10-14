@@ -154,23 +154,58 @@ too, with the same field names.
    Nothing is lost: they're parsed as soon as the parsers ship.
 4. The bot should answer `/today`.
 
-## 9. Backups (10 min, optional but recommended)
+## 9. Backups (15 min)
 
-1. Create a **Cloudflare R2** bucket named `finance-backups` (R2 → Create
-   bucket). Then go to R2 → Manage API tokens → create a token with
-   *Object Read & Write* on that bucket.
-2. On your **PC**, install `age` (`winget install FiloSottile.age`) and make
-   a key pair:
-   ```powershell
-   age-keygen -o finance-backup.key
-   ```
-   It prints the public key (`age1…`). **Store `finance-backup.key` in your
-   password manager or offline, not on the server.** It's the only way to
-   open the backups.
-3. Tell Claude the public key (it isn't secret). The server then needs
-   `age` and `rclone` (`apt-get install -y --no-install-recommends age
-   rclone`), the rclone remote (you type the R2 token there yourself), and
-   `systemctl enable --now finance-backup.timer`.
+Every night at 03:30 the server takes a consistent copy of the database,
+encrypts it with a key only you hold, and uploads it to Cloudflare R2. It
+keeps 30 days (about 6 MB each, well inside R2's free 10 GB).
+
+**A. Cloudflare (you, 5 min).** R2 → Create bucket → name `finance-backups`.
+Then R2 → Manage API tokens → Create API token → permissions *Object Read &
+Write*, limited to that bucket. Keep the page open: you need the **Access Key
+ID**, the **Secret Access Key** and your **Account ID** (shown on the R2
+overview page).
+
+**B. The encryption key (you, on your PC, 2 min).**
+```powershell
+winget install FiloSottile.age
+```
+```powershell
+age-keygen -o finance-backup.key
+```
+It prints a public key starting with `age1…`. Put `finance-backup.key` in
+your password manager or somewhere offline, **never on the server**: it's the
+only way to open the backups. Send Claude the `age1…` line (it isn't secret).
+
+**C. Server (Claude).** Installs `age` and `rclone`, and sets
+`BACKUP_AGE_RECIPIENT=age1…` and `BACKUP_REMOTE=r2:finance-backups` in
+`/etc/finance/finance.env`.
+
+**D. The R2 login on the server (you, 2 min).** Log in with
+`ssh root@natro-vps`, then run this with your values. The space before it
+keeps the secret out of the shell history:
+```bash
+ rclone config create r2 s3 provider Cloudflare access_key_id KEY_ID secret_access_key SECRET endpoint https://ACCOUNT_ID.r2.cloudflarestorage.com no_check_bucket true
+```
+```bash
+rclone ls r2:finance-backups && echo R2 OK
+```
+
+**E. First backup and the nightly timer (Claude).** Runs
+`/usr/local/sbin/finance-backup` once, checks the file arrived in R2, then
+`systemctl enable --now finance-backup.timer`.
+
+**F. Restore test (you, on your PC, 3 min).** Download the newest
+`finance-….db.age` from the bucket (R2 → finance-backups → the file →
+Download), then:
+```powershell
+age -d -i finance-backup.key -o restored.db finance-2026-….db.age
+```
+```powershell
+.\finance.exe stats -db restored.db
+```
+It should print the categorization numbers. Then delete `restored.db`. Do
+this once a phase (PLAN.md section 12).
 
 ## 10. SSH: keys only (2 min, optional, recommended)
 
