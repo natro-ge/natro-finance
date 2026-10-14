@@ -72,6 +72,8 @@ func TestPagesRender(t *testing.T) {
 		"/transactions/1/row":         "tx-1",
 		"/health":                     "Sources",
 		"/api/summary":                "spent_minor",
+		"/networth":                   "networth-data",
+		"/networth?range=all":         "Bank accounts",
 	}
 	for path, want := range pages {
 		rec := do(t, h, "GET", path, nil, "")
@@ -85,6 +87,35 @@ func TestPagesRender(t *testing.T) {
 		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("GET %s: Cache-Control = %q", path, cc)
 		}
+	}
+}
+
+func TestNetWorthManualItems(t *testing.T) {
+	db, h := setup(t)
+	form := url.Values{"name": {"Car loan"}, "kind": {"debt"}, "currency": {"GEL"}, "value": {"1,200.50"}, "date": {"2026-09-20"}}
+	rec := do(t, h, "POST", "/networth/items", strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("add: %d %s", rec.Code, rec.Body.String())
+	}
+	var id, value int64
+	if err := db.QueryRow(`SELECT i.id, v.value_minor FROM manual_items i JOIN manual_values v ON v.item_id = i.id`).Scan(&id, &value); err != nil || value != 120050 {
+		t.Fatalf("stored value %d, %v", value, err)
+	}
+	body := do(t, h, "GET", "/networth", nil, "").Body.String()
+	if !strings.Contains(body, "Car loan") || !strings.Contains(body, "1,200.50") {
+		t.Errorf("page lacks the item")
+	}
+	form = url.Values{"value": {"1000"}, "date": {"2026-09-28"}}
+	do(t, h, "POST", "/networth/items/"+store.Itoa(id)+"/value", strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM manual_values WHERE item_id = ?`, id).Scan(&n)
+	if n != 2 {
+		t.Errorf("values after update = %d, want history kept", n)
+	}
+	do(t, h, "POST", "/networth/items/"+store.Itoa(id)+"/delete", nil, "")
+	db.QueryRow(`SELECT COUNT(*) FROM manual_items`).Scan(&n)
+	if n != 0 {
+		t.Errorf("items after delete = %d", n)
 	}
 }
 

@@ -265,6 +265,19 @@ func recordBalance(ctx context.Context, q store.Querier, accID int64, ev *parse.
 	if ev.Balance == nil {
 		return nil
 	}
+	// The balance can be in another currency than the payment (a USD payment
+	// from a GEL card): it belongs to that currency's account.
+	if ev.BalanceCcy != "" {
+		err := q.QueryRowContext(ctx, `SELECT a2.id FROM accounts a
+			JOIN accounts a2 ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked
+			WHERE a.id = ? AND a2.currency = ?`, accID, ev.BalanceCcy).Scan(&accID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // no account in that currency: can't tell whose balance it is
+		}
+		if err != nil {
+			return err
+		}
+	}
 	_, err := q.ExecContext(ctx, `INSERT OR REPLACE INTO balance_snapshots (account_id, at, balance_minor, source)
 		VALUES (?, ?, ?, ?)`, accID, store.FormatTime(ev.At), *ev.Balance, ev.Source)
 	return err

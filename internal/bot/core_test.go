@@ -158,7 +158,7 @@ func TestSummaries(t *testing.T) {
 	if m, _ := c.Month(ctx, "taxi"); !strings.Contains(m, "Taxi") {
 		t.Errorf("month taxi = %q", m)
 	}
-	if b, _ := c.Balances(ctx); !strings.Contains(b, "3,609.40") {
+	if b, _ := c.Balances(ctx); !strings.Contains(b, "3,609.40") || !strings.Contains(b, "Net worth <b>3,609.40 ₾</b>") {
 		t.Errorf("balances = %q", b)
 	}
 }

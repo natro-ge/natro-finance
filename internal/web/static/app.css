@@ -209,6 +209,9 @@ body.bare main { max-width: 460px; padding-top: 8vh; }
 .card { min-width: 0; overflow-x: auto; }
 code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block; max-width: 100%; }
 
+.big-number { font-size: 1.6rem; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.big-number small { font-size: 0.8rem; }
+
 /* Charts */
 .chart-box { position: relative; height: 340px; }
 .table-view { margin-top: 12px; }

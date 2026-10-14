@@ -232,34 +232,6 @@ func GetCoverage(ctx context.Context, q Querier) (Coverage, error) {
 	return c, err
 }
 
-// AccountBalance is the latest known balance of an account.
-type AccountBalance struct {
-	Account
-	At      string
-	Balance int64
-	Source  string
-}
-
-func LatestBalances(ctx context.Context, q Querier) ([]AccountBalance, error) {
-	rows, err := q.QueryContext(ctx, `SELECT a.id, a.bank, a.name, a.iban_masked, a.currency, a.type, b.at, b.balance_minor, b.source
-		FROM accounts a JOIN balance_snapshots b ON b.account_id = a.id
-		WHERE b.at = (SELECT MAX(at) FROM balance_snapshots WHERE account_id = a.id)
-		GROUP BY a.id ORDER BY a.bank, a.currency`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AccountBalance
-	for rows.Next() {
-		var b AccountBalance
-		if err := rows.Scan(&b.ID, &b.Bank, &b.Name, &b.IBANMasked, &b.Currency, &b.Type, &b.At, &b.Balance, &b.Source); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
-}
-
 // TxView is a transaction joined with display names.
 type TxView struct {
 	Transaction

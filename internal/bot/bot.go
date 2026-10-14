@@ -65,7 +65,7 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "today", Description: "Spending today"},
 		{Command: "week", Description: "Spending this week"},
 		{Command: "month", Description: "Spending this month (optionally: /month food)"},
-		{Command: "balance", Description: "Latest balances"},
+		{Command: "balance", Description: "Balances and net worth"},
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},

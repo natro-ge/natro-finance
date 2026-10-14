@@ -67,17 +67,21 @@
   </section>
 
   <section class="card">
-    <div class="card-head"><h2>Balances</h2><small class="muted">latest statement</small></div>
-    {{if .Balances}}
+    <div class="card-head"><h2>Net worth</h2><a href="/networth">Details →</a></div>
+    {{if .NetWorth.HasData}}
+    <p class="big-number">{{gel .NetWorth.Total}}
+      {{$d := sub64 .NetWorth.Total .NetWorthPrev}}<small class="{{if lt $d 0}}worse{{else}}better{{end}}">{{if lt $d 0}}▼{{else}}▲{{end}} {{gel (abs64 $d)}} this month</small></p>
     <table class="simple">
       <tbody>
-      {{range .Balances}}
-        <tr><td>{{.Label}}</td><td class="muted">{{dateLong .At}}</td><td class="num">{{money .Balance .Currency}}</td></tr>
+      {{range .NetWorth.Accounts}}
+        <tr><td>{{.Label}}</td><td class="muted">{{date .AnchorAt}}{{if .After}} +{{.After}}{{end}}</td><td class="num">{{money .Balance .Currency}}</td></tr>
+      {{end}}
+      {{range .NetWorth.Items}}
+        <tr><td>{{.Name}}</td><td class="muted">{{date .Date}}</td><td class="num">{{if eq .Kind "debt"}}−{{end}}{{money .Value .Currency}}</td></tr>
       {{end}}
       </tbody>
     </table>
-    <p class="muted small">Net worth across currencies arrives in Phase 3.</p>
-    {{else}}<p class="muted">Statements with a balance column will show balances here.</p>{{end}}
+    {{else}}<p class="muted">Statements with a balance and TBC SMS show balances here.</p>{{end}}
   </section>
 </div>
 

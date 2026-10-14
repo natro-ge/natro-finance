@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -105,6 +106,24 @@ func (c *Client) fetch(ctx context.Context, date string) error {
 		}
 		return nil
 	})
+}
+
+// RunDaily stores each day's rates (for net worth in GEL), checking every
+// hour until ctx ends. A day already stored costs nothing.
+func (c *Client) RunDaily(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		today := time.Now().In(store.Tbilisi).Format(store.DateLayout)
+		if _, err := c.Rate(ctx, today, "USD"); err != nil && ctx.Err() == nil {
+			log.Printf("fx: today's rates: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // ToGEL converts minor units at rate, rounding half away from zero.

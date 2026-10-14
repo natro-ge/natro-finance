@@ -1,4 +1,4 @@
-// Dashboard behaviour: bulk selection, auto-submitting selects, trends chart.
+// Dashboard behaviour: bulk selection, auto-submitting selects, charts.
 (function () {
   "use strict";
 
@@ -81,12 +81,57 @@
     });
   }
 
-  document.addEventListener("DOMContentLoaded", drawTrends);
+  // ----- Net worth line -----
+  let nwChart = null;
+
+  function drawNetWorth() {
+    const el = document.getElementById("networth-chart");
+    const dataEl = document.getElementById("networth-data");
+    if (!el || !dataEl || !window.Chart) return;
+    const data = JSON.parse(dataEl.textContent);
+    const color = css("--series-1");
+    if (nwChart) nwChart.destroy();
+    nwChart = new Chart(el, {
+      type: "line",
+      data: {
+        labels: data.labels,
+        datasets: [{
+          label: "Net worth",
+          data: data.values,
+          borderColor: color,
+          backgroundColor: color,
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          tension: 0,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { grid: { display: false }, border: { color: css("--axis") },
+               ticks: { color: css("--muted"), maxTicksLimit: 8, maxRotation: 0 } },
+          y: { border: { display: false }, grid: { color: css("--grid"), lineWidth: 1 },
+               ticks: { color: css("--muted"), callback: function (v) { return fmtAxis.format(v) + " ₾"; } } },
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: function (ctx) { return " " + fmt.format(ctx.raw) + " ₾"; } } },
+        },
+      },
+    });
+  }
+
+  function drawAll() { drawTrends(); drawNetWorth(); }
+  document.addEventListener("DOMContentLoaded", drawAll);
 
   // Installable web app: the worker only provides an offline notice.
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
   // Redraw in the other theme's colours when the OS theme flips.
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawTrends);
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
 })();

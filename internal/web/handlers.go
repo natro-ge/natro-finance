@@ -15,6 +15,7 @@ import (
 
 	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/ledger"
+	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
@@ -29,7 +30,8 @@ type overviewData struct {
 	MaxCategory      int64
 	Latest           []store.TxView
 	Coverage         store.Coverage
-	Balances         []store.AccountBalance
+	NetWorth         networth.Summary
+	NetWorthPrev     int64 // at the end of last month
 	HasData          bool
 	MonthFrom        string
 }
@@ -96,10 +98,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if d.Balances, err = store.LatestBalances(ctx, s.DB); err != nil {
+	book, err := networth.Load(ctx, s.DB)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	d.NetWorth = book.Now(now)
+	d.NetWorthPrev = book.TotalAt(thisStart.AddDate(0, 0, -1).Format(store.DateLayout))
 	d.HasData = d.Coverage.Total+d.Coverage.Internal > 0
 	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})
 }

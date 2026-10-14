@@ -179,6 +179,16 @@ type rawBody struct {
 	Cells map[string]string `json:"cells"`
 }
 
+// closingTime is when a closing balance applies: the end of the statement's
+// last day. Rows carry the card time, but the balance follows booking, so a
+// payment made late on one day and booked the next is in it.
+func closingTime(last, periodTo time.Time) string {
+	if periodTo.After(last) {
+		last = periodTo
+	}
+	return last.In(store.Tbilisi).Format(store.DateLayout) + "T23:59:59"
+}
+
 // Import writes a parsed statement into the ledger in one database transaction.
 func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResult, error) {
 	res := ImportResult{Bank: st.Bank, Total: len(st.Rows) + len(st.Errors), Failed: len(st.Errors),
@@ -260,7 +270,7 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO balance_snapshots (account_id, at, balance_minor, source)
-				VALUES (?, ?, ?, 'statement')`, accID, store.FormatTime(b.At), b.Minor); err != nil {
+				VALUES (?, ?, ?, 'statement')`, accID, closingTime(b.At, st.PeriodTo), b.Minor); err != nil {
 				return err
 			}
 		}

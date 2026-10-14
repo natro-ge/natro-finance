@@ -36,6 +36,7 @@ func main() {
 	inspect := flag.Bool("inspect", false, "print how the parser reads the file (masked), instead of writing a copy")
 	smsFile := flag.Bool("sms", false, "with -inspect: the file is an SMS Backup & Restore .xml; print message templates per sender")
 	smsParse := flag.Bool("parse", false, "with -inspect -sms: run the SMS parsers and print outcome counts and failed templates")
+	smsGaps := flag.Bool("gaps", false, "with -inspect -sms: check that consecutive SMS balances add up (counts only)")
 	dbPath := flag.String("db", "finance.db", "with -sms: database whose owner and counterparty names are hidden")
 	since := flag.String("since", "", "with -sms: only messages from this date (YYYY-MM-DD)")
 	minWords := flag.Int("min", 0, "with -sms: show words that appear in at least this many messages (default: 2% of a sender's messages, at least 8)")
@@ -60,6 +61,10 @@ func main() {
 	}
 
 	switch {
+	case *inspect && *smsFile && *smsGaps && flag.NArg() == 1:
+		if err := smsGapStats(flag.Arg(0)); err != nil {
+			fail(err)
+		}
 	case *inspect && *smsFile && *smsParse && flag.NArg() == 1:
 		if err := smsParseStats(flag.Arg(0), *dbPath); err != nil {
 			fail(err)

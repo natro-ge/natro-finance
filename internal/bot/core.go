@@ -18,6 +18,7 @@ import (
 	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/money"
+	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/store"
 	"tuxa.ge/finance/internal/textutil"
 )
@@ -436,29 +437,53 @@ func (c *Core) Month(ctx context.Context, category string) (string, error) {
 	return c.Summary(ctx, now.Format("January"), start, start.AddDate(0, 1, 0), prev, prev.Add(now.Sub(start)), category)
 }
 
-// Balances lists the latest known balance per account.
+// Balances lists each account's balance and net worth in GEL (/balance).
 func (c *Core) Balances(ctx context.Context) (string, error) {
-	bals, err := store.LatestBalances(ctx, c.DB)
+	book, err := networth.Load(ctx, c.DB)
 	if err != nil {
 		return "", err
 	}
-	if len(bals) == 0 {
-		return "No balances yet: they come from statements and SMS.", nil
+	now := c.now()
+	s := book.Now(now)
+	if !s.HasData() {
+		return "No balances yet: they come from statements, TBC SMS, and what you add on the dashboard's Net worth page.", nil
 	}
 	var b strings.Builder
 	b.WriteString("<b>Balances</b>")
-	for _, a := range bals {
-		at, _ := store.ParseTime(a.At)
-		fmt.Fprintf(&b, "\n%s: <b>%s</b> <i>(%s)</i>", esc(a.Label()), money.FormatCurrency(a.Balance, a.Currency), at.Format("02 Jan"))
+	for _, a := range s.Accounts {
+		at, _ := store.ParseTime(a.AnchorAt)
+		fmt.Fprintf(&b, "\n%s: <b>%s</b>", esc(a.Label()), money.FormatCurrency(a.Balance, a.Currency))
+		if a.Currency != "GEL" && a.HasRate {
+			fmt.Fprintf(&b, " ≈ %s", money.FormatCurrency(a.GEL, "GEL"))
+		}
+		note := at.Format("02 Jan") + " " + a.SourceLabel()
+		if a.After > 0 {
+			note += fmt.Sprintf(" + %d since", a.After)
+		}
+		fmt.Fprintf(&b, " <i>(%s)</i>", note)
 	}
-	b.WriteString("\n\nNet worth in GEL arrives in Phase 3.")
+	for _, it := range s.Items {
+		v := money.FormatCurrency(it.Value, it.Currency)
+		if it.Kind == "debt" {
+			v = "−" + v
+		}
+		fmt.Fprintf(&b, "\n%s: <b>%s</b>", esc(it.Name), v)
+	}
+	fmt.Fprintf(&b, "\n\n💰 Net worth <b>%s</b>", money.FormatCurrency(s.Total, "GEL"))
+	prev := book.TotalAt(store.MonthStart(now).AddDate(0, 0, -1).Format(store.DateLayout))
+	if d := s.Total - prev; d != 0 {
+		fmt.Fprintf(&b, " (%s this month)", money.FormatSigned(d)+" ₾")
+	}
+	if len(s.NoRate) > 0 {
+		fmt.Fprintf(&b, "\n<i>No exchange rate yet for %s: counted as 0.</i>", strings.Join(s.NoRate, ", "))
+	}
 	return b.String(), nil
 }
 
 // Help lists the commands.
 const Help = `<b>Commands</b>
 /today, /week, /month [category] — spending
-/balance — latest balances
+/balance — balances and net worth
 /add 15 taxi — log a cash expense
 /undo — revert the last change
 Send a statement (.xlsx) to import it.`

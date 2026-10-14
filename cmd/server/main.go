@@ -245,6 +245,9 @@ func serve(ctx context.Context, args []string) error {
 	}
 	srv.OnRetry = proc.Notify
 	go proc.Run(ctx)
+	if fxc != nil {
+		go fxc.RunDaily(ctx) // net worth converts at today's rates
+	}
 	if aiWorker != nil {
 		go aiWorker.Run(ctx)
 	}
