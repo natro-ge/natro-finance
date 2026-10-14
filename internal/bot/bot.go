@@ -299,7 +299,7 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 	case "/subs":
 		r, err := b.Core.Subs(ctx)
 		if err != nil {
-			b.SendText(ctx, "⚠️ "+esc(err.Error()))
+			b.SendText(ctx, errText(err))
 			return
 		}
 		b.Send(ctx, r)
@@ -308,7 +308,7 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		text = "I didn't get that.\n\n" + Help
 	}
 	if err != nil {
-		text = "⚠️ " + esc(err.Error())
+		text = errText(err)
 	}
 	b.SendText(ctx, text)
 }
@@ -323,19 +323,19 @@ func (b *Bot) importDocument(ctx context.Context, d *models.Document) string {
 	}
 	f, err := b.api.GetFile(ctx, &tg.GetFileParams{FileID: d.FileID})
 	if err != nil {
-		return "⚠️ Couldn't get the file: " + esc(err.Error())
+		return "<b>Error:</b> couldn't get the file: " + esc(err.Error())
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, b.api.FileDownloadLink(f), nil)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "⚠️ Download failed." // the error would contain the bot token in the URL
+		return "<b>Error:</b> the download failed." // the error would contain the bot token in the URL
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxStatementSize))
 	if err != nil || resp.StatusCode != http.StatusOK {
-		return "⚠️ Download failed."
+		return "<b>Error:</b> the download failed."
 	}
 	return b.Core.ImportStatement(ctx, b.FX, bytes.NewReader(data), d.FileName)
 }
@@ -344,28 +344,28 @@ func (b *Bot) importDocument(ctx context.Context, d *models.Document) string {
 func (c *Core) ImportStatement(ctx context.Context, fxc *fx.Client, r io.Reader, name string) string {
 	st, err := parse.ParseXLSX(r, filepath.Base(name), "auto")
 	if err != nil {
-		return "⚠️ " + esc(err.Error())
+		return errText(err)
 	}
 	res, err := ledger.Import(ctx, c.DB, st)
 	if err != nil {
-		return "⚠️ Import failed: " + esc(err.Error())
+		return "<b>Import failed:</b> " + esc(err.Error())
 	}
 	if fxc != nil {
 		fxc.FillMissing(ctx)
 	}
-	text := fmt.Sprintf("📥 <b>%s statement</b> %s – %s\n%d new · %d confirmed · %d already imported",
+	text := fmt.Sprintf("<b>%s statement imported</b>\n%s – %s\n\n%d new · %d confirmed · %d already imported",
 		res.Bank, res.PeriodFrom.Format("02 Jan 2006"), res.PeriodTo.Format("02 Jan 2006"), res.New, res.Matched, res.Duplicates)
 	if res.Balances > 0 {
 		text += fmt.Sprintf("\n%d daily balances (for net worth history)", res.Balances)
 	}
 	if res.Uncategorized > 0 {
-		text += fmt.Sprintf("\n%d need a category (dashboard → Rules)", res.Uncategorized)
+		text += fmt.Sprintf("\n%d need a category: dashboard, Rules page", res.Uncategorized)
 	}
 	if res.StalePending > 0 {
 		text += fmt.Sprintf("\n%d card holds never posted (left out of totals)", res.StalePending)
 	}
 	if res.Failed > 0 {
-		text += fmt.Sprintf("\n⚠️ %d rows couldn't be read:", res.Failed)
+		text += fmt.Sprintf("\n\n<b>%d rows couldn't be read</b>", res.Failed)
 		for _, r := range parse.SummarizeErrors(st.Errors, 3) {
 			text += "\n• " + esc(r)
 		}

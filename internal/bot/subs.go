@@ -20,7 +20,7 @@ const maxCandidateButtons = 8
 func (c *Core) subName(r store.Recurring) string {
 	if c.Detail == "minimal" {
 		if r.CategoryName != "" {
-			return r.CategoryIcon + " " + r.CategoryName
+			return r.CategoryName
 		}
 		return "Charge #" + strconv.FormatInt(r.ID, 10)
 	}
@@ -93,7 +93,7 @@ func (c *Core) subsReply(ctx context.Context, intro string) (Reply, error) {
 	}
 	var kb [][]Button
 	if len(candidates) > 0 {
-		b.WriteString("\n\n<b>Found in your payments.</b> Subscriptions or regular bills? ✓ confirms one, ✗ dismisses it.")
+		b.WriteString("\n\n<b>Found in your payments</b>\nSubscriptions or regular bills? Yes keeps one, No dismisses it.")
 		for i, r := range candidates {
 			if i == maxCandidateButtons {
 				fmt.Fprintf(&b, "\n…and %d more on the dashboard's Subscriptions page.", len(candidates)-i)
@@ -103,7 +103,7 @@ func (c *Core) subsReply(ctx context.Context, intro string) (Reply, error) {
 			fmt.Fprintf(&b, "\n%d. %s: %s %s, %s since %s", i+1, esc(c.subName(r)), subAmount(r), r.Period,
 				textutil.Plural(r.Charges, "charge"), first.Format("02 Jan"))
 			id := strconv.FormatInt(r.ID, 10)
-			kb = append(kb, []Button{{fmt.Sprintf("✓ %d. %s", i+1, short(c.subName(r), 24)), "rc:" + id}, {"✗", "rd:" + id}})
+			kb = append(kb, []Button{{fmt.Sprintf("Yes: %d. %s", i+1, short(c.subName(r), 22)), "rc:" + id}, {"No", "rd:" + id}})
 		}
 	}
 	return Reply{Text: b.String(), Keyboard: kb}, nil
@@ -155,7 +155,7 @@ func (c *Core) SubReminders(ctx context.Context) (string, error) {
 	if len(lines) == 0 {
 		return "", nil
 	}
-	return "🔔 <b>Coming up</b>\n" + strings.Join(lines, "\n"), nil
+	return "<b>Coming up</b>\n" + strings.Join(lines, "\n"), nil
 }
 
 // DetectSubs looks for new recurring charges (daily) and describes any new
@@ -165,6 +165,6 @@ func (c *Core) DetectSubs(ctx context.Context) (Reply, error) {
 	if err != nil || len(res.New) == 0 {
 		return Reply{}, err
 	}
-	return c.subsReply(ctx, fmt.Sprintf("🔁 Found %s that look like a subscription or bill.",
+	return c.subsReply(ctx, fmt.Sprintf("Found %s that look like a subscription or bill.",
 		textutil.Plural(len(res.New), "new payment pattern")))
 }

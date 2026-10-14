@@ -35,7 +35,7 @@ func (c *Core) Budget(ctx context.Context) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<b>Budgets · %s</b> (%s left)", m.Start.Format("January"), textutil.Plural(m.DaysLeft, "day"))
 	for _, l := range lines {
-		fmt.Fprintf(&b, "\n\n%s %s <b>%d%%</b>\n<code>%s</code> %s / %s", l.Icon, esc(l.Name), l.Percent(),
+		fmt.Fprintf(&b, "\n\n%s <b>%d%%</b>\n<code>%s</code> %s / %s", esc(l.Name), l.Percent(),
 			textBar(l.Percent()), money.Format(l.Spent), money.FormatCurrency(l.Limit, "GEL"))
 		if l.Left() < 0 {
 			fmt.Fprintf(&b, " · over by %s", money.FormatCurrency(-l.Left(), "GEL"))
@@ -76,12 +76,12 @@ func (c *Core) BudgetAlerts(ctx context.Context) ([]string, error) {
 		}
 		days := textutil.Plural(m.DaysLeft, "day")
 		if top >= 100 {
-			out = append(out, fmt.Sprintf("🚨 <b>%s %s</b> is over budget: %s of %s (%d%%), %s left in %s.",
-				l.Icon, esc(l.Name), money.FormatCurrency(l.Spent, "GEL"), money.FormatCurrency(l.Limit, "GEL"), pct, days, m.Start.Format("January")))
+			out = append(out, fmt.Sprintf("<b>Budget alert</b>\n<b>%s</b> is over budget: %s of %s (%d%%), %s left in %s.",
+				esc(l.Name), money.FormatCurrency(l.Spent, "GEL"), money.FormatCurrency(l.Limit, "GEL"), pct, days, m.Start.Format("January")))
 			continue
 		}
-		out = append(out, fmt.Sprintf("⚠️ <b>%s %s</b>: %d%% of the %s budget used, %s left for %s.",
-			l.Icon, esc(l.Name), pct, money.FormatCurrency(l.Limit, "GEL"), money.FormatCurrency(l.Left(), "GEL"), days))
+		out = append(out, fmt.Sprintf("<b>Budget alert</b>\n<b>%s</b>: %d%% of the %s budget used, %s left for %s.",
+			esc(l.Name), pct, money.FormatCurrency(l.Limit, "GEL"), money.FormatCurrency(l.Left(), "GEL"), days))
 	}
 	return out, nil
 }

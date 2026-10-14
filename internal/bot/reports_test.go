@@ -25,7 +25,7 @@ func TestWeeklyReport(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Week 31 Aug – 6 Sep", "Spent <b>188.60 ₾</b>", // groceries, taxi, Netflix, ATM
-		"🛒 Groceries 34.50 ₾", "🚨 Taxi 120%", "NETFLIX: 15.49 $ ≈ 42.10 ₾ on Wed 9 Sep",
+		"• Groceries  34.50 ₾", "• Taxi 120%, over budget", "NETFLIX: 15.49 $ ≈ 42.10 ₾ on Wed 9 Sep",
 		"Net worth", "Time to import this week's statements",
 	} {
 		if !strings.Contains(text, want) {
@@ -47,15 +47,15 @@ func TestMonthlyReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"📊 <b>September 2026</b>", "income 3,025.00 ₾", "saved <b>", "Top categories",
-		"<b>Budgets</b>: 1 of 2 kept · over: Taxi (+2.00 ₾)", "Net worth 3,609.40 ₾ at the end of September",
+		"<b>September 2026</b>", "income 3,025.00 ₾", "saved <b>", "Top categories",
+		"<b>Budgets</b> · 1 of 2 kept\nOver: Taxi (+2.00 ₾)", "<b>Net worth</b> · 3,609.40 ₾ at the end of September",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("monthly report lacks %q:\n%s", want, text)
 		}
 	}
-	// Nothing to compare with: no "vs August".
-	if strings.Contains(text, "vs August") {
+	// Nothing to compare with: no "than August".
+	if strings.Contains(text, "than August") {
 		t.Errorf("compares with a month without data:\n%s", text)
 	}
 	if empty, _ := c.MonthlyReport(ctx, time.Date(2026, 5, 1, 0, 0, 0, 0, store.Tbilisi)); !strings.Contains(empty, "No transactions") {

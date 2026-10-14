@@ -15,12 +15,34 @@ import (
 
 func gel(minor int64) string { return money.FormatCurrency(minor, "GEL") }
 
-// change renders a difference as "▲ 12.00 ₾" / "▼ 12.00 ₾".
-func change(d int64) string {
-	if d < 0 {
-		return "▼ " + gel(-d)
+// compared describes a difference in spending: "12.00 ₾ more than last week".
+func compared(d int64, than string) string {
+	switch {
+	case d > 0:
+		return gel(d) + " more than " + than
+	case d < 0:
+		return gel(-d) + " less than " + than
 	}
-	return "▲ " + gel(d)
+	return "the same as " + than
+}
+
+// moreLess is a short spending difference: "12.00 ₾ more", "12.00 ₾ less".
+func moreLess(d int64) string {
+	switch {
+	case d > 0:
+		return gel(d) + " more"
+	case d < 0:
+		return gel(-d) + " less"
+	}
+	return "the same"
+}
+
+// upDown describes a change in a balance: "up 12.00 ₾", "down 12.00 ₾".
+func upDown(d int64) string {
+	if d < 0 {
+		return "down " + gel(-d)
+	}
+	return "up " + gel(d)
 }
 
 func dayStart(t time.Time) time.Time {
@@ -44,9 +66,9 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "🗓 <b>Week %s – %s</b>\nSpent <b>%s</b>", start.Format("2 Jan"), end.AddDate(0, 0, -1).Format("2 Jan"), gel(tot.Spending))
+	fmt.Fprintf(&b, "<b>Week %s – %s</b>\nSpent <b>%s</b>", start.Format("2 Jan"), end.AddDate(0, 0, -1).Format("2 Jan"), gel(tot.Spending))
 	if prev.Spending > 0 {
-		fmt.Fprintf(&b, " (%s vs last week)", change(tot.Spending-prev.Spending))
+		fmt.Fprintf(&b, ", %s", compared(tot.Spending-prev.Spending, "last week"))
 	}
 	if tot.Income > 0 {
 		fmt.Fprintf(&b, "\nIncome %s", gel(tot.Income))
@@ -55,15 +77,14 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var top []string
 	for i, ct := range cats {
 		if i == 3 {
 			break
 		}
-		top = append(top, fmt.Sprintf("%s %s %s", ct.Icon, esc(ct.Name), gel(ct.Amount)))
-	}
-	if len(top) > 0 {
-		b.WriteString("\n" + strings.Join(top, " · "))
+		if i == 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "\n• %s  %s", esc(ct.Name), gel(ct.Amount))
 	}
 
 	// Budgets: only the ones that need attention.
@@ -74,19 +95,17 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 	if budgeted := m.Budgeted(); len(budgeted) > 0 {
 		var warn []string
 		for _, l := range budgeted {
-			if l.Percent() >= 80 {
-				icon := "⚠️"
-				if l.Percent() >= 100 {
-					icon = "🚨"
-				}
-				warn = append(warn, fmt.Sprintf("%s %s %d%%", icon, esc(l.Name), l.Percent()))
+			if l.Percent() >= 100 {
+				warn = append(warn, fmt.Sprintf("• %s %d%%, over budget", esc(l.Name), l.Percent()))
+			} else if l.Percent() >= 80 {
+				warn = append(warn, fmt.Sprintf("• %s %d%%", esc(l.Name), l.Percent()))
 			}
 		}
-		fmt.Fprintf(&b, "\n\n<b>Budgets</b> (%s left in %s): ", textutil.Plural(m.DaysLeft, "day"), m.Start.Format("January"))
+		fmt.Fprintf(&b, "\n\n<b>Budgets</b> · %s left in %s", textutil.Plural(m.DaysLeft, "day"), m.Start.Format("January"))
 		if len(warn) == 0 {
-			b.WriteString("all under 80% ✓")
+			b.WriteString("\nAll under 80%.")
 		} else {
-			b.WriteString(strings.Join(warn, " · "))
+			b.WriteString("\n" + strings.Join(warn, "\n"))
 		}
 	}
 
@@ -110,7 +129,7 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 		return "", err
 	} else if s := book.Now(now); s.HasData() {
 		before := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))
-		fmt.Fprintf(&b, "\n\n💰 Net worth %s (%s this week)", gel(s.Total), change(s.Total-before))
+		fmt.Fprintf(&b, "\n\n<b>Net worth</b> %s, %s this week", gel(s.Total), upDown(s.Total-before))
 	}
 
 	todo, err := c.todo(ctx)
@@ -118,7 +137,7 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if todo != "" {
-		b.WriteString("\n\n" + todo)
+		b.WriteString("\n\n<b>To do</b>\n" + todo)
 	}
 	b.WriteString("\n\nTime to import this week's statements: export them in the bank apps and send the .xlsx files here.")
 	return b.String(), nil
@@ -141,16 +160,16 @@ func (c *Core) todo(ctx context.Context) (string, error) {
 	}
 	var parts []string
 	if cov.Uncategorized > 0 {
-		parts = append(parts, "❓ "+textutil.Plural(cov.Uncategorized, "payment")+" without a category")
+		parts = append(parts, "• "+textutil.Plural(cov.Uncategorized, "payment")+" without a category")
 	}
 	if gaps > 0 {
-		parts = append(parts, "🔎 "+textutil.Plural(gaps, "balance gap")+" to explain")
+		parts = append(parts, "• "+textutil.Plural(gaps, "balance gap")+" to explain")
 	}
 	if amounts > 0 {
-		parts = append(parts, "💳 "+textutil.Plural(amounts, "payment")+" without an amount")
+		parts = append(parts, "• "+textutil.Plural(amounts, "payment")+" without an amount")
 	}
 	if pending > 0 {
-		parts = append(parts, "⏳ "+textutil.Plural(pending, "capture")+" waiting for a statement")
+		parts = append(parts, "• "+textutil.Plural(pending, "capture")+" waiting for a statement")
 	}
 	return strings.Join(parts, "\n"), nil
 }
@@ -171,7 +190,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "📊 <b>%s</b>\nSpent <b>%s</b> · income %s · ", start.Format("January 2006"), gel(tot.Spending), gel(tot.Income))
+	fmt.Fprintf(&b, "<b>%s</b>\nSpent <b>%s</b> · income %s · ", start.Format("January 2006"), gel(tot.Spending), gel(tot.Income))
 	if net := tot.Income - tot.Spending; net >= 0 {
 		fmt.Fprintf(&b, "saved <b>%s</b>", gel(net))
 		if tot.Income > 0 {
@@ -182,7 +201,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 	}
 	var cmp []string
 	if prev.Count > 0 {
-		cmp = append(cmp, fmt.Sprintf("%s vs %s", change(tot.Spending-prev.Spending), prevStart.Format("January")))
+		cmp = append(cmp, compared(tot.Spending-prev.Spending, prevStart.Format("January")))
 	}
 	yearAgo := start.AddDate(-1, 0, 0)
 	if first, err := store.FirstTransaction(ctx, c.DB); err != nil {
@@ -192,7 +211,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		if err != nil {
 			return "", err
 		}
-		cmp = append(cmp, fmt.Sprintf("%s vs %s", change(tot.Spending-ly), yearAgo.Format("January 2006")))
+		cmp = append(cmp, compared(tot.Spending-ly, yearAgo.Format("January 2006")))
 	}
 	// Average of up to three months before, counting only months with data.
 	var sum int64
@@ -209,10 +228,10 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		}
 	}
 	if n > 1 {
-		cmp = append(cmp, fmt.Sprintf("%s vs the %d-month average", change(tot.Spending-sum/int64(n)), n))
+		cmp = append(cmp, compared(tot.Spending-sum/int64(n), fmt.Sprintf("the %d-month average", n)))
 	}
-	if len(cmp) > 0 {
-		b.WriteString("\nSpending " + strings.Join(cmp, ", "))
+	for _, c := range cmp {
+		b.WriteString("\n• " + c)
 	}
 	if tot.Count == 0 {
 		b.WriteString("\nNo transactions that month.")
@@ -236,9 +255,9 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		if i == 5 {
 			break
 		}
-		fmt.Fprintf(&b, "\n%s %s %s", ct.Icon, esc(ct.Name), gel(ct.Amount))
+		fmt.Fprintf(&b, "\n• %s  %s", esc(ct.Name), gel(ct.Amount))
 		if p, ok := before[ct.CategoryID]; ok && prev.Count > 0 {
-			fmt.Fprintf(&b, " (%s)", change(ct.Amount-p))
+			fmt.Fprintf(&b, " (%s)", moreLess(ct.Amount-p))
 		} else if prev.Count > 0 {
 			b.WriteString(" (new)")
 		}
@@ -256,12 +275,10 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 				over = append(over, fmt.Sprintf("%s (+%s)", esc(l.Name), gel(-l.Left())))
 			}
 		}
-		fmt.Fprintf(&b, "\n\n<b>Budgets</b>: %d of %d kept", len(budgeted)-len(over), len(budgeted))
+		fmt.Fprintf(&b, "\n\n<b>Budgets</b> · %d of %d kept", len(budgeted)-len(over), len(budgeted))
 		if len(over) > 0 {
 			sort.Strings(over)
-			b.WriteString(" · over: " + strings.Join(over, ", "))
-		} else {
-			b.WriteString(" ✓")
+			b.WriteString("\nOver: " + strings.Join(over, ", "))
 		}
 	}
 
@@ -274,7 +291,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		for _, r := range subs {
 			monthly += r.MonthlyGEL()
 		}
-		fmt.Fprintf(&b, "\n\n🔁 Subscriptions &amp; bills: %s a month (%d)", gel(monthly), len(subs))
+		fmt.Fprintf(&b, "\n\n<b>Subscriptions &amp; bills</b> · %s a month (%d)", gel(monthly), len(subs))
 	}
 
 	book, err := networth.Load(ctx, c.DB)
@@ -284,7 +301,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 	if book.Now(c.now()).HasData() {
 		last := book.TotalAt(end.AddDate(0, 0, -1).Format(store.DateLayout))
 		first := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))
-		fmt.Fprintf(&b, "\n💰 Net worth %s at the end of %s (%s)", gel(last), start.Format("January"), change(last-first))
+		fmt.Fprintf(&b, "\n<b>Net worth</b> · %s at the end of %s, %s", gel(last), start.Format("January"), upDown(last-first))
 	}
 	return b.String(), nil
 }

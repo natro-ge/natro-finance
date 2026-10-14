@@ -72,7 +72,7 @@ func TestAISuggestionMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(r.Text, "🤖 Groceries?") || r.Keyboard[0][0].Text != "✓ Confirm" || !strings.HasPrefix(r.Keyboard[0][0].Data, "s:") {
+	if !strings.Contains(r.Text, "<i>Groceries? (suggested)</i>") || r.Keyboard[0][0].Text != "Confirm" || !strings.HasPrefix(r.Keyboard[0][0].Data, "s:") {
 		t.Errorf("AI message = %s %+v", r.Text, r.Keyboard)
 	}
 }
@@ -158,7 +158,7 @@ func TestSummaries(t *testing.T) {
 	if m, _ := c.Month(ctx, "taxi"); !strings.Contains(m, "Taxi") {
 		t.Errorf("month taxi = %q", m)
 	}
-	if b, _ := c.Balances(ctx); !strings.Contains(b, "3,609.40") || !strings.Contains(b, "Net worth <b>3,609.40 ₾</b>") {
+	if b, _ := c.Balances(ctx); !strings.Contains(b, "3,609.40") || !strings.Contains(b, "<b>Net worth 3,609.40 ₾</b>") {
 		t.Errorf("balances = %q", b)
 	}
 }
@@ -205,7 +205,7 @@ func TestGapMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"🔎 <b>−10.00 ₾</b>", "between 02 Oct 12:00 and 15:00", "What was it?"} {
+	for _, want := range []string{"<b>Balance gap</b>\n<b>−10.00 ₾</b>", "between 02 Oct 12:00 and 15:00", "What was it?"} {
 		if !strings.Contains(r.Text, want) {
 			t.Errorf("gap message lacks %q:\n%s", want, r.Text)
 		}

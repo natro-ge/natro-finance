@@ -54,13 +54,17 @@ func (c *Core) now() time.Time {
 	return time.Now().In(store.Tbilisi)
 }
 
-var typeIcon = map[string]string{
-	store.TypePurchase: "🛒", store.TypeATM: "💵", store.TypeTransferIn: "⬅️", store.TypeTransferOut: "➡️",
-	store.TypeFX: "🔄", store.TypeFee: "🏦", store.TypeInterest: "🏦", store.TypeRefund: "↩️",
-	store.TypeSalary: "💼", store.TypeOther: "•",
+// typeLabel names the transaction types that aren't plain card payments.
+var typeLabel = map[string]string{
+	store.TypeATM: "ATM", store.TypeTransferIn: "Transfer in", store.TypeTransferOut: "Transfer out",
+	store.TypeFX: "Exchange", store.TypeFee: "Fee", store.TypeInterest: "Interest", store.TypeRefund: "Refund",
+	store.TypeSalary: "Salary",
 }
 
 func esc(s string) string { return html.EscapeString(s) }
+
+// errText reports an error to the owner.
+func errText(err error) string { return "<b>Error:</b> " + esc(err.Error()) }
 
 func shortAccount(v store.TxView) string {
 	if v.CardLast4 != "" {
@@ -83,33 +87,38 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 	if v.Status == store.StatusMissing && v.AmountMinor == 0 {
 		amount = "amount?"
 	}
+	// <b>−12.50 ₾</b> · NIKORA
+	// <i>Groceries</i> · TBC •1234
 	var b strings.Builder
-	icon := typeIcon[v.Type]
 	isGap := v.Status == store.StatusMissing && v.AmountMinor != 0 && v.Sources&store.SourceGap != 0
 	switch {
 	case v.Status == store.StatusDeclined:
-		icon = "⛔ Declined:"
+		b.WriteString("<b>Declined</b>\n")
 	case isGap:
-		icon = "🔎"
+		b.WriteString("<b>Balance gap</b>\n")
 	}
-	b.WriteString(icon + " <b>" + esc(amount) + "</b>")
+	b.WriteString("<b>" + esc(amount) + "</b>")
 	if c.Detail != "minimal" && who != "" {
 		b.WriteString(" · " + esc(who))
 	}
-	b.WriteString(" · " + esc(shortAccount(v)))
-	b.WriteString("\n→ ")
+	var cat string
 	switch {
 	case v.IsInternalTransfer:
-		b.WriteString("🔄 own transfer (not counted)")
+		cat = "Own transfer, not counted"
 	case v.CategoryName == "":
-		b.WriteString("❓ Uncategorized")
+		cat = "Uncategorized"
 	case v.CategoryOrigin == "ai":
-		b.WriteString("🤖 " + esc(v.CategoryName) + "?")
+		cat = esc(v.CategoryName) + "? (suggested)"
 	default:
-		b.WriteString(esc(v.CategoryIcon + " " + v.CategoryName))
+		cat = esc(v.CategoryName)
 	}
+	b.WriteString("\n<i>" + cat + "</i>")
+	if t := typeLabel[v.Type]; t != "" {
+		b.WriteString(" · " + t)
+	}
+	b.WriteString(" · " + esc(shortAccount(v)))
 	if v.Note != "" {
-		b.WriteString("\n📝 " + esc(v.Note))
+		b.WriteString("\nNote: " + esc(v.Note))
 	}
 	if isGap {
 		b.WriteString("\n" + esc(v.Description))
@@ -125,7 +134,7 @@ func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
 	id := strconv.FormatInt(txID, 10)
 	if v.CategoryOrigin == "ai" && v.CategoryID.Valid {
 		return Reply{Text: b.String(), Keyboard: [][]Button{
-			{{"✓ Confirm", "s:" + id + ":" + strconv.FormatInt(v.CategoryID.Int64, 10)}, {"Change", "c:" + id}},
+			{{"Confirm", "s:" + id + ":" + strconv.FormatInt(v.CategoryID.Int64, 10)}, {"Change", "c:" + id}},
 			{{"Add note", "n:" + id}, {"Ignore", "i:" + id}},
 		}}, nil
 	}
@@ -159,7 +168,7 @@ func (c *Core) CategoryPicker(ctx context.Context, txID int64) (Reply, error) {
 		if cat.Kind != want {
 			continue
 		}
-		row = append(row, Button{strings.TrimSpace(cat.Icon + " " + cat.Name), "s:" + id + ":" + strconv.FormatInt(cat.ID, 10)})
+		row = append(row, Button{cat.Name, "s:" + id + ":" + strconv.FormatInt(cat.ID, 10)})
 		if len(row) == 2 {
 			rows, row = append(rows, row), nil
 		}
@@ -167,7 +176,7 @@ func (c *Core) CategoryPicker(ctx context.Context, txID int64) (Reply, error) {
 	if row != nil {
 		rows = append(rows, row)
 	}
-	rows = append(rows, []Button{{"« Back", "b:" + id}})
+	rows = append(rows, []Button{{"Back", "b:" + id}})
 	msg, err := c.TxMessage(ctx, txID)
 	if err != nil {
 		return Reply{}, err
@@ -307,14 +316,14 @@ func (c *Core) AddCash(ctx context.Context, args string) (string, error) {
 		_, err := c.DB.ExecContext(ctx, `DELETE FROM transactions WHERE id = ? AND sources = ?`, txID, store.SourceManual)
 		return "Cash expense removed.", err
 	})
-	out := "💵 Logged " + money.FormatCurrency(-amt, "GEL") + " cash"
+	out := "Logged <b>" + money.FormatCurrency(-amt, "GEL") + "</b> cash"
 	if desc != "" {
 		out += " · " + esc(desc)
 	}
 	if catName != "" {
-		out += "\n→ " + esc(catName)
+		out += "\n<i>" + esc(catName) + "</i>"
 	} else {
-		out += "\n→ ❓ Uncategorized (set it on the dashboard)"
+		out += "\n<i>Uncategorized</i>: set it on the dashboard"
 	}
 	return out, nil
 }
@@ -387,7 +396,7 @@ func (c *Core) Summary(ctx context.Context, title string, from, to time.Time, co
 		f := textutil.Fold(categoryFilter)
 		for _, ct := range cats {
 			if strings.Contains(textutil.Fold(ct.Name), f) {
-				fmt.Fprintf(&b, "%s %s: <b>%s</b> (%d)\n", ct.Icon, esc(ct.Name), money.FormatCurrency(ct.Amount, "GEL"), ct.Count)
+				fmt.Fprintf(&b, "%s: <b>%s</b> (%s)\n", esc(ct.Name), money.FormatCurrency(ct.Amount, "GEL"), textutil.Plural(ct.Count, "payment"))
 				return b.String(), nil
 			}
 		}
@@ -401,23 +410,21 @@ func (c *Core) Summary(ctx context.Context, title string, from, to time.Time, co
 			return "", err
 		}
 		if prev.Spending > 0 {
-			d := tot.Spending - prev.Spending
-			arrow := "▲"
-			if d < 0 {
-				arrow, d = "▼", -d
-			}
-			fmt.Fprintf(&b, " (%s %s vs last time)", arrow, money.FormatCurrency(d, "GEL"))
+			fmt.Fprintf(&b, "\n%s", compared(tot.Spending-prev.Spending, "last time"))
 		}
 	}
 	if tot.Income > 0 {
 		fmt.Fprintf(&b, "\nIncome %s", money.FormatCurrency(tot.Income, "GEL"))
 	}
 	sort.SliceStable(cats, func(i, j int) bool { return cats[i].Amount > cats[j].Amount })
+	if len(cats) > 0 {
+		b.WriteString("\n")
+	}
 	for i, ct := range cats {
 		if i == 5 {
 			break
 		}
-		fmt.Fprintf(&b, "\n%s %s %s", ct.Icon, esc(ct.Name), money.FormatCurrency(ct.Amount, "GEL"))
+		fmt.Fprintf(&b, "\n• %s  %s", esc(ct.Name), money.FormatCurrency(ct.Amount, "GEL"))
 	}
 	if tot.Count == 0 {
 		b.WriteString("\nNo transactions yet.")
@@ -459,10 +466,10 @@ func (c *Core) Balances(ctx context.Context) (string, error) {
 		return "No balances yet: they come from statements, TBC SMS, and what you add on the dashboard's Net worth page.", nil
 	}
 	var b strings.Builder
-	b.WriteString("<b>Balances</b>")
+	b.WriteString("<b>Balances</b>\n")
 	for _, a := range s.Accounts {
 		at, _ := store.ParseTime(a.AnchorAt)
-		fmt.Fprintf(&b, "\n%s: <b>%s</b>", esc(a.Label()), money.FormatCurrency(a.Balance, a.Currency))
+		fmt.Fprintf(&b, "\n%s  <b>%s</b>", esc(a.Label()), money.FormatCurrency(a.Balance, a.Currency))
 		if a.Currency != "GEL" && a.HasRate {
 			fmt.Fprintf(&b, " ≈ %s", money.FormatCurrency(a.GEL, "GEL"))
 		}
@@ -477,12 +484,12 @@ func (c *Core) Balances(ctx context.Context) (string, error) {
 		if it.Kind == "debt" {
 			v = "−" + v
 		}
-		fmt.Fprintf(&b, "\n%s: <b>%s</b>", esc(it.Name), v)
+		fmt.Fprintf(&b, "\n%s  <b>%s</b>", esc(it.Name), v)
 	}
-	fmt.Fprintf(&b, "\n\n💰 Net worth <b>%s</b>", money.FormatCurrency(s.Total, "GEL"))
+	fmt.Fprintf(&b, "\n\n<b>Net worth %s</b>", money.FormatCurrency(s.Total, "GEL"))
 	prev := book.TotalAt(store.MonthStart(now).AddDate(0, 0, -1).Format(store.DateLayout))
 	if d := s.Total - prev; d != 0 {
-		fmt.Fprintf(&b, " (%s this month)", money.FormatSigned(d)+" ₾")
+		fmt.Fprintf(&b, "\n%s this month", upDown(d))
 	}
 	if len(s.NoRate) > 0 {
 		fmt.Fprintf(&b, "\n<i>No exchange rate yet for %s: counted as 0.</i>", strings.Join(s.NoRate, ", "))

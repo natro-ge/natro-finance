@@ -134,7 +134,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 			if ok, err := once(ctx, db, "backup_overdue", now.Format("2006-01-02"), now); err != nil {
 				return err
 			} else if ok {
-				s.Send(ctx, fmt.Sprintf("⚠️ The last backup was %d days ago (%s). Check it with:\n<code>ssh root@natro-vps journalctl -u finance-backup -n 20</code>",
+				s.Send(ctx, fmt.Sprintf("<b>Backup overdue</b>\nThe last backup was %d days ago (%s). Check it with:\n<code>ssh root@natro-vps journalctl -u finance-backup -n 20</code>",
 					int(now.Sub(at).Hours()/24), at.In(store.Tbilisi).Format("02 Jan 15:04")))
 			}
 		}
@@ -157,7 +157,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		if ok, err := once(ctx, db, "silence", src.source+"|"+now.Format("2006-01-02"), now); err != nil {
 			return err
 		} else if ok {
-			s.Send(ctx, fmt.Sprintf("⚠️ No %s for %d days. Is capture working? Check that MacroDroid is running and excluded from battery optimization.",
+			s.Send(ctx, fmt.Sprintf("<b>Capture check</b>\nNo %s for %d days. Is capture working? Check that MacroDroid is running and excluded from battery optimization.",
 				src.name, int(now.Sub(at).Hours()/24)))
 		}
 	}
@@ -172,6 +172,6 @@ func (s *Scheduler) ParseFailure(ctx context.Context, rawID int64, source string
 	if e != nil || !ok {
 		return
 	}
-	s.Send(ctx, fmt.Sprintf("⚠️ Couldn't read a %s message (#%d): %s\nDid the bank change its format? It's kept in the raw log and will be re-read after a parser fix.",
+	s.Send(ctx, fmt.Sprintf("<b>Unreadable message</b>\nCouldn't read a %s message (#%d): %s\nDid the bank change its format? It's kept in the raw log and will be re-read after a parser fix.",
 		source, rawID, esc(err.Error())))
 }
