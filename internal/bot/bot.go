@@ -354,7 +354,10 @@ func (c *Core) ImportStatement(ctx context.Context, fxc *fx.Client, r io.Reader,
 		fxc.FillMissing(ctx)
 	}
 	text := fmt.Sprintf("📥 <b>%s statement</b> %s – %s\n%d new · %d confirmed · %d already imported",
-		res.Bank, res.PeriodFrom.Format("02 Jan"), res.PeriodTo.Format("02 Jan"), res.New, res.Matched, res.Duplicates)
+		res.Bank, res.PeriodFrom.Format("02 Jan 2006"), res.PeriodTo.Format("02 Jan 2006"), res.New, res.Matched, res.Duplicates)
+	if res.Balances > 0 {
+		text += fmt.Sprintf("\n%d daily balances (for net worth history)", res.Balances)
+	}
 	if res.Uncategorized > 0 {
 		text += fmt.Sprintf("\n%d need a category (dashboard → Rules)", res.Uncategorized)
 	}

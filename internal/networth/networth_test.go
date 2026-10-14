@@ -207,3 +207,19 @@ func TestBalanceInAnotherCurrency(t *testing.T) {
 		t.Errorf("snapshots = %d, want the statement's and one SMS", n)
 	}
 }
+
+func TestBetweenStatementBalances(t *testing.T) {
+	db := setup(t)
+	var acc int64
+	db.QueryRow(`SELECT id FROM accounts`).Scan(&acc)
+	// A daily balance from inside the statement (5 Sep), as BoG prints them.
+	db.Exec(`INSERT INTO balance_snapshots (account_id, at, balance_minor, source) VALUES (?, '2026-09-05T23:59:59', 81140, 'statement')`, acc)
+	b := load(t, db)
+	// The 200.00 transfer on 10 Sep comes after the 5 Sep balance.
+	if got := b.TotalAt("2026-09-10"); got != 61140 {
+		t.Errorf("10 Sep = %d, want 611.40", got)
+	}
+	if got := b.TotalAt("2026-09-30"); got != 360940 {
+		t.Errorf("30 Sep = %d", got)
+	}
+}

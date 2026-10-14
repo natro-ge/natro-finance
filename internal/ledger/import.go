@@ -34,6 +34,7 @@ type ImportResult struct {
 	AccountsCreated int
 	StalePending    int
 	GapsDropped     int // balance-check placeholders the statement's own rows replace
+	Balances        int // end-of-day balances stored
 	PeriodFrom      time.Time
 	PeriodTo        time.Time
 }
@@ -281,6 +282,28 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 				ParserVersion, e.Err); err != nil {
 				return err
 			}
+		}
+
+		// End-of-day balances inside the statement: an account in a currency
+		// the statement never used isn't created for a zero balance.
+		for _, b := range st.Balances {
+			accID, err := lookupAccount(ctx, tx, st.Bank, b.AccountIBAN, b.Currency)
+			if err != nil {
+				return err
+			}
+			if accID == 0 && b.Minor != 0 {
+				if accID, _, err = store.EnsureAccount(ctx, tx, st.Bank, b.AccountIBAN, b.Currency); err != nil {
+					return err
+				}
+			}
+			if accID == 0 {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO balance_snapshots (account_id, at, balance_minor, source)
+				VALUES (?, ?, ?, 'statement')`, accID, b.At.In(store.Tbilisi).Format(store.DateLayout)+"T23:59:59", b.Minor); err != nil {
+				return err
+			}
+			res.Balances++
 		}
 
 		for _, b := range st.Closing {

@@ -104,3 +104,30 @@ func TestUnreadableRowsKept(t *testing.T) {
 		t.Errorf("summary = %q", got)
 	}
 }
+
+func TestImportDailyBalances(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	day := time.Date(2026, 3, 5, 0, 0, 0, 0, store.Tbilisi)
+	st := &parse.Statement{Bank: "BOG", Source: "bog_xlsx", Filename: "bog.xlsx",
+		Rows: []parse.Row{{AccountIBAN: "GE00BG••••0001", Currency: "GEL", Date: day, Amount: -1000, Description: "x", Type: store.TypeOther, Ref: "R1"}},
+		Balances: []parse.Balance{
+			{AccountIBAN: "GE00BG••••0001", Currency: "GEL", At: day, Minor: 39598},
+			{AccountIBAN: "GE00BG••••0001", Currency: "USD", At: day, Minor: 0},    // no USD account: skipped
+			{AccountIBAN: "GE00BG••••0001", Currency: "GBP", At: day, Minor: 1000}, // money there: account created
+		}}
+	res, err := Import(ctx, db, st)
+	if err != nil || res.Balances != 2 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	var at string
+	var n int
+	db.QueryRow(`SELECT MAX(at), COUNT(*) FROM balance_snapshots`).Scan(&at, &n)
+	if n != 2 || at != "2026-03-05T23:59:59" {
+		t.Errorf("snapshots %d at %s", n, at)
+	}
+	db.QueryRow(`SELECT COUNT(*) FROM accounts`).Scan(&n)
+	if n != 2 {
+		t.Errorf("accounts = %d", n)
+	}
+}

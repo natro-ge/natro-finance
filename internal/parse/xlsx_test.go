@@ -262,3 +262,34 @@ func TestConvertedCardPayment(t *testing.T) {
 		t.Errorf("conversion = %+v", r)
 	}
 }
+
+func TestBalanceLines(t *testing.T) {
+	sheets := FixtureBOG()
+	tx := sheets[1].Rows
+	// BoG writes the balance in every currency after each day's rows.
+	var rows [][]string
+	for i, r := range tx {
+		rows = append(rows, r)
+		if i > 0 && r[0] == "12/09/2026" && tx[i+1][0] != "12/09/2026" {
+			rows = append(rows, []string{"ნაშთი", "", "", "183.20", "0.0", "0.0", "10.0"})
+		}
+	}
+	sheets[1].Rows = rows
+	st, err := ParseSheets(sheets, "bog.xlsx", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Errors) != 0 {
+		t.Fatalf("errors: %+v", st.Errors)
+	}
+	got := map[string]int64{}
+	for _, b := range st.Balances {
+		if b.At.Format("2006-01-02") != "2026-09-12" || b.AccountIBAN == "" {
+			t.Errorf("balance %+v", b)
+		}
+		got[b.Currency] = b.Minor
+	}
+	if len(got) != 4 || got["GEL"] != 18320 || got["GBP"] != 1000 || got["USD"] != 0 {
+		t.Errorf("balances = %v", got)
+	}
+}

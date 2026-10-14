@@ -170,6 +170,22 @@ func ParseSheets(sheets []Sheet, filename, bankHint string) (*Statement, error) 
 				continue
 			}
 			date, err := parseDate(get(fDate))
+			if err != nil && isBalanceLabel(get(fDate)) {
+				// BoG: after each day's rows, "ნაშთი" and the balance in every
+				// currency column at the end of that (posting) day.
+				if n := len(sheetRows); n > 0 && len(ccyCols) > 0 {
+					day := firstDate(sheetRows[n-1].PostedDate, sheetRows[n-1].Date)
+					for _, c := range ccyCols {
+						if c >= len(cells) || strings.TrimSpace(cells[c]) == "" {
+							continue
+						}
+						if v, err := money.Parse(cells[c]); err == nil {
+							st.Balances = append(st.Balances, Balance{AccountIBAN: iban, Currency: colCcy[c], At: day, Minor: v})
+						}
+					}
+				}
+				continue
+			}
 			if err != nil {
 				if nonEmpty(cells) >= 3 {
 					st.Errors = append(st.Errors, RowError{sh.Name, i + 1, "date: " + err.Error(), maskedCells(headers, cells)})
@@ -657,6 +673,26 @@ func isDebitMarker(s string) bool {
 
 var footerWords = []string{"TOTAL", "TOTALS", "TURNOVER", "OPENING BALANCE", "CLOSING BALANCE", "BALANCE AT",
 	"სულ", "ჯამი", "ბრუნვა", "საწყისი ნაშთი", "საბოლოო ნაშთი", "ნაშთი პერიოდის ბოლოს"}
+
+// isBalanceLabel recognizes a running-balance line's label in the date
+// column (BoG: "ნაშთი").
+func isBalanceLabel(s string) bool {
+	switch textutil.Fold(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), ":"))) {
+	case "ნაშთი", "BALANCE":
+		return true
+	}
+	return false
+}
+
+// firstDate returns the first non-zero time.
+func firstDate(ts ...time.Time) time.Time {
+	for _, t := range ts {
+		if !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
+}
 
 // isFooter reports whether a row is a summary line rather than a transaction.
 func isFooter(cells []string) bool {

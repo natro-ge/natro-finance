@@ -52,11 +52,15 @@ func (a anchor) in(t txPoint) bool {
 }
 
 // after says whether t changes the balance after a stated it. After a
-// statement that's every real-time capture it hasn't booked, including
-// recent card holds from before its end: the result is the available balance.
+// statement balance that's every row booked later, and every real-time
+// capture no statement has booked, including recent card holds from before
+// it: the result is the available balance.
 func (a anchor) after(t txPoint) bool {
 	if a.source == "statement" {
-		return !t.stmt && t.at > a.holdsFrom
+		if t.stmt {
+			return t.at > a.at
+		}
+		return t.at > a.holdsFrom
 	}
 	return t.at > a.at
 }

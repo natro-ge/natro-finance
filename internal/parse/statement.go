@@ -66,7 +66,8 @@ type Statement struct {
 	Warnings   []string
 	Sheets     []SheetInfo
 	Closing    []Balance
-	OwnerNames []string // account holder as printed in the statement header
+	Balances   []Balance // end-of-day balances inside the statement (BoG "ნაშთი" lines)
+	OwnerNames []string  // account holder as printed in the statement header
 	PeriodFrom time.Time
 	PeriodTo   time.Time
 }
