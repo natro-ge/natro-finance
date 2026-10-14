@@ -27,20 +27,62 @@ type Totals struct {
 	Spending    int64
 	Income      int64
 	Count       int
+	Payments    int // transactions that count as spending
 	Unconverted int // foreign-currency transactions without a GEL amount yet
 }
 
+// Net is income minus spending.
+func (t Totals) Net() int64 { return t.Income - t.Spending }
+
 func PeriodTotals(ctx context.Context, q Querier, from, to time.Time) (Totals, error) {
+	return PeriodTotalsIn(ctx, q, from, to, 0)
+}
+
+// PeriodTotalsIn is PeriodTotals within one category when categoryID > 0.
+func PeriodTotalsIn(ctx context.Context, q Querier, from, to time.Time, categoryID int64) (Totals, error) {
+	where, args := ``, []any{FormatTime(from), FormatTime(to)}
+	if categoryID > 0 {
+		where, args = ` AND t.category_id = ?`, append(args, categoryID)
+	}
 	var t Totals
 	err := q.QueryRowContext(ctx, `SELECT
 			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
 			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN t.amount_gel_minor END), 0),
 			COUNT(*),
+			COUNT(*) FILTER (WHERE `+expenseSQL+`),
 			COUNT(*) - COUNT(t.amount_gel_minor)
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`,
-		FormatTime(from), FormatTime(to)).Scan(&t.Spending, &t.Income, &t.Count, &t.Unconverted)
+		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where,
+		args...).Scan(&t.Spending, &t.Income, &t.Count, &t.Payments, &t.Unconverted)
 	return t, err
+}
+
+// MonthlyTotals is PeriodTotals for each calendar month ("2026-09") that has
+// transactions in [from, to).
+func MonthlyTotals(ctx context.Context, q Querier, from, to time.Time) (map[string]Totals, error) {
+	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7),
+			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
+			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN t.amount_gel_minor END), 0),
+			COUNT(*),
+			COUNT(*) FILTER (WHERE `+expenseSQL+`),
+			COUNT(*) - COUNT(t.amount_gel_minor)
+		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?
+		GROUP BY 1`, FormatTime(from), FormatTime(to))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Totals{}
+	for rows.Next() {
+		var m string
+		var t Totals
+		if err := rows.Scan(&m, &t.Spending, &t.Income, &t.Count, &t.Payments, &t.Unconverted); err != nil {
+			return nil, err
+		}
+		out[m] = t
+	}
+	return out, rows.Err()
 }
 
 // CategoryTotal is net spending (or income) in one category.
@@ -99,17 +141,22 @@ type CategorySeries struct {
 // by category. categoryID > 0 restricts to one category.
 func Monthly(ctx context.Context, q Querier, now time.Time, n int, categoryID int64) (MonthlySeries, error) {
 	start := MonthStart(now).AddDate(0, -(n - 1), 0)
-	end := MonthStart(now).AddDate(0, 1, 0)
+	return MonthlyRange(ctx, q, start, MonthStart(now).AddDate(0, 1, 0), categoryID)
+}
+
+// MonthlyRange is spending by category for each calendar month touched by
+// [from, to); the first and last month count only the days inside it.
+func MonthlyRange(ctx context.Context, q Querier, from, to time.Time, categoryID int64) (MonthlySeries, error) {
 	var ms MonthlySeries
 	idx := map[string]int{}
-	for i := 0; i < n; i++ {
-		m := start.AddDate(0, i, 0).Format("2006-01")
-		idx[m] = i
-		ms.Months = append(ms.Months, m)
+	for m := MonthStart(from); m.Before(to); m = m.AddDate(0, 1, 0) {
+		idx[m.Format("2006-01")] = len(ms.Months)
+		ms.Months = append(ms.Months, m.Format("2006-01"))
 	}
+	n := len(ms.Months)
 	ms.Income = make([]int64, n)
 
-	where, args := ``, []any{FormatTime(start), FormatTime(end)}
+	where, args := ``, []any{FormatTime(from), FormatTime(to)}
 	if categoryID > 0 {
 		where, args = ` AND t.category_id = ?`, append(args, categoryID)
 	}
@@ -245,18 +292,23 @@ type TxView struct {
 
 // TxFilter selects transactions for the Transactions page.
 type TxFilter struct {
-	Query      string
-	From, To   string // YYYY-MM-DD, inclusive
-	AccountID  int64
-	CategoryID int64 // -1 = uncategorized
-	MerchantID int64
-	Status     string
-	Type       string
-	Source     int
-	Internal   string // "", "yes", "no"
-	Limit      int
-	Offset     int
+	Query       string
+	From, To    string // YYYY-MM-DD, inclusive
+	AccountID   int64
+	CategoryID  int64   // -1 = uncategorized
+	CategoryIDs []int64 // any of these ("Other" in a chart)
+	MerchantID  int64
+	Status      string
+	Type        string
+	Source      int
+	Internal    string // "", "yes", "no"
+	Kind        string // "spending" or "income": only what the totals count as such
+	Limit       int
+	Offset      int
 }
+
+// Kinds are the TxFilter.Kind values.
+var Kinds = []string{"spending", "income"}
 
 func (f TxFilter) where() (string, []any) {
 	var conds []string
@@ -286,6 +338,19 @@ func (f TxFilter) where() (string, []any) {
 		args = append(args, f.CategoryID)
 	case f.CategoryID < 0:
 		conds = append(conds, `t.category_id IS NULL`)
+	}
+	if len(f.CategoryIDs) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?, ", len(f.CategoryIDs)), ", ")
+		conds = append(conds, `t.category_id IN (`+marks+`)`)
+		for _, id := range f.CategoryIDs {
+			args = append(args, id)
+		}
+	}
+	switch f.Kind {
+	case "spending":
+		conds = append(conds, countedSQL, expenseSQL)
+	case "income":
+		conds = append(conds, countedSQL, incomeSQL)
 	}
 	if f.MerchantID > 0 {
 		conds = append(conds, `t.merchant_id = ?`)
@@ -348,6 +413,15 @@ func ListTransactions(ctx context.Context, q Querier, f TxFilter) ([]TxView, int
 		out = append(out, v)
 	}
 	return out, total, rows.Err()
+}
+
+// TxSum is how many transactions match and their signed sum in GEL.
+func TxSum(ctx context.Context, q Querier, f TxFilter) (int, int64, error) {
+	where, args := f.where()
+	var n int
+	var sum int64
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(t.amount_gel_minor), 0)`+txViewFrom+where, args...).Scan(&n, &sum)
+	return n, sum, err
 }
 
 // GetTxView loads one transaction with display names.

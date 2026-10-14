@@ -169,7 +169,9 @@ var funcs = template.FuncMap{
 		}
 		return a
 	},
-	"eq64":   func(a, b int64) bool { return a == b },
+	"eq64": func(a, b int64) bool { return a == b },
+	// catOf makes a category name and icon into what "catname" draws.
+	"catOf":  func(name, icon string) struct{ Name, Icon string } { return struct{ Name, Icon string }{name, icon} },
 	"itoa":   store.Itoa,
 	"plural": textutil.Plural,
 	"monthLabel": func(ym string) string {
@@ -342,6 +344,9 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("POST /transactions/{id}", s.txSave)
 	mux.HandleFunc("POST /transactions/bulk", s.txBulk)
 	mux.HandleFunc("GET /trends", s.trends)
+	mux.HandleFunc("GET /detail", s.detail)
+	mux.HandleFunc("GET /merchants/{id}", s.merchantPage)
+	mux.HandleFunc("POST /accounts/{id}/color", s.accountColor)
 	mux.HandleFunc("GET /networth", s.networth)
 	mux.HandleFunc("GET /budgets", s.budgets)
 	mux.HandleFunc("GET /subscriptions", s.subscriptions)

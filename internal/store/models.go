@@ -72,6 +72,16 @@ type Account struct {
 	IBANMasked string
 	Currency   string
 	Type       string
+	Color      string // its card's colour ("" = the bank's)
+}
+
+// Number is the end of the account number ("7720").
+func (a Account) Number() string {
+	tail := a.IBANMasked
+	if len(tail) > 4 {
+		tail = tail[len(tail)-4:]
+	}
+	return tail
 }
 
 // Label is a short human name like "TBC •4567 GEL".
@@ -79,11 +89,7 @@ func (a Account) Label() string {
 	if a.Name != "" {
 		return a.Name
 	}
-	tail := a.IBANMasked
-	if len(tail) > 4 {
-		tail = tail[len(tail)-4:]
-	}
-	return fmt.Sprintf("%s •%s %s", a.Bank, tail, a.Currency)
+	return fmt.Sprintf("%s •%s %s", a.Bank, a.Number(), a.Currency)
 }
 
 type Category struct {
@@ -166,7 +172,7 @@ func EnsureAccount(ctx context.Context, q Querier, bank, ibanMasked, currency st
 }
 
 func Accounts(ctx context.Context, q Querier) ([]Account, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, bank, name, iban_masked, currency, type FROM accounts ORDER BY bank, iban_masked, currency`)
+	rows, err := q.QueryContext(ctx, `SELECT id, bank, name, iban_masked, currency, type, color FROM accounts ORDER BY bank, iban_masked, currency`)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +180,7 @@ func Accounts(ctx context.Context, q Querier) ([]Account, error) {
 	var out []Account
 	for rows.Next() {
 		var a Account
-		if err := rows.Scan(&a.ID, &a.Bank, &a.Name, &a.IBANMasked, &a.Currency, &a.Type); err != nil {
+		if err := rows.Scan(&a.ID, &a.Bank, &a.Name, &a.IBANMasked, &a.Currency, &a.Type, &a.Color); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

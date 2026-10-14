@@ -28,35 +28,112 @@ type overviewData struct {
 	PrevSamePoint    store.Totals // last month up to the same day
 	YearAgo          int64        // spent in the same month a year ago, up to the same day
 	YearAgoLabel     string       // "Oct 2025"; "" when the ledger doesn't reach back
-	Categories       []catRow
 	Latest           []store.TxView
 	Coverage         store.Coverage
 	NetWorth         networth.Summary
 	NetWorthPrev     int64 // at the end of last month
+	Cards            []bankCard
 	Budgets          store.BudgetMonth
 	BudgetTop        []store.BudgetLine // the fullest few
 	BudgetMore       int
 	HasData          bool
 	MonthFrom        string
-	Donut            donutData // this month's spending by category
-	Flow             flowData  // income and spending, last six months
+
+	// "Where it went": spending by category over its own range.
+	Spent     breakdown
+	SpentCtl  rangeCtl
+	PrevLabel string // what each category's comparison is with
+
+	// Income and spending per month over its own range, and each month's
+	// gain or loss.
+	FlowCtl rangeCtl
+	Flow    flowData
+	Months  []monthNet
+}
+
+// breakdown is spending by category over a period: a donut and its legend.
+type breakdown struct {
+	P     period
+	Total int64
+	Rows  []catRow
+	Donut donutData
 }
 
 type donutData struct {
-	Labels []string  `json:"labels"`
-	Values []float64 `json:"values"`
-	Colors []string  `json:"colors"`
+	Labels  []string  `json:"labels"`
+	Values  []float64 `json:"values"`
+	Colors  []string  `json:"colors"`
+	Queries []string  `json:"queries"` // detail filters per slice
+	Range   string    `json:"range"`
 }
 
 type flowData struct {
-	Labels   []string  `json:"labels"`
-	Income   []float64 `json:"income"`
-	Spending []float64 `json:"spending"`
+	Labels   []string    `json:"labels"`
+	Income   []float64   `json:"income"`
+	Spending []float64   `json:"spending"`
+	Ranges   [][2]string `json:"ranges"`
 }
 
 type catRow struct {
 	store.CategoryTotal
-	Prev int64
+	Prev  int64
+	Query template.URL // its detail filter
+}
+
+// monthNet is one month's gain or loss.
+type monthNet struct {
+	Month time.Time
+	store.Totals
+}
+
+const maxSlices = 8 // the rest fold into "Other"
+
+// spendBreakdown is spending by category over p, compared with the stretch
+// before it.
+func (s *Server) spendBreakdown(ctx context.Context, p period) (breakdown, string, error) {
+	b := breakdown{P: p}
+	cats, err := store.CategoryTotals(ctx, s.DB, p.From, p.To, "expense")
+	if err != nil {
+		return b, "", err
+	}
+	pf, pt, label := previous(p)
+	prevCats, err := store.CategoryTotals(ctx, s.DB, pf, pt, "expense")
+	if err != nil {
+		return b, "", err
+	}
+	prevBy := map[int64]int64{}
+	for _, c := range prevCats {
+		prevBy[c.CategoryID] = c.Amount
+	}
+	b.Donut.Range = string(p.Query())
+	var rest int64
+	var restIDs []int64
+	for i, c := range cats {
+		b.Total += c.Amount
+		q := "category=" + store.Itoa(c.CategoryID)
+		if c.CategoryID == 0 {
+			q = "category=none"
+		}
+		if i >= maxSlices {
+			rest += c.Amount
+			if c.CategoryID > 0 {
+				restIDs = append(restIDs, c.CategoryID)
+			}
+		} else {
+			b.Donut.Labels = append(b.Donut.Labels, c.Name)
+			b.Donut.Values = append(b.Donut.Values, float64(c.Amount)/100)
+			b.Donut.Colors = append(b.Donut.Colors, categoryColor(c.Icon))
+			b.Donut.Queries = append(b.Donut.Queries, q)
+		}
+		b.Rows = append(b.Rows, catRow{c, prevBy[c.CategoryID], template.URL(q)})
+	}
+	if rest > 0 {
+		b.Donut.Labels = append(b.Donut.Labels, "Other")
+		b.Donut.Values = append(b.Donut.Values, float64(rest)/100)
+		b.Donut.Colors = append(b.Donut.Colors, "")
+		b.Donut.Queries = append(b.Donut.Queries, "cats="+joinIDs(restIDs))
+	}
+	return b, label, nil
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +145,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 
 	d := overviewData{Month: thisStart.Format("January 2006"), PrevMonth: prevStart.Format("January"),
 		MonthFrom: thisStart.Format(store.DateLayout)}
-	var err error
+	rg, err := s.ranges(ctx, r.URL)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	if d.This, err = store.PeriodTotals(ctx, s.DB, thisStart, nextStart); err != nil {
 		s.fail(w, err)
 		return
@@ -96,49 +177,48 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 		d.YearAgoLabel = yearAgo.Format("Jan 2006")
 	}
-	cats, err := store.CategoryTotals(ctx, s.DB, thisStart, nextStart, "expense")
+	spent := rg.get("spent", "this-month", false)
+	d.SpentCtl = rg.ctl(spent, "spent-card")
+	if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, spent); err != nil {
+		s.fail(w, err)
+		return
+	}
+
+	// Income and spending: the chart's months, plus a gain-or-loss row for
+	// each of the last two years' months (as many as fit are shown).
+	flow := rg.get("flow", "6m", true)
+	d.FlowCtl = rg.ctl(flow, "flow-card")
+	listFrom := maxTime(thisStart.AddDate(0, -23, 0), store.MonthStart(rg.first))
+	byMonth, err := store.MonthlyTotals(ctx, s.DB, minTime(flow.From, listFrom), maxTime(flow.To, nextStart))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	prevCats, err := store.CategoryTotals(ctx, s.DB, prevStart, thisStart, "expense")
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	prevBy := map[int64]int64{}
-	for _, c := range prevCats {
-		prevBy[c.CategoryID] = c.Amount
-	}
-	var rest int64
-	for i, c := range cats {
-		if i >= 8 {
-			rest += c.Amount
-			continue
+	if flow.Days() > 31 {
+		for _, b := range buckets(flow.From, flow.To, "month") {
+			t := byMonth[b.From.Format("2006-01")]
+			if b.From.Day() != 1 || b.To.Day() != 1 { // a partial month counts only its days
+				if t, err = store.PeriodTotals(ctx, s.DB, b.From, b.To); err != nil {
+					s.fail(w, err)
+					return
+				}
+			}
+			d.Flow.add(b, t, b.From.Format("Jan ’06"))
 		}
-		d.Categories = append(d.Categories, catRow{c, prevBy[c.CategoryID]})
-		d.Donut.Labels = append(d.Donut.Labels, c.Name)
-		d.Donut.Values = append(d.Donut.Values, float64(c.Amount)/100)
-		d.Donut.Colors = append(d.Donut.Colors, categoryColor(c.Icon))
-	}
-	if rest > 0 {
-		d.Donut.Labels = append(d.Donut.Labels, "Other")
-		d.Donut.Values = append(d.Donut.Values, float64(rest)/100)
-		d.Donut.Colors = append(d.Donut.Colors, "")
-	}
-	for i := 5; i >= 0; i-- {
-		ms := thisStart.AddDate(0, -i, 0)
-		t := d.This
-		if i > 0 {
-			if t, err = store.PeriodTotals(ctx, s.DB, ms, ms.AddDate(0, 1, 0)); err != nil {
+	} else {
+		for _, b := range buckets(flow.From, flow.To, "day") {
+			t, err := store.PeriodTotals(ctx, s.DB, b.From, b.To)
+			if err != nil {
 				s.fail(w, err)
 				return
 			}
+			d.Flow.add(b, t, b.From.Format("2 Jan"))
 		}
-		d.Flow.Labels = append(d.Flow.Labels, ms.Format("Jan"))
-		d.Flow.Income = append(d.Flow.Income, float64(t.Income)/100)
-		d.Flow.Spending = append(d.Flow.Spending, float64(t.Spending)/100)
 	}
+	for m := thisStart; !m.Before(listFrom); m = m.AddDate(0, -1, 0) {
+		d.Months = append(d.Months, monthNet{m, byMonth[m.Format("2006-01")]})
+	}
+
 	if d.Latest, _, err = store.ListTransactions(ctx, s.DB, store.TxFilter{Limit: 10}); err != nil {
 		s.fail(w, err)
 		return
@@ -153,6 +233,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.NetWorth = book.Now(now)
+	d.Cards = bankCards(d.NetWorth, r.URL.RequestURI(), false)
 	if d.Budgets, err = store.Budgets(ctx, s.DB, now); err != nil {
 		s.fail(w, err)
 		return
@@ -164,6 +245,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	d.NetWorthPrev = book.TotalAt(thisStart.AddDate(0, 0, -1).Format(store.DateLayout))
 	d.HasData = d.Coverage.Total+d.Coverage.Internal > 0
 	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})
+}
+
+func (f *flowData) add(b bucket, t store.Totals, label string) {
+	f.Labels = append(f.Labels, label)
+	f.Income = append(f.Income, float64(t.Income)/100)
+	f.Spending = append(f.Spending, float64(t.Spending)/100)
+	f.Ranges = append(f.Ranges, [2]string{b.From.Format(store.DateLayout), b.To.AddDate(0, 0, -1).Format(store.DateLayout)})
 }
 
 // ---------- Transactions ----------
@@ -179,6 +267,7 @@ type txListData struct {
 	Statuses    []string
 	QueryNoPage template.URL
 	Quick       []quickLink
+	Cats        string // a chart's "Other" categories, carried through the filters
 }
 
 type quickLink struct {
@@ -194,12 +283,16 @@ type txRowData struct {
 
 func parseFilter(q url.Values) store.TxFilter {
 	f := store.TxFilter{
-		Query:    q.Get("q"),
-		From:     q.Get("from"),
-		To:       q.Get("to"),
-		Status:   q.Get("status"),
-		Type:     q.Get("type"),
-		Internal: q.Get("internal"),
+		Query:       q.Get("q"),
+		From:        q.Get("from"),
+		To:          q.Get("to"),
+		Status:      q.Get("status"),
+		Type:        q.Get("type"),
+		Internal:    q.Get("internal"),
+		CategoryIDs: parseIDs(q.Get("cats")),
+	}
+	if k := q.Get("kind"); contains(store.Kinds, k) {
+		f.Kind = k
 	}
 	f.AccountID, _ = strconv.ParseInt(q.Get("account"), 10, 64)
 	if c := q.Get("category"); c == "none" {
@@ -240,7 +333,7 @@ func (s *Server) transactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := txListData{F: f, Total: total, Page: pg, Last: (total + pageSize - 1) / pageSize,
-		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses}
+		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses, Cats: joinIDs(f.CategoryIDs)}
 	for _, t := range rows {
 		d.Rows = append(d.Rows, txRowData{T: t, Categories: cats})
 	}
@@ -384,167 +477,6 @@ func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Redirect", back+sep+"flash="+url.QueryEscape(fmt.Sprintf("Recategorized %d transactions", n)))
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// ---------- Trends ----------
-
-type trendsData struct {
-	Months     int
-	CategoryID int64
-	Category   string
-	Series     store.MonthlySeries
-	Chart      chartData
-	Merchants  []store.MerchantTotal
-	Categories []store.Category
-	From, To   string
-	MonthTotal []int64
-
-	// View "yoy": this year against last year.
-	View     string
-	YoY      store.YoY
-	YoYChart yoyChart
-}
-
-type yoyChart struct {
-	Labels []string   `json:"labels"`
-	This   []float64  `json:"this"`
-	Last   []*float64 `json:"last"` // null where last year isn't covered
-	Names  [2]string  `json:"names"`
-}
-
-type chartData struct {
-	Labels []string      `json:"labels"`
-	Sets   []chartSeries `json:"series"`
-}
-
-type chartSeries struct {
-	Label  string    `json:"label"`
-	Color  string    `json:"color"` // the category's colour; "" = neutral ("Other", uncategorized)
-	Values []float64 `json:"values"`
-}
-
-const maxSeries = 7 // the rest fold into "Other"
-
-func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	months, _ := strconv.Atoi(r.URL.Query().Get("months"))
-	switch months {
-	case 6, 12, 24:
-	default:
-		months = 12
-	}
-	catID, _ := strconv.ParseInt(r.URL.Query().Get("category"), 10, 64)
-	now := s.Now().In(store.Tbilisi)
-	if r.URL.Query().Get("view") == "yoy" {
-		s.trendsYoY(w, r, now, catID)
-		return
-	}
-
-	ms, err := store.Monthly(ctx, s.DB, now, months, catID)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	cats, err := store.Categories(ctx, s.DB)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	d := trendsData{Months: months, CategoryID: catID, Series: ms, Categories: cats}
-	for _, c := range cats {
-		if c.ID == catID {
-			d.Category = c.Name
-		}
-	}
-	for _, m := range ms.Months {
-		t, _ := time.Parse("2006-01", m)
-		d.Chart.Labels = append(d.Chart.Labels, t.Format("Jan ’06"))
-	}
-	d.MonthTotal = make([]int64, len(ms.Months))
-	var other []float64
-	var uncat *chartSeries
-	shown := 0
-	for _, sr := range ms.Series {
-		for j, v := range sr.Values {
-			d.MonthTotal[j] += v
-		}
-		vals := make([]float64, len(sr.Values))
-		for j, v := range sr.Values {
-			vals[j] = float64(v) / 100
-		}
-		if sr.CategoryID == 0 { // neutral, and kept out of the categorical slots
-			uncat = &chartSeries{Label: sr.Name, Values: vals}
-			continue
-		}
-		if shown < maxSeries {
-			shown++
-			d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: sr.Name, Color: categoryColor(sr.Icon), Values: vals})
-			continue
-		}
-		if other == nil {
-			other = make([]float64, len(vals))
-		}
-		for j := range vals {
-			other[j] += vals[j]
-		}
-	}
-	if other != nil {
-		d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: "Other", Values: other})
-	}
-	if uncat != nil {
-		d.Chart.Sets = append(d.Chart.Sets, *uncat)
-	}
-
-	from := store.MonthStart(now).AddDate(0, -(months - 1), 0)
-	to := store.MonthStart(now).AddDate(0, 1, 0)
-	d.From, d.To = from.Format(store.DateLayout), to.AddDate(0, 0, -1).Format(store.DateLayout)
-	if d.Merchants, err = store.TopMerchants(ctx, s.DB, from, to, catID, 15); err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
-}
-
-// trendsYoY is the Trends page's year-over-year view.
-func (s *Server) trendsYoY(w http.ResponseWriter, r *http.Request, now time.Time, catID int64) {
-	ctx := r.Context()
-	cats, err := store.Categories(ctx, s.DB)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	d := trendsData{View: "yoy", Months: 12, CategoryID: catID, Categories: cats}
-	for _, c := range cats {
-		if c.ID == catID {
-			d.Category = c.Name
-		}
-	}
-	if d.YoY, err = store.YearOverYear(ctx, s.DB, now, catID); err != nil {
-		s.fail(w, err)
-		return
-	}
-	if len(d.YoY.Months) > 0 {
-		first := d.YoY.Months[0].Month
-		d.YoYChart.Names = [2]string{
-			first.AddDate(-1, 0, 0).Format("Jan 2006") + " – " + now.AddDate(-1, 0, 0).Format("Jan 2006"),
-			first.Format("Jan 2006") + " – " + now.Format("Jan 2006"),
-		}
-	}
-	for _, m := range d.YoY.Months {
-		label := m.Month.Format("Jan")
-		if m.ToDate {
-			label += " (to date)"
-		}
-		d.YoYChart.Labels = append(d.YoYChart.Labels, label)
-		d.YoYChart.This = append(d.YoYChart.This, float64(m.This)/100)
-		if m.HasLast {
-			v := float64(m.Last) / 100
-			d.YoYChart.Last = append(d.YoYChart.Last, &v)
-		} else {
-			d.YoYChart.Last = append(d.YoYChart.Last, nil)
-		}
-	}
-	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
 }
 
 // ---------- Import ----------

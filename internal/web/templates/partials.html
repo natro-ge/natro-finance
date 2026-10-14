@@ -8,6 +8,76 @@
 
 {{define "payee"}}{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}{{end}}
 
+{{define "feedrow"}}
+<li class="feed-row{{if .IsInternalTransfer}} internal{{end}}">
+  {{if and .IsInternalTransfer (not .CategoryName)}}{{catIcon "arrows"}}{{else}}{{catIcon .CategoryIcon}}{{end}}
+  <span class="feed-main"><strong>{{if .MerchantID.Valid}}<a class="quiet" href="/merchants/{{nullInt .MerchantID}}">{{template "payee" .}}</a>{{else}}{{template "payee" .}}{{end}}</strong><small>{{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}} · {{.AccountLabel}}{{with .Note}} · {{.}}{{end}}</small></span>
+  <span class="feed-amt">{{template "amount" .}}<small class="muted">{{clock .OccurredAt}}</small></span>
+</li>{{end}}
+
+{{define "feed"}}<ul class="feed">{{$prev := ""}}{{range .}}{{$day := dayLabel .OccurredAt}}
+  {{if ne $day $prev}}<li class="feed-day">{{$day}}</li>{{end}}{{$prev = $day}}{{template "feedrow" .}}{{end}}
+</ul>{{end}}
+
+{{/* A chart's own period picker; it reloads only the element .Target. */}}
+{{define "range"}}
+<form class="range" method="get" action="{{.Action}}" hx-get="{{.Action}}" hx-select="#{{.Target}}" hx-target="#{{.Target}}" hx-swap="outerHTML" hx-push-url="true" data-own="{{.P.Key}} {{.P.Key}}_from {{.P.Key}}_to">
+  {{range .Keep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+  <select name="{{.P.Key}}" aria-label="Period" data-range data-autosubmit>
+    {{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <span class="range-custom"{{if not .P.Custom}} hidden{{end}}>
+    <input type="date" name="{{.P.Key}}_from" value="{{.P.FromDay}}" aria-label="From"{{if not .P.Custom}} disabled{{end}}>
+    <span class="muted" aria-hidden="true">–</span>
+    <input type="date" name="{{.P.Key}}_to" value="{{.P.ToDay}}" aria-label="To"{{if not .P.Custom}} disabled{{end}}>
+    <button type="submit" class="primary">Apply</button>
+  </span>
+  <noscript><button type="submit">Show</button></noscript>
+</form>{{end}}
+
+{{/* The panel a chart click fills (GET /detail). */}}
+{{define "detail"}}
+<div class="detail-head">
+  <div class="detail-title">
+    <h3>{{.Title}}</h3>
+    <small class="muted">{{plural .Count "transaction"}} · {{if eq .Kind "spending"}}{{gel (neg .Sum)}} spent{{else if eq .Kind "income"}}{{gel .Sum}} received{{else}}{{gelSigned .Sum}} net{{end}}</small>
+  </div>
+  <a class="button ghost" href="{{.TxLink}}">Open in Transactions{{icon "chevron-right"}}</a>
+  <button class="icon-btn" type="button" data-detail-close aria-label="Close details" title="Close">{{icon "x"}}</button>
+</div>
+{{if .Rows}}{{template "feed" .Rows}}
+{{if gt .More 0}}<p class="muted small detail-more">{{plural .More "more transaction"}} · <a href="{{.TxLink}}">see them all</a></p>{{end}}
+{{else}}<p class="muted">Nothing here.</p>{{end}}
+{{end}}
+
+{{/* An account number as a card: its currencies' balances, in its own colour. */}}
+{{define "bankcard"}}
+<article class="bank-card" id="bank-{{.ID}}" style="{{.Style}}">
+  <div class="bc-bank">{{.Bank}}</div>
+  <div class="bc-number"><span aria-hidden="true">••••</span> {{.Number}}</div>
+  {{with .Name}}<div class="bc-name">{{.}}</div>{{end}}
+  <ul class="bc-balances">
+    {{range .Lines}}
+    <li{{if not .Known}} class="unknown"{{end}}><span class="bc-ccy">{{.Currency}}</span><span class="bc-amt">{{if .Known}}{{money .Balance .Currency}}{{else}}no balance yet{{end}}</span></li>
+    {{end}}
+  </ul>
+  {{if .Multi}}<div class="bc-total">≈ {{gel .GEL}}</div>{{end}}
+  {{if .Detailed}}
+  <ul class="bc-sources">
+    {{range .Lines}}{{if .Known}}<li>{{.Currency}}: {{dateLong .AnchorAt}} · {{.Source}}{{if .After}} + {{plural .After "newer capture"}}{{end}}{{if and (ne .Currency "GEL") .HasRate}} · ≈ {{gel .GEL}}{{end}}</li>{{end}}{{end}}
+  </ul>
+  {{end}}
+  <details class="bc-edit">
+    <summary aria-label="Card colour" title="Card colour">{{icon "palette"}}</summary>
+    <form class="bc-colors" method="post" action="/accounts/{{.ID}}/color" hx-post="/accounts/{{.ID}}/color" hx-target="#bank-{{.ID}}" hx-select="#bank-{{.ID}}" hx-swap="outerHTML">
+      <input type="hidden" name="back" value="{{.Back}}">
+      {{range .Swatches}}<button type="submit" name="color" value="{{.Hex}}" class="swatch{{if .On}} on{{end}}" style="{{.Style}}" aria-label="{{.Name}}" title="{{.Name}}"></button>{{end}}
+      <label class="swatch custom" title="Any colour">{{icon "plus"}}<input type="color" name="custom" value="{{.Color}}" aria-label="Any colour" data-autosubmit></label>
+      <button type="submit" name="color" value="default" class="ghost bc-reset">Bank default</button>
+    </form>
+  </details>
+</article>{{end}}
+
 {{define "txrow"}}{{with .T}}
 <tr id="tx-{{.ID}}" class="{{if .IsInternalTransfer}}internal{{end}} status-{{.Status}}">
   <td class="sel hide-sm"><input type="checkbox" name="ids" value="{{.ID}}" form="bulk" aria-label="Select"></td>
@@ -18,7 +88,7 @@
     {{with .Note}}<small class="note">{{icon "note"}}<span>{{.}}</span></small>{{end}}
     <span class="show-sm">{{template "catbadge" $.T}}</span>
   </td>
-  <td class="acct hide-sm"><small>{{.AccountLabel}}</small><small class="muted">{{typeLabel .Type}}{{if ne .Status "confirmed"}} · {{.Status}}{{end}}</small></td>
+  <td class="acct hide-sm"><small>{{.AccountLabel}}</small><small class="muted">{{typeLabel .Type}}{{with .CardLast4}} · card •{{.}}{{end}}{{if ne .Status "confirmed"}} · {{.Status}}{{end}}</small></td>
   <td class="cat hide-sm">{{template "catbadge" $.T}}{{if .IsInternalTransfer}}<small class="muted">internal{{if .TransferPairID.Valid}} · paired{{end}}</small>{{end}}</td>
   <td class="num">{{template "amount" .}}<small class="muted when">{{with clock .OccurredAt}}{{.}}{{else}}{{date .OccurredAt}}{{end}}</small></td>
   <td class="act hide-sm"><button class="icon-btn" type="button" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" aria-label="Edit" title="Edit">{{icon "pencil"}}</button></td>
@@ -32,7 +102,8 @@
         {{catIcon .CategoryIcon}}
         <div>
           <strong>{{template "payee" .}}</strong>
-          <small class="muted">{{dateLong .OccurredAt}} {{clock .OccurredAt}} · {{.AccountLabel}} · {{sources .Sources}}</small>
+          <small class="muted">{{dateLong .OccurredAt}} {{clock .OccurredAt}} · {{.AccountLabel}}{{with .CardLast4}} · card •{{.}}{{end}} · {{sources .Sources}}</small>
+          {{if .MerchantID.Valid}}<a class="small" href="/merchants/{{nullInt .MerchantID}}">Everything at {{.MerchantName}}{{icon "chevron-right"}}</a>{{end}}
         </div>
         <span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>
       </div>

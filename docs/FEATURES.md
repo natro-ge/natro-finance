@@ -49,19 +49,26 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 
 - 5.1 **Overview:**
   - spent this month, against last month at the same day and against a year ago;
-  - income, last month's spending and net, and the share of transactions categorized automatically;
-  - a category donut, net worth, and a 6-month income vs spending chart;
+  - income, and last month's spending and net;
+  - a category donut over any period (this month by default);
+  - net worth with one card per bank account number: its currencies' balances on a card in a colour you pick (presets or any colour);
+  - an income vs spending chart over any period (6 months by default), and each month's gain or loss below it, as many months as fit;
   - budgets and the latest transactions, grouped by day.
 - 5.2 **Transactions:**
-  - search, filters (date, account, category, type, status, own transfers) and quick filters (this month, last month, uncategorized, own transfers);
+  - search, filters (date, account, category, type, status, own transfers, counts as spending or income) and quick filters (this month, last month, uncategorized, own transfers);
   - list grouped by day, with paging;
   - inline edit (category, note, own transfer) and bulk recategorize.
-- 5.3 **Trends:** monthly spending stacked by category over 6, 12 or 24 months; drill into one category; top merchants; table view.
+- 5.3 **Trends → Spending** (every card has its own period: presets, any month, or a custom range):
+  - summary: spent, income, net, per day and payments, with spending by category (or by merchant inside one category); this month by default;
+  - spending day by day (week by week past a year), with the average, the biggest day and days without spending; last 3 months by default;
+  - monthly spending stacked by category, with a table view; 12 months by default;
+  - top merchants; 12 months by default;
+  - drill into one category.
 - 5.4 **Trends → Year over year:** each month against the same month a year earlier, and the biggest changes by category or merchant.
 - 5.5 **Net worth:**
   - total, assets, debts, and the change since last month;
-  - daily history chart (3, 6 or 12 months, or everything);
-  - bank balances and items added by hand.
+  - daily history chart over any period;
+  - bank account cards (as on the Overview, with where each balance came from) and items added by hand.
 - 5.6 **Budgets:**
   - a monthly limit per category, with suggestions from your average spending;
   - progress, comparison with an even pace, and what's left per day;
@@ -81,6 +88,9 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
   - your names, account names and types, and salary accounts;
   - recovery codes and "log out everywhere";
   - "detect own transfers again" and "fetch NBG rates".
+- 5.12 **Trends → Merchants:** every merchant ranked by spending over any period (all time by default), searchable, within a category if one is picked.
+- 5.13 **Merchant page:** total spent over any period (all time by default), payments, average and biggest payment, per month, first and last payment, money back; a spending chart by month (by day for short periods); every transaction, editable inline.
+- 5.14 **Clickable charts:** a bar, slice or day opens the transactions behind it under the chart, with their total and a link to the Transactions page. Works on the donut, income vs spending, daily, monthly, year-over-year, net worth and merchant charts, and on the category list.
 
 ## 6. Behind the numbers
 

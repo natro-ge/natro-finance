@@ -2,37 +2,106 @@
 <div class="page-head">
   <div>
     <p class="eyebrow">Trends</p>
-    <h1>{{with .Category}}{{.}}{{else}}All spending{{end}}</h1>
+    <h1>{{if .Category}}{{.Category}}{{else if eq .View "merchants"}}All merchants{{else}}All spending{{end}}</h1>
   </div>
-  <form class="inline" method="get" action="/trends">
-    {{if eq .View "yoy"}}<input type="hidden" name="view" value="yoy">{{end}}
+  <form class="inline" method="get" action="/trends" data-own="category">
+    {{range .CatKeep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
     <select name="category" aria-label="Category" data-autosubmit>
       <option value="">All categories</option>
       {{range .Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $.CategoryID}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}
     </select>
-    {{if ne .View "yoy"}}
-    <select name="months" aria-label="Period" data-autosubmit>
-      <option value="6" {{if eq .Months 6}}selected{{end}}>6 months</option>
-      <option value="12" {{if eq .Months 12}}selected{{end}}>12 months</option>
-      <option value="24" {{if eq .Months 24}}selected{{end}}>24 months</option>
-    </select>
-    {{end}}
     <noscript><button type="submit">Show</button></noscript>
   </form>
 </div>
 
 <nav class="segmented" aria-label="View">
-  <a href="/trends{{if .CategoryID}}?category={{.CategoryID}}{{end}}" {{if ne .View "yoy"}}aria-current="page"{{end}}>Month by month</a>
+  <a href="/trends{{if .CategoryID}}?category={{.CategoryID}}{{end}}" {{if eq .View ""}}aria-current="page"{{end}}>Spending</a>
+  <a href="/trends?view=merchants{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "merchants"}}aria-current="page"{{end}}>Merchants</a>
   <a href="/trends?view=yoy{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "yoy"}}aria-current="page"{{end}}>Year over year</a>
 </nav>
 
-{{if eq .View "yoy"}}{{template "yoy" .}}{{else}}
+{{if eq .View "yoy"}}{{template "yoy" .}}{{else if eq .View "merchants"}}{{template "merchants" .}}{{else}}
+{{template "summary" .}}
+{{template "daily" .}}
+{{template "monthly" .}}
+{{template "top" .}}
+{{end}}
+{{end}}
 
-<section class="card">
-  <div class="card-head"><h2>Monthly spending{{if not .CategoryID}} by category{{end}}</h2><small class="muted">GEL · own transfers left out</small></div>
+{{define "summary"}}
+<section class="card" id="t-sum">
+  <div class="card-head tools"><h2>Summary</h2>{{template "range" .SumCtl}}</div>
+  <div class="stat-strip">
+    <div class="stat"><span>Spent</span><strong>{{gel .Sum.Spending}}</strong></div>
+    {{if not .CategoryID}}
+    <div class="stat"><span>Income</span><strong class="pos-value">{{gel .Sum.Income}}</strong></div>
+    {{$net := .Sum.Net}}<div class="stat"><span>Net</span><strong class="{{if lt $net 0}}worse{{else}}better{{end}}">{{gelSigned $net}}</strong></div>
+    {{end}}
+    <div class="stat"><span>Per day</span><strong>{{gel .PerDay}}</strong></div>
+    <div class="stat"><span>Payments</span><strong>{{.Sum.Payments}}</strong></div>
+  </div>
+  {{$p := .SumCtl.P}}
+  {{if .CategoryID}}
+    {{if .InCat}}{{$max := (index .InCat 0).Amount}}
+    <ol class="rank">
+      {{range $i, $m := .InCat}}
+      <li><a href="/merchants/{{.MerchantID}}?{{$p.As "range"}}">
+        <span class="rank-n">{{add $i 1}}</span>
+        <span class="row-main">{{.Name}}<small>{{plural .Count "payment"}} · {{pct .Amount $.Sum.Spending}}%</small><span class="share" aria-hidden="true"><span style="width: {{widthPct .Amount $max}}"></span></span></span>
+        <span class="row-val">{{gel .Amount}}</span>
+      </a></li>
+      {{end}}
+    </ol>
+    {{else}}<p class="muted">No spending in this period.</p>{{end}}
+  {{else}}{{$b := .Spent}}
+    {{if $b.Rows}}
+    <div class="donut-wrap">
+      <div class="donut">
+        <canvas id="sum-donut" data-chart="donut" data-source="sum-donut-data" data-detail="t-sum-detail" role="img" aria-label="Spending by category, {{$p.Label}}"></canvas>
+        <div class="donut-center"><small>Spent</small><strong>{{gel $b.Total}}</strong></div>
+      </div>
+      <script type="application/json" id="sum-donut-data">{{$b.Donut}}</script>
+      <ul class="legend">
+        {{range $b.Rows}}
+        <li><a href="/transactions?{{$p.Query}}&amp;{{.Query}}&amp;kind=spending" hx-get="/detail?{{$p.Query}}&amp;{{.Query}}&amp;kind=spending" hx-target="#t-sum-detail" hx-swap="innerHTML">
+          {{catIcon .Icon}}
+          <span class="legend-name">{{.Name}}<small>{{plural .Count "payment"}}{{if gt .Prev 0}} · {{gel .Prev}} {{$.PrevLabel}}{{end}}</small></span>
+          <span class="legend-val">{{gel .Amount}}<small>{{pct .Amount $b.Total}}%</small></span>
+        </a></li>
+        {{end}}
+      </ul>
+    </div>
+    {{else}}<p class="muted">No spending in this period.</p>{{end}}
+  {{end}}
+  <div class="detail" id="t-sum-detail" hidden aria-live="polite"></div>
+</section>
+{{end}}
+
+{{define "daily"}}
+<section class="card" id="t-daily">
+  <div class="card-head tools"><h2>Spending {{if eq .Daily.Unit "week"}}week by week{{else}}day by day{{end}}</h2>{{template "range" .DailyCtl}}</div>
+  {{if gt .DailyTotal 0}}
+  <div class="chart-box"><canvas id="daily-chart" data-chart="bars" data-source="daily-data" data-detail="t-daily-detail" role="img" aria-label="Spending per {{.Daily.Unit}}, {{.DailyCtl.P.Label}}"></canvas></div>
+  <script type="application/json" id="daily-data">{{.Daily}}</script>
+  <div class="stat-strip compact">
+    <div class="stat"><span>Total</span><strong>{{gel .DailyTotal}}</strong></div>
+    <div class="stat"><span>Average per {{.Daily.Unit}}</span><strong>{{gel (perDay .DailyTotal (len .Daily.Values))}}</strong></div>
+    <div class="stat"><span>Biggest {{.Daily.Unit}}</span><strong>{{gel .Peak.Amount}}</strong><small class="muted">{{.Peak.Label}}</small></div>
+    <div class="stat"><span>Days without spending</span><strong>{{.QuietDays}}</strong></div>
+  </div>
+  <p class="muted small hint">Click a bar to see its payments.</p>
+  {{else}}<p class="muted">No spending in this period.</p>{{end}}
+  <div class="detail" id="t-daily-detail" hidden aria-live="polite"></div>
+</section>
+{{end}}
+
+{{define "monthly"}}
+<section class="card" id="t-monthly">
+  <div class="card-head tools"><h2>Monthly spending{{if not .CategoryID}} by category{{end}}</h2>{{template "range" .MonthlyCtl}}</div>
   {{if .Series.Series}}
-  <div class="chart-box"><canvas id="trend-chart" aria-label="Monthly spending chart" role="img"></canvas></div>
+  <div class="chart-box"><canvas id="trend-chart" data-chart="stack" data-source="trend-data" data-detail="t-monthly-detail" aria-label="Monthly spending chart" role="img"></canvas></div>
   <script type="application/json" id="trend-data">{{.Chart}}</script>
+  <div class="detail" id="t-monthly-detail" hidden aria-live="polite"></div>
   <details class="table-view">
     <summary>Show as table</summary>
     <div class="table-wrap">
@@ -52,22 +121,48 @@
   </details>
   {{else}}<p class="muted">No spending in this period yet.</p>{{end}}
 </section>
+{{end}}
 
-<section class="card">
-  <div class="card-head"><h2>Top merchants</h2><small class="muted">{{dateLong .From}} – {{dateLong .To}}</small></div>
-  {{if .Merchants}}
+{{define "top"}}
+<section class="card" id="t-top">
+  <div class="card-head tools"><h2>Top merchants</h2>{{template "range" .TopCtl}}</div>
+  {{if .Merchants}}{{$p := .TopCtl.P}}
   <ol class="rank">
     {{range $i, $m := .Merchants}}
-    <li><a href="/transactions?merchant={{.MerchantID}}&amp;from={{$.From}}">
+    <li><a href="/merchants/{{.MerchantID}}?{{$p.As "range"}}">
       <span class="rank-n">{{add $i 1}}</span>
-      <span class="row-main">{{.Name}}<small>{{plural .Count "transaction"}}</small></span>
+      <span class="row-main">{{.Name}}<small>{{plural .Count "payment"}}</small><span class="share" aria-hidden="true"><span style="width: {{widthPct .Amount $.TopMax}}"></span></span></span>
       <span class="row-val">{{gel .Amount}}</span>
     </a></li>
     {{end}}
   </ol>
-  {{else}}<p class="muted">No merchants yet.</p>{{end}}
+  <p class="card-foot"><a class="more" href="/trends?view=merchants&amp;{{$p.As "range"}}{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}">Every merchant{{icon "chevron-right"}}</a></p>
+  {{else}}<p class="muted">No merchants in this period.</p>{{end}}
 </section>
 {{end}}
+
+{{define "merchants"}}
+<section class="card" id="m-list">
+  <div class="card-head tools">
+    <form class="inline m-search" method="get" action="/trends" hx-get="/trends" hx-select="#m-list" hx-target="#m-list" hx-swap="outerHTML" hx-push-url="true" data-own="q">
+      {{range .ListKeep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+      <label class="search">{{icon "search"}}<input type="search" name="q" value="{{.Search}}" placeholder="Find a merchant" aria-label="Find a merchant"></label>
+    </form>
+    {{template "range" .ListCtl}}
+  </div>
+  {{if .List}}{{$p := .ListCtl.P}}
+  <ol class="rank merchants">
+    {{range $i, $m := .List}}
+    <li><a href="/merchants/{{.MerchantID}}?{{$p.As "range"}}">
+      {{catIcon .CategoryIcon}}
+      <span class="row-main">{{.Name}}<small>{{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}} · {{plural .Count "payment"}} · last {{date .Last}}</small><span class="share" aria-hidden="true"><span style="width: {{widthPct .Amount $.ListMax}}"></span></span></span>
+      <span class="row-val">{{gel .Amount}}</span>
+    </a></li>
+    {{end}}
+  </ol>
+  {{if .ListFull}}<p class="muted small">Showing the top {{len .List}}. Search to find others.</p>{{end}}
+  {{else}}<p class="muted">{{if .Search}}No merchant matches “{{.Search}}” in this period.{{else}}No merchants in this period.{{end}}</p>{{end}}
+</section>
 {{end}}
 
 {{define "yoy"}}{{$y := .YoY}}
@@ -103,8 +198,9 @@
 
 <section class="card">
   <div class="card-head"><h2>Each month against the same month a year earlier</h2><small class="muted">GEL · own transfers left out</small></div>
-  <div class="chart-box"><canvas id="yoy-chart" aria-label="Monthly spending this year and a year earlier" role="img"></canvas></div>
+  <div class="chart-box"><canvas id="yoy-chart" data-chart="yoy" data-source="yoy-data" data-detail="yoy-detail" aria-label="Monthly spending this year and a year earlier" role="img"></canvas></div>
   <script type="application/json" id="yoy-data">{{.YoYChart}}</script>
+  <div class="detail" id="yoy-detail" hidden aria-live="polite"></div>
   <details class="table-view">
     <summary>Show as table</summary>
     <div class="table-wrap">
@@ -139,7 +235,7 @@
     <tbody>
     {{range $y.Items}}{{$d := .Change}}
       <tr>
-        <td>{{if $cat}}<a href="/transactions?merchant={{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}">{{template "catname" .}}</a>{{end}}</td>
+        <td>{{if $cat}}<a href="/merchants/{{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}">{{template "catname" .}}</a>{{end}}</td>
         <td class="num">{{if .This}}{{gel .This}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{if .Last}}{{gel .Last}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num"><span class="{{if gt $d 0}}worse{{else if lt $d 0}}better{{end}}">{{gelSigned $d}}</span></td>

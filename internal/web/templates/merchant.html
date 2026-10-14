@@ -1,0 +1,63 @@
+{{define "content"}}
+<div class="stack" id="merchant-body">
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><a class="quiet back-link" href="/trends?view=merchants">{{icon "chevron-left"}}Merchants</a></p>
+    <h1>{{.M.Name}}</h1>
+    {{if .M.CategoryName}}<p class="head-sub">{{template "catname" (catOf .M.CategoryName .M.CategoryIcon)}}</p>{{end}}
+  </div>
+  {{template "range" .Ctl}}
+</div>
+
+<section class="tiles">
+  <div class="tile tile-hero">
+    <div class="tile-label">Spent</div>
+    <div class="tile-value">{{gel .Stats.Spent}}</div>
+    <div class="tile-delta muted">{{.P.Label}} · {{plural .Stats.Payments "payment"}}{{if .Stats.Refunds}} · {{gel .Stats.Refunds}} back{{end}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Average payment</div>
+    <div class="tile-value">{{gel .Stats.Average}}</div>
+    <div class="tile-delta muted">biggest {{gel .Stats.Largest}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Per month</div>
+    <div class="tile-value">{{gel .Stats.PerMonth}}</div>
+    <div class="tile-delta muted">over {{plural .Stats.Months "month"}} with a payment</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Last payment</div>
+    <div class="tile-value small-value">{{if .Stats.Last}}{{dateLong .Stats.Last}}{{else}}—{{end}}</div>
+    <div class="tile-delta muted">{{if .Stats.First}}first {{dateLong .Stats.First}}{{end}}</div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Spending {{if eq .Chart.Unit "day"}}day by day{{else}}month by month{{end}}</h2><small class="muted">GEL · click a bar for its payments</small></div>
+  {{if .Stats.Payments}}
+  <div class="chart-box short"><canvas id="merchant-chart" data-chart="bars" data-source="merchant-data" data-detail="merchant-detail" role="img" aria-label="Spending at {{.M.Name}} per {{.Chart.Unit}}"></canvas></div>
+  <script type="application/json" id="merchant-data">{{.Chart}}</script>
+  <div class="detail" id="merchant-detail" hidden aria-live="polite"></div>
+  {{else}}<p class="muted">No payments in this period.</p>{{end}}
+</section>
+
+<div class="result-bar">
+  <p class="muted result-count">{{plural .Total "transaction"}}{{if gt .Total (len .Rows)}} · the latest {{len .Rows}} shown, <a href="{{.TxLink}}">see all</a>{{end}}</p>
+</div>
+{{if .Rows}}
+<div class="card table-card">
+<div class="table-wrap">
+<table class="tx no-select">
+  <tbody>
+  {{$prev := ""}}
+  {{range .Rows}}{{$day := dayLabel .T.OccurredAt}}
+    {{if ne $day $prev}}<tr class="day"><td colspan="7">{{$day}}</td></tr>{{end}}{{$prev = $day}}
+    {{template "txrow" .}}
+  {{end}}
+  </tbody>
+</table>
+</div>
+</div>
+{{end}}
+</div>
+{{end}}

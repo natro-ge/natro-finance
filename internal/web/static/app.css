@@ -460,6 +460,101 @@ code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block
 .chart-box { position: relative; height: 340px; }
 .chart-box.short { height: 230px; }
 .table-view { margin-top: 12px; }
+.hint { margin: 10px 0 0; }
+.card-foot { margin: 12px 0 0; }
+
+/* A chart's own period picker, in its card head. */
+.card-head.tools { align-items: center; }
+.range { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.range .dd { min-width: 176px; }
+.range-custom { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.range-custom input[type="date"] { padding: 6px 10px; }
+
+/* The transactions behind a clicked bar or slice. */
+.detail { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); animation: page-in .25s both; }
+.detail-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.detail-title { flex: 1; min-width: 180px; }
+.detail-title h3 { margin: 0; font-family: var(--font-display); font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+.detail-title small { display: block; }
+.detail .feed { max-height: 440px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+.detail-more { margin: 8px 0 0; }
+.feed-main a.quiet:hover { color: var(--blue); }
+
+/* Figures in a row inside a card. */
+.stat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px; margin: 0 0 18px; }
+.stat-strip.compact { margin: 14px 0 0; }
+.stat { min-width: 0; padding: 12px 14px; border-radius: var(--r-md); background: var(--glass); border: 1px solid var(--line); }
+.stat > span { display: block; font-size: 0.8rem; color: var(--text-2); }
+.stat strong { display: block; font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat strong.pos-value { color: var(--pos); }
+.stat small { display: block; }
+
+/* Share of the biggest, under a ranked row. */
+.share { display: block; height: 4px; margin-top: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.share span { display: block; height: 100%; border-radius: inherit; background: rgba(255, 255, 255, 0.55); }
+.rank.merchants .cat-ico { width: 34px; height: 34px; }
+.rank.merchants .cat-ico .ico { width: 17px; height: 17px; }
+.legend a.legend-more { color: var(--blue); font-size: 0.88rem; }
+.m-search { flex: 1 1 240px; }
+.m-search .search { width: 100%; }
+
+/* Income and spending: each month's gain or loss fills the card's spare
+   height (at least three rows). The list is pinned to its box so it has a
+   definite height; rows that don't fit wrap into a second, hidden column. */
+.flow-card { display: flex; flex-direction: column; }
+.month-fit { position: relative; flex: 1 1 auto; min-height: 176px; margin-top: 14px; border-top: 1px solid var(--line); }
+.month-net { position: absolute; inset: 10px 0 0; list-style: none; margin: 0; padding: 0;
+  display: flex; flex-flow: column wrap; align-content: flex-start; overflow: hidden; }
+.month-net li { width: 100%; }
+.month-net a { display: flex; align-items: center; gap: 12px; padding: 7px 6px; border-radius: var(--r-sm); color: var(--text); }
+.month-net a:hover { background: var(--glass-2); color: var(--text); }
+.mn-month { flex: 1; min-width: 0; font-weight: 500; font-size: 0.92rem; }
+.mn-month small { display: block; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.mn-net { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- Bank cards: an account number and its currencies ---------- */
+.bank-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0 0 6px; }
+.bank-cards.wide { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+.bank-card { --bc: #3a3a3c; --bc-ink: #fff; position: relative; display: flex; flex-direction: column; gap: 2px; min-height: 136px;
+  padding: 16px 18px; border-radius: 12px; color: var(--bc-ink); background: var(--bc);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 30px -14px rgba(0, 0, 0, 0.9); }
+.bc-bank { padding-right: 44px; font-family: var(--font-display); font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; }
+.bc-number { font-size: 0.95rem; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.bc-name { font-size: 0.8rem; opacity: 0.75; }
+.bc-balances { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: auto 0 0; padding: 12px 0 0; }
+.bc-balances li { display: inline-flex; align-items: baseline; gap: 7px; padding: 5px 11px; border-radius: 999px; font-size: 0.92rem;
+  background: color-mix(in srgb, var(--bc-ink) 15%, transparent); }
+.bc-ccy { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; opacity: 0.75; }
+.bc-amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+.bc-balances li.unknown { opacity: 0.65; }
+.bc-balances li.unknown .bc-amt { font-weight: 500; font-size: 0.82rem; }
+.bc-total { margin-top: 8px; font-size: 0.8rem; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.bc-sources { list-style: none; margin: 8px 0 0; padding: 0; font-size: 0.76rem; opacity: 0.8; }
+.bc-edit summary { position: absolute; top: 10px; right: 10px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  list-style: none; cursor: pointer; color: var(--bc-ink); background: color-mix(in srgb, var(--bc-ink) 15%, transparent); }
+.bc-edit summary::-webkit-details-marker { display: none; }
+.bc-edit summary:hover { background: color-mix(in srgb, var(--bc-ink) 26%, transparent); }
+.bc-edit summary .ico { width: 17px; height: 17px; }
+.bc-edit[open] summary { color: var(--bc); background: var(--bc-ink); }
+.bc-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px; border-radius: 8px;
+  color: #fff; background: rgba(0, 0, 0, 0.62); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+.swatch { flex: none; width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; background: var(--sw);
+  border: 2px solid rgba(255, 255, 255, 0.3); }
+.swatch:hover { background: var(--sw); transform: scale(1.1); }
+.swatch.on { border-color: #fff; }
+label.swatch.custom { position: relative; display: grid; place-items: center; overflow: hidden; cursor: pointer; color: #fff; background: var(--glass-3); }
+.swatch.custom .ico { width: 15px; height: 15px; }
+.swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.bc-reset { min-height: 30px; padding: 4px 12px; font-size: 0.8rem; color: #fff; }
+
+/* ---------- Merchant page ---------- */
+.stack { display: flex; flex-direction: column; gap: inherit; }
+.back-link { display: inline-flex; align-items: center; gap: 2px; }
+.back-link .ico { width: 14px; height: 14px; }
+.head-sub { margin: 8px 0 0; color: var(--text-2); font-size: 0.9rem; }
+table.tx.no-select td.sel { display: none; }
+.tiles.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
@@ -506,6 +601,9 @@ code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block
 }
 @media (max-width: 900px) {
   .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .month-fit { flex: none; min-height: 0; padding-top: 10px; }
+  .month-net { position: static; display: block; }
+  .month-net li:nth-child(n+7) { display: none; }
   .barlist.cols-2 { grid-template-columns: minmax(0, 1fr); }
   .donut-wrap { grid-template-columns: minmax(0, 1fr); justify-items: center; }
   .legend { width: 100%; }
@@ -534,8 +632,15 @@ code.wrap { white-space: pre-wrap; word-break: break-word; display: inline-block
   .chart-box { height: 270px; }
   .donut { width: 200px; height: 200px; }
   .page-head { align-items: flex-start; }
-  .page-head > form.inline { width: 100%; }
-  .page-head > form.inline .dd { flex: 1; }
+  .page-head > form.inline, .page-head > form.range { width: 100%; }
+  .page-head > form.inline .dd, .page-head > form.range .dd { flex: 1; }
+  .card-head.tools .range { width: 100%; justify-content: flex-start; }
+  .card-head.tools .range .dd { flex: 1; }
+  .range-custom { width: 100%; }
+  .range-custom input[type="date"] { flex: 1 1 120px; min-width: 0; }
+  .tiles.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat strong { font-size: 1.1rem; }
+  .bank-cards.wide { grid-template-columns: minmax(0, 1fr); }
   .filters-more { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filters.open .filters-more { display: grid; }
   .filters-toggle span { display: none; }

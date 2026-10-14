@@ -65,6 +65,20 @@
   document.addEventListener("htmx:configRequest", function (e) {
     if (e.detail.verb !== "get") return;
     const p = e.detail.parameters;
+    // A form that sets only some parameters (data-own) takes the rest from
+    // the address as it is now: another card may have changed it since this
+    // form's hidden copies were drawn.
+    const elt = e.detail.elt;
+    const own = elt && elt.dataset && elt.dataset.own;
+    if (own) {
+      const mine = own.split(" ");
+      const del = function (k) { if (typeof p.delete === "function") p.delete(k); else delete p[k]; };
+      elt.querySelectorAll('input[type="hidden"]').forEach(function (h) { del(h.name); });
+      new URLSearchParams(window.location.search).forEach(function (v, k) {
+        if (mine.indexOf(k) >= 0 || k === "flash") return;
+        if (typeof p.append === "function") p.append(k, v); else p[k] = v;
+      });
+    }
     const keys = typeof p.keys === "function" ? Array.from(p.keys()) : Object.keys(p);
     keys.forEach(function (k) {
       const v = typeof p.get === "function" ? p.get(k) : p[k];
@@ -376,8 +390,24 @@
     const count = bar.querySelector("[data-bulk-count]");
     if (count) count.textContent = n;
   }
+  // A chart's period picker: "Custom range…" shows the two dates and waits
+  // for Apply; anything else reloads the chart's card straight away.
+  function showCustom(sel, on) {
+    const box = sel.form && sel.form.querySelector(".range-custom");
+    if (!box) return;
+    box.hidden = !on;
+    box.querySelectorAll("input").forEach(function (i) { i.disabled = !on; });
+    if (on) {
+      const first = box.querySelector("input");
+      if (first) first.focus({ preventScroll: true });
+    }
+  }
   document.addEventListener("change", function (e) {
     const t = e.target;
+    if (t.matches("select[data-range]")) {
+      showCustom(t, t.value === "custom");
+      if (t.value === "custom") return;
+    }
     if (t.matches("[data-select-all]")) {
       document.querySelectorAll('input[name="ids"]').forEach(function (cb) { cb.checked = t.checked; });
     }
@@ -406,7 +436,30 @@
         if (input.value === "" && v && v !== "0.00") input.value = v;
       });
     }
+    const close = e.target.closest("[data-detail-close]");
+    if (close) {
+      const panel = close.closest(".detail");
+      if (panel) { panel.hidden = true; panel.textContent = ""; }
+    }
   });
+
+  // ----- Detail panels: the transactions behind a chart's bar or slice -----
+  function openDetail(id, query) {
+    const panel = document.getElementById(id);
+    if (!panel || !window.htmx) return;
+    window.htmx.ajax("GET", "/detail?" + query, { target: panel, swap: "innerHTML" });
+  }
+  document.addEventListener("htmx:afterSwap", function (e) {
+    const t = e.detail.target;
+    if (t && t.classList && t.classList.contains("detail")) {
+      t.hidden = false;
+      t.scrollIntoView({ block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }
+  });
+  const rangeQ = function (r) { return "from=" + r[0] + "&to=" + r[1]; };
+  const join = function () {
+    return Array.prototype.filter.call(arguments, function (s) { return s; }).join("&");
+  };
 
   // ----- Charts -----
   const fmt = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -452,165 +505,235 @@
   }
 
 
-  function data(id) {
-    const el = document.getElementById(id);
-    return el ? JSON.parse(el.textContent) : null;
+  // Every chart is a canvas naming its drawer (data-chart), its JSON
+  // (data-source) and the panel its clicks fill (data-detail).
+  function clickable(el, pick) {
+    return {
+      onClick: function (evt, els, chart) {
+        const q = pick(chart, evt);
+        if (q != null && el.dataset.detail) openDetail(el.dataset.detail, q);
+      },
+      onHover: function (evt, els) {
+        const t = evt.native && evt.native.target;
+        if (t) t.style.cursor = els.length ? "pointer" : "default";
+      },
+    };
   }
 
-  function make(id, config) {
-    const el = document.getElementById(id);
-    if (charts[id]) {
-      if (charts[id].canvas === el) return;
-      charts[id].destroy();
-      delete charts[id];
-    }
-    if (!el || !window.Chart) return;
-    charts[id] = new window.Chart(el, config);
+  // hit is the bar or slice under the pointer, else the column under it.
+  function hit(chart, evt) {
+    const exact = chart.getElementsAtEventForMode(evt, "nearest", { intersect: true }, false);
+    if (exact.length) return { index: exact[0].index, dataset: exact[0].datasetIndex, exact: true };
+    const col = chart.getElementsAtEventForMode(evt, "index", { intersect: false }, false);
+    return col.length ? { index: col[0].index, dataset: -1, exact: false } : null;
   }
 
   const gelAxis = { border: { display: false }, grid: { color: C.grid }, ticks: { color: C.muted, callback: axisGel } };
   const catAxis = { grid: { display: false }, border: { color: C.axis }, ticks: { color: C.muted, maxRotation: 0 } };
-
-  function drawTrends() {
-    const d = data("trend-data");
-    if (!d) return;
-    make("trend-chart", {
-      type: "bar",
-      data: {
-        labels: d.labels,
-        datasets: d.series.map(function (s) {
-          const color = s.color || (s.label === "Other" ? C.neutral : "#8e8e93");
-          return { label: s.label, data: s.values, backgroundColor: color, hoverBackgroundColor: color, borderColor: C.gap,
-            borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false, maxBarThickness: 26, stack: "spend" };
-        }),
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: Object.assign({ stacked: true }, catAxis), y: Object.assign({ stacked: true, beginAtZero: true }, gelAxis) },
-        plugins: {
-          legend: { position: "bottom" },
-          tooltip: {
-            filter: function (item) { return item.raw > 0; },
-            itemSort: function (a, b) { return b.raw - a.raw; },
-            callbacks: {
-              label: function (ctx) { return " " + ctx.dataset.label + ": " + gel(ctx.raw); },
-              footer: function (items) { return "Total: " + gel(items.reduce(function (s, i) { return s + i.raw; }, 0)); },
-            },
-          },
-        },
-      },
-    });
-  }
-
-  function drawNetWorth() {
-    const d = data("networth-data");
-    if (!d) return;
-    make("networth-chart", {
-      type: "line",
-      data: {
-        labels: d.labels,
-        datasets: [{
-          label: "Net worth", data: d.values, borderColor: C.white, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
-          pointHoverBackgroundColor: C.white, pointHoverBorderColor: C.blue, tension: 0, fill: true,
-          backgroundColor: "rgba(255,255,255,0.07)",
-        }],
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: Object.assign({}, catAxis, { ticks: { color: C.muted, maxTicksLimit: 8, maxRotation: 0 } }), y: gelAxis },
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (ctx) { return " " + gel(ctx.raw); } } } },
-      },
-    });
-  }
+  const base = { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false } };
 
   function roundBars(label, values, color) {
     return { label: label, data: values, backgroundColor: color, hoverBackgroundColor: color, borderRadius: 6,
       borderSkipped: "bottom", maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.85 };
   }
 
-  function drawYoY() {
-    const d = data("yoy-data");
-    if (!d) return;
-    make("yoy-chart", {
-      type: "bar",
-      data: { labels: d.labels, datasets: [roundBars(d.names[0], d.last, C.lastYear), roundBars(d.names[1], d.this, C.blue)] },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: catAxis, y: Object.assign({ beginAtZero: true }, gelAxis) },
-        plugins: {
-          legend: { position: "bottom" },
-          tooltip: {
-            callbacks: {
-              label: function (ctx) { return " " + ctx.dataset.label + ": " + (ctx.raw == null ? "no data" : gel(ctx.raw)); },
-              footer: function (items) {
-                const a = items.find(function (i) { return i.datasetIndex === 0; });
-                const b = items.find(function (i) { return i.datasetIndex === 1; });
-                if (!a || !b || a.raw == null) return "";
-                const diff = b.raw - a.raw;
-                return (diff >= 0 ? "+" : "−") + gel(Math.abs(diff)) + " vs a year earlier";
+  const drawers = {
+    // Monthly spending, stacked by category. A click on a segment opens that
+    // category's month; elsewhere in the column, the whole month.
+    stack: function (d, el) {
+      return {
+        type: "bar",
+        data: {
+          labels: d.labels,
+          datasets: d.series.map(function (s) {
+            const color = s.color || (s.label === "Other" ? C.neutral : "#8e8e93");
+            return { label: s.label, data: s.values, backgroundColor: color, hoverBackgroundColor: color, borderColor: C.gap,
+              borderWidth: { top: 2, bottom: 0, left: 0, right: 0 }, borderSkipped: false, maxBarThickness: 26, stack: "spend" };
+          }),
+        },
+        options: Object.assign({}, base, {
+          scales: { x: Object.assign({ stacked: true }, catAxis), y: Object.assign({ stacked: true, beginAtZero: true }, gelAxis) },
+          plugins: {
+            legend: { position: "bottom" },
+            tooltip: {
+              filter: function (item) { return item.raw > 0; },
+              itemSort: function (a, b) { return b.raw - a.raw; },
+              callbacks: {
+                label: function (ctx) { return " " + ctx.dataset.label + ": " + gel(ctx.raw); },
+                footer: function (items) { return "Total: " + gel(items.reduce(function (s, i) { return s + i.raw; }, 0)); },
               },
             },
           },
-        },
-      },
-    });
-  }
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          if (!h) return null;
+          const s = h.exact ? d.series[h.dataset] : null;
+          return join(rangeQ(d.ranges[h.index]), d.query, s && s.query);
+        })),
+      };
+    },
 
-  function drawFlow() {
-    const d = data("flow-data");
-    if (!d) return;
-    make("flow-chart", {
-      type: "bar",
-      data: { labels: d.labels, datasets: [roundBars("Income", d.income, C.pos), roundBars("Spending", d.spending, C.blue)] },
-      options: {
-        responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-        scales: { x: catAxis, y: Object.assign({ beginAtZero: true }, gelAxis, { ticks: { color: C.muted, callback: axisGel, maxTicksLimit: 5 } }) },
-        plugins: {
-          legend: { position: "bottom" },
-          tooltip: {
-            callbacks: {
-              label: function (ctx) { return " " + ctx.dataset.label + ": " + gel(ctx.raw); },
-              footer: function (items) {
-                if (items.length < 2) return "";
-                const net = items[0].raw - items[1].raw;
-                return "Net: " + (net >= 0 ? "+" : "−") + gel(Math.abs(net));
+    // One series of bars (spending per day, week or month) and its average.
+    bars: function (d, el) {
+      const dense = d.values.length > 60;
+      const sets = [Object.assign(roundBars("Spent", d.values, C.blue),
+        { borderRadius: dense ? 2 : 5, maxBarThickness: 28, categoryPercentage: dense ? 1 : 0.8, barPercentage: dense ? 0.8 : 0.85 })];
+      if (d.avg > 0) {
+        sets.push({ type: "line", label: "Average", data: d.values.map(function () { return d.avg; }), borderColor: C.lastYear,
+          borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 0, fill: false });
+      }
+      return {
+        type: "bar",
+        data: { labels: d.labels, datasets: sets },
+        options: Object.assign({}, base, {
+          scales: {
+            x: Object.assign({}, catAxis, { ticks: { color: C.muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } }),
+            y: Object.assign({ beginAtZero: true }, gelAxis, { ticks: { color: C.muted, callback: axisGel, maxTicksLimit: 6 } }),
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              filter: function (item) { return item.datasetIndex === 0; },
+              callbacks: {
+                title: function (items) { return items.length ? d.titles[items[0].dataIndex] : ""; },
+                label: function (ctx) { return " " + gel(ctx.raw); },
+                footer: function () { return d.avg > 0 ? "Average " + gel(d.avg) : ""; },
               },
             },
           },
-        },
-      },
-    });
-  }
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          return h ? join(rangeQ(d.ranges[h.index]), d.query) : null;
+        })),
+      };
+    },
 
-  function drawDonut() {
-    const d = data("donut-data");
-    if (!d) return;
-    const total = d.values.reduce(function (s, v) { return s + v; }, 0);
-    make("donut-chart", {
-      type: "doughnut",
-      data: {
-        labels: d.labels,
-        datasets: [{ data: d.values, backgroundColor: d.colors.map(function (c) { return c || C.neutral; }),
-          borderWidth: 0, spacing: 3, hoverOffset: 6, borderRadius: 5 }],
-      },
-      options: {
-        responsive: true, maintainAspectRatio: false, cutout: "74%", layout: { padding: 6 },
-        plugins: {
-          legend: { display: false },
-          tooltip: { callbacks: { label: function (ctx) {
-            return " " + gel(ctx.raw) + (total ? " · " + Math.round(ctx.raw * 100 / total) + "%" : "");
-          } } },
+    // Net worth: a click opens the transactions of that day.
+    line: function (d, el) {
+      return {
+        type: "line",
+        data: {
+          labels: d.labels,
+          datasets: [{
+            label: "Net worth", data: d.values, borderColor: C.white, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+            pointHoverBackgroundColor: C.white, pointHoverBorderColor: C.blue, tension: 0, fill: true,
+            backgroundColor: "rgba(255,255,255,0.07)",
+          }],
         },
-      },
-    });
-  }
+        options: Object.assign({}, base, {
+          scales: { x: Object.assign({}, catAxis, { ticks: { color: C.muted, maxTicksLimit: 8, maxRotation: 0 } }), y: gelAxis },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: function (ctx) { return " " + gel(ctx.raw); } } } },
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          return h ? rangeQ([d.days[h.index], d.days[h.index]]) : null;
+        })),
+      };
+    },
+
+    // This year's months against last year's.
+    yoy: function (d, el) {
+      return {
+        type: "bar",
+        data: { labels: d.labels, datasets: [roundBars(d.names[0], d.last, C.lastYear), roundBars(d.names[1], d.this, C.blue)] },
+        options: Object.assign({}, base, {
+          scales: { x: catAxis, y: Object.assign({ beginAtZero: true }, gelAxis) },
+          plugins: {
+            legend: { position: "bottom" },
+            tooltip: {
+              callbacks: {
+                label: function (ctx) { return " " + ctx.dataset.label + ": " + (ctx.raw == null ? "no data" : gel(ctx.raw)); },
+                footer: function (items) {
+                  const a = items.find(function (i) { return i.datasetIndex === 0; });
+                  const b = items.find(function (i) { return i.datasetIndex === 1; });
+                  if (!a || !b || a.raw == null) return "";
+                  const diff = b.raw - a.raw;
+                  return (diff >= 0 ? "+" : "−") + gel(Math.abs(diff)) + " vs a year earlier";
+                },
+              },
+            },
+          },
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          if (!h) return null;
+          const r = h.exact && h.dataset === 0 ? d.rangesLast : d.rangesThis;
+          return join(rangeQ(r[h.index]), d.query);
+        })),
+      };
+    },
+
+    // Income and spending per month (or day): a click opens one or the other.
+    flow: function (d, el) {
+      return {
+        type: "bar",
+        data: { labels: d.labels, datasets: [roundBars("Income", d.income, C.pos), roundBars("Spending", d.spending, C.blue)] },
+        options: Object.assign({}, base, {
+          scales: {
+            x: Object.assign({}, catAxis, { ticks: { color: C.muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 12 } }),
+            y: Object.assign({ beginAtZero: true }, gelAxis, { ticks: { color: C.muted, callback: axisGel, maxTicksLimit: 5 } }),
+          },
+          plugins: {
+            legend: { position: "bottom" },
+            tooltip: {
+              callbacks: {
+                label: function (ctx) { return " " + ctx.dataset.label + ": " + gel(ctx.raw); },
+                footer: function (items) {
+                  if (items.length < 2) return "";
+                  const net = items[0].raw - items[1].raw;
+                  return "Net: " + (net >= 0 ? "+" : "−") + gel(Math.abs(net));
+                },
+              },
+            },
+          },
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          if (!h) return null;
+          return join(rangeQ(d.ranges[h.index]), h.exact && h.dataset === 0 ? "kind=income" : "kind=spending");
+        })),
+      };
+    },
+
+    // Spending by category: a click on a slice opens that category.
+    donut: function (d, el) {
+      const total = d.values.reduce(function (s, v) { return s + v; }, 0);
+      return {
+        type: "doughnut",
+        data: {
+          labels: d.labels,
+          datasets: [{ data: d.values, backgroundColor: d.colors.map(function (c) { return c || C.neutral; }),
+            borderWidth: 0, spacing: 3, hoverOffset: 6, borderRadius: 5 }],
+        },
+        options: Object.assign({ responsive: true, maintainAspectRatio: false, cutout: "74%", layout: { padding: 6 },
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: function (ctx) {
+              return " " + gel(ctx.raw) + (total ? " · " + Math.round(ctx.raw * 100 / total) + "%" : "");
+            } } },
+          },
+        }, clickable(el, function (chart, evt) {
+          const h = hit(chart, evt);
+          return h && h.exact ? join(d.range, d.queries[h.index], "kind=spending") : null;
+        })),
+      };
+    },
+  };
 
   function drawAll() {
     setDefaults();
+    if (!window.Chart) return;
     Object.keys(charts).forEach(function (id) {
       if (!charts[id].canvas.isConnected) { charts[id].destroy(); delete charts[id]; }
     });
-    drawTrends(); drawNetWorth(); drawYoY(); drawFlow(); drawDonut();
+    document.querySelectorAll("canvas[data-chart]").forEach(function (el) {
+      const draw = drawers[el.dataset.chart];
+      const src = document.getElementById(el.dataset.source);
+      if (!draw || !src || !el.id) return;
+      const old = charts[el.id];
+      if (old) {
+        if (old.canvas === el) return;
+        old.destroy();
+      }
+      charts[el.id] = new window.Chart(el, draw(JSON.parse(src.textContent), el));
+    });
   }
 
   // ----- Start-up and after each page swap -----

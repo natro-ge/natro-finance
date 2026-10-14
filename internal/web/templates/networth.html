@@ -4,15 +4,6 @@
     <p class="eyebrow">Money</p>
     <h1>Net worth</h1>
   </div>
-  <form class="inline" method="get" action="/networth">
-    <select name="range" aria-label="Period" data-autosubmit>
-      <option value="3m" {{if eq .Range "3m"}}selected{{end}}>3 months</option>
-      <option value="6m" {{if eq .Range "6m"}}selected{{end}}>6 months</option>
-      <option value="12m" {{if eq .Range "12m"}}selected{{end}}>12 months</option>
-      <option value="all" {{if eq .Range "all"}}selected{{end}}>Everything</option>
-    </select>
-    <noscript><button type="submit">Show</button></noscript>
-  </form>
 </div>
 
 {{if not .S.HasData}}
@@ -49,11 +40,13 @@
 
 {{with .S.NoRate}}<p class="notice">{{icon "alert"}}<span>No NBG rate stored yet for {{range $i, $c := .}}{{if $i}}, {{end}}{{$c}}{{end}}, so those balances count as 0 ₾ for now. Rates are fetched daily while the server runs; <a href="/settings">fetch them now</a>.</span></p>{{end}}
 
-<section class="card">
-  <div class="card-head"><h2>Over time</h2><small class="muted">GEL at NBG rates · end of each day</small></div>
+<section class="card" id="nw-chart">
+  <div class="card-head tools"><h2>Over time</h2>{{template "range" .Ctl}}</div>
   {{if gt (len .Chart.Values) 1}}
-  <div class="chart-box"><canvas id="networth-chart" aria-label="Net worth over time" role="img"></canvas></div>
+  <div class="chart-box"><canvas id="networth-chart" data-chart="line" data-source="networth-data" data-detail="nw-detail" aria-label="Net worth over time" role="img"></canvas></div>
   <script type="application/json" id="networth-data">{{.Chart}}</script>
+  <p class="muted small hint">GEL at NBG rates, at the end of each day. Click a day to see what moved it.</p>
+  <div class="detail" id="nw-detail" hidden aria-live="polite"></div>
   <details class="table-view">
     <summary>Show as table</summary>
     <div class="table-wrap">
@@ -69,18 +62,8 @@
 
 <section class="card">
   <div class="card-head"><h2>Bank accounts</h2><small class="muted">latest balance the bank stated, plus newer captures</small></div>
-  {{if .S.Accounts}}
-  <ul class="rows">
-    {{range .S.Accounts}}
-    <li>
-      <span class="row-ico">{{icon "landmark"}}</span>
-      <span class="row-main">{{.Label}}<small>{{dateLong .AnchorAt}} · {{.SourceLabel}}{{if .After}} + {{plural .After "newer capture"}}{{end}}</small></span>
-      <span class="row-val">{{money .Balance .Currency}}{{if ne .Currency "GEL"}}<small>{{if .HasRate}}≈ {{gel .GEL}}{{else}}no rate{{end}}</small>{{end}}</span>
-    </li>
-    {{end}}
-  </ul>
-  {{end}}
-  {{with .S.Unknown}}<p class="muted small">No balance known yet for {{range $i, $a := .}}{{if $i}}, {{end}}{{$a.Label}}{{end}}: it appears after a statement with a balance is imported.</p>{{end}}
+  {{with .Cards}}<div class="bank-cards wide">{{range .}}{{template "bankcard" .}}{{end}}</div>{{end}}
+  {{with .S.Unknown}}<p class="muted small">A currency shows “no balance yet” until a statement with its balance is imported.</p>{{end}}
   <p class="muted small">Statements give the booked balance. SMS give the available balance, with card holds already taken off. TBC SMS state a balance; BoG SMS don't, so BoG balances run from the last statement plus the payments captured since.</p>
 </section>
 

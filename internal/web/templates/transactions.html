@@ -11,7 +11,7 @@
   <a class="chip" href="/transactions">{{icon "x"}}Clear</a>
 </nav>
 
-{{$adv := or .F.From .F.To .F.AccountID .F.CategoryID .F.Type .F.Status .F.Internal}}
+{{$adv := or .F.From .F.To .F.AccountID .F.CategoryID .F.Type .F.Status .F.Internal .F.Kind}}
 <form class="filters card{{if $adv}} open{{end}}" method="get" action="/transactions">
   <div class="filters-main">
     <label class="search">{{icon "search"}}<input type="search" name="q" value="{{.F.Query}}" placeholder="Search merchant, description, note…" aria-label="Search"></label>
@@ -53,8 +53,16 @@
         <option value="yes" {{if eq .F.Internal "yes"}}selected{{end}}>Only these</option>
       </select>
     </label>
+    <label>Counts as
+      <select name="kind">
+        <option value="">Anything</option>
+        <option value="spending" {{if eq .F.Kind "spending"}}selected{{end}}>Spending</option>
+        <option value="income" {{if eq .F.Kind "income"}}selected{{end}}>Income</option>
+      </select>
+    </label>
   </div>
   {{if .F.MerchantID}}<input type="hidden" name="merchant" value="{{.F.MerchantID}}">{{end}}
+  {{with .Cats}}<input type="hidden" name="cats" value="{{.}}">{{end}}
 </form>
 
 <form id="bulk" class="bulkbar card" hx-post="/transactions/bulk" hidden>
