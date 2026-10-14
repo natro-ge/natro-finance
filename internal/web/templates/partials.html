@@ -97,7 +97,8 @@
 {{define "txedit"}}{{$cats := .Categories}}{{with .T}}
 <tr id="tx-{{.ID}}" class="editing">
   <td colspan="7">
-    <form class="edit" hx-post="/transactions/{{.ID}}" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">
+    {{/* Links in the form (to the merchant's page) are page navigations: they must not inherit the row swap. */}}
+    <form class="edit" hx-post="/transactions/{{.ID}}" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" hx-disinherit="hx-target hx-swap">
       <div class="edit-head">
         {{catIcon .CategoryIcon}}
         <div>

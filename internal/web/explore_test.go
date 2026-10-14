@@ -85,6 +85,16 @@ func TestMerchantPage(t *testing.T) {
 	if rec := do(t, h, "GET", "/merchants/99999", nil, ""); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown merchant = %d", rec.Code)
 	}
+
+	// The edit row links to the merchant's page. htmx children inherit hx-target
+	// and hx-swap, so without hx-disinherit on the form the whole page would be
+	// swapped into the table row.
+	var tx int64
+	db.QueryRow(`SELECT id FROM transactions WHERE merchant_id = ? LIMIT 1`, id).Scan(&tx)
+	edit := do(t, h, "GET", "/transactions/"+store.Itoa(tx)+"/edit", nil, "").Body.String()
+	if !strings.Contains(edit, `href="/merchants/`+store.Itoa(id)+`"`) || !strings.Contains(edit, `hx-disinherit="hx-target hx-swap"`) {
+		t.Errorf("edit row: merchant link or hx-disinherit missing:\n%s", edit)
+	}
 }
 
 func TestAccountColor(t *testing.T) {
