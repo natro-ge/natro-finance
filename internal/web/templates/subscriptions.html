@@ -1,6 +1,6 @@
 {{define "subname"}}<a href="/transactions?{{if .MerchantID.Valid}}merchant={{.MerchantID.Int64}}{{else}}q={{.Name}}{{end}}">{{.Name}}</a>{{if .CategoryName}}<small class="muted desc">{{.CategoryIcon}} {{.CategoryName}}</small>{{end}}{{end}}
 
-{{define "subamount"}}{{money .Amount .Currency}}{{if ne .Currency "GEL"}}{{if .AmountGEL}}<small class="muted">≈ {{gel .AmountGEL}}</small>{{end}}{{end}}{{end}}
+{{define "subamount"}}{{if .AmountVaries}}<span class="muted">about</span> {{end}}{{money .Amount .Currency}}{{if ne .Currency "GEL"}}{{if .AmountGEL}}<small class="muted">≈ {{gel .AmountGEL}}</small>{{end}}{{end}}{{end}}
 
 {{define "content"}}
 <div class="page-head">
@@ -55,7 +55,7 @@
     </tbody>
   </table>
   </div>
-  <p class="muted small">Payments to the same payee, for about the same amount, at a regular interval. Confirmed ones get a Telegram reminder two days before each charge.</p>
+  <p class="muted small">Payments to the same payee, for about the same amount, at a regular interval, and payees you pay once or twice every month for at least three months (“about”: the amount changes). Confirmed ones get a Telegram reminder two days before each charge.</p>
 </section>
 {{end}}
 

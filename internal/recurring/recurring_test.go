@@ -222,3 +222,73 @@ func TestPriceChangeKeepsConfirmation(t *testing.T) {
 		t.Errorf("spotify = %+v", r)
 	}
 }
+
+func TestMonthlyBills(t *testing.T) {
+	ctx := context.Background()
+	l := newLedger(t)
+	// Electricity: monthly, a different amount each time.
+	for i, d := range []string{"2026-07-15", "2026-08-14", "2026-09-16", "2026-10-15"} {
+		l.pay(d, "TELASI", []int64{4500, 6200, 3800, 5100}[i], 0)
+	}
+	// Phone top-ups once or twice a month.
+	for _, d := range []string{"2026-08-02", "2026-08-20", "2026-09-05", "2026-10-01", "2026-10-12"} {
+		l.pay(d, "MAGTI", 1000, 0)
+	}
+	// Groceries several times a month, a bill that stopped, and one that's
+	// only been paid for two months.
+	for _, d := range []string{"2026-08-01", "2026-08-08", "2026-08-15", "2026-09-01", "2026-09-09", "2026-09-20", "2026-10-02", "2026-10-09", "2026-10-11"} {
+		l.pay(d, "NIKORA", 3000, 0)
+	}
+	for _, d := range []string{"2026-04-03", "2026-05-04", "2026-06-02"} {
+		l.pay(d, "OLD GYM", 9000, 0)
+	}
+	for _, d := range []string{"2026-09-03", "2026-10-03"} {
+		l.pay(d, "NEW CLUB", 2000+1, 0)
+	}
+	l.pay("2026-08-25", "NEW CLUB", 9900, 0)
+	// A fixed price paid late after declined attempts: monthly, irregular days.
+	for _, d := range []string{"2026-07-26", "2026-08-27", "2026-09-10", "2026-10-10"} {
+		l.pay(d, "SPOTIFY", 800, 299)
+	}
+
+	fs, err := Find(ctx, l.db, day("2026-10-16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byName(fs)
+	if f := got["TELASI"]; !f.Varies || f.Period != "monthly" || f.Amount != 5100 || f.Charges != 4 || f.Next.Format(store.DateLayout) != "2026-11-15" {
+		t.Errorf("electricity = %+v", f)
+	}
+	if f := got["MAGTI"]; !f.Varies || f.Amount != 2000 || f.Charges != 5 {
+		t.Errorf("top-ups = %+v", f)
+	}
+	for _, name := range []string{"NIKORA", "OLD GYM"} {
+		if _, ok := got[name]; ok {
+			t.Errorf("%s suggested", name)
+		}
+	}
+	if f := got["SPOTIFY"]; f.Varies || f.Period != "monthly" || f.Amount != 299 || f.Currency != "USD" || f.Charges != 4 {
+		t.Errorf("late fixed price = %+v", f)
+	}
+	if f, ok := got["NEW CLUB"]; ok && f.Varies {
+		t.Errorf("new club as a varying bill: %+v", f)
+	}
+
+	// Stored once, followed as the amount moves, and a dismissal sticks.
+	res, err := Detect(ctx, l.db, day("2026-10-16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	l.db.QueryRow(`SELECT id FROM recurring WHERE name = 'TELASI' AND amount_varies = 1`).Scan(&id)
+	if id == 0 || len(res.New) != len(fs) {
+		t.Fatalf("detect = %+v", res)
+	}
+	store.SetRecurringStatus(ctx, l.db, id, store.RecurringDismissed)
+	l.pay("2026-11-14", "TELASI", 9000, 0)
+	res, _ = Detect(ctx, l.db, day("2026-11-16"))
+	r, _ := store.GetRecurring(ctx, l.db, id)
+	if len(res.New) != 0 || r.Status != store.RecurringDismissed || r.Charges != 5 || r.Amount != 5100 {
+		t.Errorf("after a bigger bill: %+v, %+v", res, r)
+	}
+}

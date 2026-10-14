@@ -29,6 +29,9 @@ func (c *Core) subName(r store.Recurring) string {
 
 func subAmount(r store.Recurring) string {
 	s := money.FormatCurrency(r.Amount, r.Currency)
+	if r.AmountVaries {
+		s = "about " + s
+	}
 	if r.Currency != "GEL" && r.AmountGEL > 0 {
 		s += " ≈ " + money.FormatCurrency(r.AmountGEL, "GEL")
 	}

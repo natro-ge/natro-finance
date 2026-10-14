@@ -79,6 +79,7 @@ type Found struct {
 	First      time.Time
 	Last       time.Time
 	Next       time.Time
+	Varies     bool // a monthly bill whose amount changes
 }
 
 // Find returns the recurring charges in the ledger as of now.
@@ -95,7 +96,13 @@ func Find(ctx context.Context, q store.Querier, now time.Time) ([]Found, error) 
 				fs = append(fs, f)
 			}
 		}
-		out = append(out, dropOldPrices(fs)...)
+		fs = dropOldPrices(fs)
+		if len(fs) == 0 {
+			if f, ok := detectMonthlyBill(g, now); ok {
+				fs = append(fs, f)
+			}
+		}
+		out = append(out, fs...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key+out[i].Currency < out[j].Key+out[j].Currency })
 	return out, nil
@@ -129,7 +136,7 @@ func loadGroups(ctx context.Context, q store.Querier, now time.Time) ([]*group, 
 		LEFT JOIN merchants m ON m.id = t.merchant_id
 		LEFT JOIN categories c ON c.id = t.category_id
 		WHERE t.status IN ('pending', 'confirmed') AND t.is_internal_transfer = 0 AND t.amount_minor < 0
-		  AND t.type NOT IN ('atm_withdrawal', 'fx_exchange')
+		  AND t.type NOT IN ('atm_withdrawal', 'fx_exchange', 'fee')
 		  AND (c.kind IS NULL OR c.kind = 'expense')
 		  AND t.occurred_at >= ?
 		ORDER BY t.occurred_at, t.id`, store.FormatTime(now.AddDate(0, 0, -lookback)))
@@ -275,6 +282,76 @@ func detect(g *group, all []charge, now time.Time) (Found, bool) {
 	return Found{}, false
 }
 
+// Monthly bills with a changing amount: one or two charges in each of at
+// least three consecutive calendar months, the last of them this month or
+// the one before, with most monthly totals within ±50% of their median.
+const (
+	billMonths    = 3
+	billPerMonth  = 2
+	billTolerance = 0.5
+)
+
+func detectMonthlyBill(g *group, now time.Time) (Found, bool) {
+	if len(g.charges) < billMonths {
+		return Found{}, false
+	}
+	byMonth := map[time.Time][]charge{}
+	for _, c := range g.charges {
+		m := store.MonthStart(c.date)
+		byMonth[m] = append(byMonth[m], c)
+	}
+	last := store.MonthStart(g.charges[len(g.charges)-1].date)
+	if last.Before(store.MonthStart(now).AddDate(0, -1, 0)) {
+		return Found{}, false // stopped
+	}
+	var run []charge
+	var totals, gels []int64
+	months := 0
+	for m := last; ; m = m.AddDate(0, -1, 0) {
+		cs := byMonth[m]
+		if len(cs) == 0 || len(cs) > billPerMonth {
+			break
+		}
+		var total, gel int64
+		for _, c := range cs {
+			total += c.amount
+			gel += c.gel
+		}
+		run = append(append([]charge(nil), cs...), run...)
+		totals = append(totals, total)
+		if gel > 0 {
+			gels = append(gels, gel)
+		}
+		months++
+	}
+	if months < billMonths {
+		return Found{}, false
+	}
+	// An odd month (a winter heating bill) is fine; most must be alike.
+	med := median(totals)
+	alike, varies := 0, false
+	for _, t := range totals {
+		if near(t, med, billTolerance) {
+			alike++
+		}
+		// Same price every month, just on irregular days (late after declined attempts).
+		varies = varies || !near(t, med, tolerance)
+	}
+	if alike < billMonths || 3*alike < 2*months {
+		return Found{}, false
+	}
+	lastCharge := run[len(run)-1]
+	f := Found{Key: g.key, Name: g.name, MerchantID: g.merchantID, CategoryID: lastCharge.category, Currency: g.currency,
+		Amount: med, Period: "monthly", Charges: len(run), First: run[0].date, Last: lastCharge.date,
+		Next: lastCharge.date.AddDate(0, 1, 0), Varies: varies}
+	if g.currency == "GEL" {
+		f.AmountGEL = med
+	} else if len(gels) > 0 {
+		f.AmountGEL = median(gels)
+	}
+	return f, true
+}
+
 func median(v []int64) int64 {
 	s := append([]int64(nil), v...)
 	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
@@ -306,12 +383,12 @@ func Detect(ctx context.Context, db *store.DB, now time.Time) (Result, error) {
 		for _, f := range found {
 			id := match(existing, f, seen)
 			args := []any{f.Name, f.MerchantID, f.CategoryID, f.Amount, f.AmountGEL, f.Period, f.Charges,
-				f.First.Format(store.DateLayout), f.Last.Format(store.DateLayout), f.Next.Format(store.DateLayout)}
+				f.First.Format(store.DateLayout), f.Last.Format(store.DateLayout), f.Next.Format(store.DateLayout), f.Varies}
 			if id != 0 {
 				seen[id] = true
 				if _, err := tx.ExecContext(ctx, `UPDATE recurring SET name = ?, merchant_id = ?, category_id = ?,
 					typical_amount_minor = ?, typical_gel_minor = ?, period = ?, charges = ?, first_seen = ?, last_seen = ?,
-					next_expected = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
+					next_expected = ?, amount_varies = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
 					append(args, id)...); err != nil {
 					return err
 				}
@@ -319,8 +396,8 @@ func Detect(ctx context.Context, db *store.DB, now time.Time) (Result, error) {
 				continue
 			}
 			r, err := tx.ExecContext(ctx, `INSERT INTO recurring (name, merchant_id, category_id, typical_amount_minor,
-				typical_gel_minor, period, charges, first_seen, last_seen, next_expected, match_key, currency)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(args, f.Key, f.Currency)...)
+				typical_gel_minor, period, charges, first_seen, last_seen, next_expected, amount_varies, match_key, currency)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(args, f.Key, f.Currency)...)
 			if err != nil {
 				return err
 			}
@@ -353,6 +430,9 @@ func match(existing []store.Recurring, f Found, taken map[int64]bool) int64 {
 	for _, e := range existing {
 		if taken[e.ID] || e.MatchKey != f.Key || e.Currency != f.Currency {
 			continue
+		}
+		if (f.Varies || e.AmountVaries) && e.Period == f.Period {
+			return e.ID // a bill's amount moves; the payee and rhythm identify it
 		}
 		if d := float64(e.Amount - f.Amount); d <= tolerance*float64(f.Amount) && -d <= tolerance*float64(f.Amount) {
 			return e.ID

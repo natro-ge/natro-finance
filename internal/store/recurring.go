@@ -19,6 +19,7 @@ type Recurring struct {
 	Amount       int64 // typical charge, positive, in Currency
 	Currency     string
 	AmountGEL    int64  // typical charge in GEL
+	AmountVaries bool   // a bill whose amount changes; Amount is the typical month
 	Period       string // weekly, monthly, quarterly, yearly
 	Charges      int
 	FirstSeen    string // YYYY-MM-DD
@@ -61,12 +62,12 @@ func (r Recurring) DaysUntil(now time.Time) int {
 
 const recurringColumns = `r.id, r.match_key, r.name, r.merchant_id, r.category_id, COALESCE(c.name, ''), COALESCE(c.icon, ''),
 	r.typical_amount_minor, r.currency, r.typical_gel_minor, r.period, r.charges, r.first_seen, r.last_seen,
-	r.next_expected, r.status`
+	r.next_expected, r.status, r.amount_varies`
 
 func scanRecurring(s interface{ Scan(...any) error }) (Recurring, error) {
 	var r Recurring
 	err := s.Scan(&r.ID, &r.MatchKey, &r.Name, &r.MerchantID, &r.CategoryID, &r.CategoryName, &r.CategoryIcon,
-		&r.Amount, &r.Currency, &r.AmountGEL, &r.Period, &r.Charges, &r.FirstSeen, &r.LastSeen, &r.NextExpected, &r.Status)
+		&r.Amount, &r.Currency, &r.AmountGEL, &r.Period, &r.Charges, &r.FirstSeen, &r.LastSeen, &r.NextExpected, &r.Status, &r.AmountVaries)
 	return r, err
 }
 
