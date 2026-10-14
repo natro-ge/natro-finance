@@ -39,6 +39,20 @@ type overviewData struct {
 	BudgetMore       int
 	HasData          bool
 	MonthFrom        string
+	Donut            donutData // this month's spending by category
+	Flow             flowData  // income and spending, last six months
+}
+
+type donutData struct {
+	Labels []string  `json:"labels"`
+	Values []float64 `json:"values"`
+	Colors []string  `json:"colors"`
+}
+
+type flowData struct {
+	Labels   []string  `json:"labels"`
+	Income   []float64 `json:"income"`
+	Spending []float64 `json:"spending"`
 }
 
 type catRow struct {
@@ -97,14 +111,37 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for _, c := range prevCats {
 		prevBy[c.CategoryID] = c.Amount
 	}
+	var rest int64
 	for i, c := range cats {
-		if i == 8 {
-			break
+		if i >= 8 {
+			rest += c.Amount
+			continue
 		}
 		d.Categories = append(d.Categories, catRow{c, prevBy[c.CategoryID]})
 		if c.Amount > d.MaxCategory {
 			d.MaxCategory = c.Amount
 		}
+		d.Donut.Labels = append(d.Donut.Labels, c.Name)
+		d.Donut.Values = append(d.Donut.Values, float64(c.Amount)/100)
+		d.Donut.Colors = append(d.Donut.Colors, categoryColor(c.Icon))
+	}
+	if rest > 0 {
+		d.Donut.Labels = append(d.Donut.Labels, "Other")
+		d.Donut.Values = append(d.Donut.Values, float64(rest)/100)
+		d.Donut.Colors = append(d.Donut.Colors, "")
+	}
+	for i := 5; i >= 0; i-- {
+		ms := thisStart.AddDate(0, -i, 0)
+		t := d.This
+		if i > 0 {
+			if t, err = store.PeriodTotals(ctx, s.DB, ms, ms.AddDate(0, 1, 0)); err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
+		d.Flow.Labels = append(d.Flow.Labels, ms.Format("Jan"))
+		d.Flow.Income = append(d.Flow.Income, float64(t.Income)/100)
+		d.Flow.Spending = append(d.Flow.Spending, float64(t.Spending)/100)
 	}
 	if d.Latest, _, err = store.ListTransactions(ctx, s.DB, store.TxFilter{Limit: 10}); err != nil {
 		s.fail(w, err)
@@ -390,7 +427,7 @@ type chartData struct {
 
 type chartSeries struct {
 	Label  string    `json:"label"`
-	Slot   int       `json:"slot"` // 1..7 categorical slot, 0 = "Other", -1 = uncategorized (both neutral)
+	Color  string    `json:"color"` // the category's colour; "" = neutral ("Other", uncategorized)
 	Values []float64 `json:"values"`
 }
 
@@ -424,7 +461,7 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	d := trendsData{Months: months, CategoryID: catID, Series: ms, Categories: cats}
 	for _, c := range cats {
 		if c.ID == catID {
-			d.Category = c.Icon + " " + c.Name
+			d.Category = c.Name
 		}
 	}
 	for _, m := range ms.Months {
@@ -434,7 +471,7 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	d.MonthTotal = make([]int64, len(ms.Months))
 	var other []float64
 	var uncat *chartSeries
-	slot := 0
+	shown := 0
 	for _, sr := range ms.Series {
 		for j, v := range sr.Values {
 			d.MonthTotal[j] += v
@@ -444,12 +481,12 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 			vals[j] = float64(v) / 100
 		}
 		if sr.CategoryID == 0 { // neutral, and kept out of the categorical slots
-			uncat = &chartSeries{Label: sr.Name, Slot: -1, Values: vals}
+			uncat = &chartSeries{Label: sr.Name, Values: vals}
 			continue
 		}
-		if slot < maxSeries {
-			slot++
-			d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: sr.Name, Slot: slot, Values: vals})
+		if shown < maxSeries {
+			shown++
+			d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: sr.Name, Color: categoryColor(sr.Icon), Values: vals})
 			continue
 		}
 		if other == nil {
@@ -460,7 +497,7 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if other != nil {
-		d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: "Other", Slot: 0, Values: other})
+		d.Chart.Sets = append(d.Chart.Sets, chartSeries{Label: "Other", Values: other})
 	}
 	if uncat != nil {
 		d.Chart.Sets = append(d.Chart.Sets, *uncat)
@@ -487,7 +524,7 @@ func (s *Server) trendsYoY(w http.ResponseWriter, r *http.Request, now time.Time
 	d := trendsData{View: "yoy", Months: 12, CategoryID: catID, Categories: cats}
 	for _, c := range cats {
 		if c.ID == catID {
-			d.Category = c.Icon + " " + c.Name
+			d.Category = c.Name
 		}
 	}
 	if d.YoY, err = store.YearOverYear(ctx, s.DB, now, catID); err != nil {
@@ -626,6 +663,7 @@ type rulesData struct {
 	Review     []store.MerchantView
 	Categories []store.Category
 	Coverage   store.Coverage
+	Icons      []iconChoice // for a new category
 }
 
 func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
@@ -652,6 +690,7 @@ func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	d.Icons = iconChoices()
 	s.render(w, r, "rules", page{Title: "Rules & merchants", Active: "rules", D: d})
 }
 
@@ -755,7 +794,11 @@ func (s *Server) categoryCreate(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/rules", "A category needs a name.")
 		return
 	}
-	if _, err := store.InsertCategory(r.Context(), s.DB, name, strings.TrimSpace(r.FormValue("icon")), kind); err != nil {
+	icon := r.FormValue("icon")
+	if _, ok := categoryIcons[icon]; !ok {
+		icon = "tag"
+	}
+	if _, err := store.InsertCategory(r.Context(), s.DB, name, icon, kind); err != nil {
 		redirectFlash(w, r, "/rules", "Couldn't add category: "+err.Error())
 		return
 	}

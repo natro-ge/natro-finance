@@ -1,14 +1,17 @@
-{{define "subname"}}<a href="/transactions?{{if .MerchantID.Valid}}merchant={{.MerchantID.Int64}}{{else}}q={{.Name}}{{end}}">{{.Name}}</a>{{if .CategoryName}}<small class="muted desc">{{.CategoryIcon}} {{.CategoryName}}</small>{{end}}{{end}}
+{{define "subname"}}<span class="cat-name">{{catIcon (or .CategoryIcon "repeat")}}<span><a href="/transactions?{{if .MerchantID.Valid}}merchant={{.MerchantID.Int64}}{{else}}q={{.Name}}{{end}}">{{.Name}}</a>{{if .CategoryName}}<small class="muted desc">{{.CategoryName}}</small>{{end}}</span></span>{{end}}
 
 {{define "subamount"}}{{if .AmountVaries}}<span class="muted">about</span> {{end}}{{money .Amount .Currency}}{{if ne .Currency "GEL"}}{{if .AmountGEL}}<small class="muted">≈ {{gel .AmountGEL}}</small>{{end}}{{end}}{{end}}
 
 {{define "content"}}
 <div class="page-head">
-  <h1>Subscriptions &amp; bills</h1>
+  <div>
+    <p class="eyebrow">Money</p>
+    <h1>Subscriptions &amp; bills</h1>
+  </div>
 </div>
 
 <section class="tiles">
-  <div class="tile">
+  <div class="tile tile-hero">
     <div class="tile-label">Per month</div>
     <div class="tile-value">{{gel .Monthly}}</div>
     <div class="tile-delta muted">{{plural (len .Confirmed) "confirmed charge"}}</div>
@@ -37,17 +40,17 @@
   <div class="card-head"><h2>Found in your payments</h2><small class="muted">is this a subscription or a regular bill?</small></div>
   <div class="table-wrap">
   <table class="simple subs">
-    <thead><tr><th>Payee</th><th class="num">Amount</th><th>How often</th><th>Seen</th><th>Next</th><th></th></tr></thead>
+    <thead><tr><th>Payee</th><th class="num">Amount</th><th class="hide-sm">How often</th><th class="hide-sm">Seen</th><th class="hide-sm">Next</th><th></th></tr></thead>
     <tbody>
     {{range .Candidates}}
       <tr>
         <td>{{template "subname" .}}</td>
-        <td class="num">{{template "subamount" .}}</td>
-        <td>{{.Period}}</td>
-        <td class="muted">{{plural .Charges "time"}} since {{date .FirstSeen}}</td>
-        <td>{{date .NextExpected}}</td>
+        <td class="num">{{template "subamount" .}}<small class="muted show-sm">{{.Period}} · next {{date .NextExpected}}</small></td>
+        <td class="hide-sm">{{.Period}}</td>
+        <td class="muted hide-sm">{{plural .Charges "time"}} since {{date .FirstSeen}}</td>
+        <td class="hide-sm">{{date .NextExpected}}</td>
         <td class="actions">
-          <form method="post" action="/subscriptions/{{.ID}}"><input type="hidden" name="status" value="confirmed"><button type="submit" class="primary">Yes</button></form>
+          <form method="post" action="/subscriptions/{{.ID}}"><input type="hidden" name="status" value="confirmed"><button type="submit" class="primary">{{icon "check"}}Yes</button></form>
           <form method="post" action="/subscriptions/{{.ID}}"><input type="hidden" name="status" value="dismissed"><button type="submit" class="ghost">No</button></form>
         </td>
       </tr>
@@ -64,17 +67,17 @@
   {{if .Confirmed}}
   <div class="table-wrap">
   <table class="simple subs">
-    <thead><tr><th>Payee</th><th class="num">Amount</th><th>How often</th><th class="num hide-sm">Per month</th><th>Next</th><th></th></tr></thead>
+    <thead><tr><th>Payee</th><th class="num">Amount</th><th class="hide-sm">How often</th><th class="num hide-sm">Per month</th><th>Next</th><th></th></tr></thead>
     <tbody>
     {{range .Confirmed}}{{$days := .DaysUntil $.Now}}
       <tr>
         <td>{{template "subname" .}}</td>
-        <td class="num">{{template "subamount" .}}</td>
-        <td>{{.Period}}</td>
+        <td class="num">{{template "subamount" .}}<small class="muted show-sm">{{.Period}}</small></td>
+        <td class="hide-sm">{{.Period}}</td>
         <td class="num hide-sm">{{gel .MonthlyGEL}}</td>
         <td>{{date .NextExpected}} <small class="{{if lt $days -3}}worse{{else}}muted{{end}}">{{inDays $days}}</small>
           {{if lt $days -3}}<small class="muted desc">no charge yet: cancelled?</small>{{end}}</td>
-        <td class="actions"><form method="post" action="/subscriptions/{{.ID}}"><input type="hidden" name="status" value="dismissed"><button type="submit" class="ghost">Remove</button></form></td>
+        <td class="actions"><form method="post" action="/subscriptions/{{.ID}}"><input type="hidden" name="status" value="dismissed"><button type="submit" class="icon-btn" aria-label="Remove {{.Name}}" title="Remove">{{icon "x"}}</button></form></td>
       </tr>
     {{end}}
     </tbody>
@@ -86,6 +89,7 @@
 {{if .Dismissed}}
 <details class="card">
   <summary>Not subscriptions ({{len .Dismissed}})</summary>
+  <div class="table-wrap">
   <table class="simple subs">
     <tbody>
     {{range .Dismissed}}
@@ -94,6 +98,7 @@
     {{end}}
     </tbody>
   </table>
+  </div>
 </details>
 {{end}}
 {{end}}

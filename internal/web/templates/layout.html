@@ -3,40 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="htmx-config" content='{"includeIndicatorStyles": false}'>
-<meta name="theme-color" content="#2a78d6">
+<meta name="htmx-config" content='{"includeIndicatorStyles": false, "historyCacheSize": 0, "scrollBehavior": "instant"}'>
+<meta name="theme-color" content="#0b0e12">
+<meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
+<meta name="sprite" content="{{sprite}}">
 <title>{{.Title}} · Finance</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon-192.png">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/vendor/htmx.min.js" defer></script>
-<script src="/static/vendor/chart.umd.min.js" defer></script>
-<script src="/static/app.js" defer></script>
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "vendor/htmx.min.js"}}" defer></script>
+<script src="{{asset "vendor/chart.umd.min.js"}}" defer></script>
+<script src="{{asset "app.js"}}" defer></script>
 </head>
-<body{{if .Bare}} class="bare"{{end}}>
-{{if not .Bare}}
-<header class="topbar">
-  <a class="brand" href="/">₾ Finance</a>
-  <nav>
-    <a href="/" {{if eq .Active "overview"}}aria-current="page"{{end}}>Overview</a>
-    <a href="/transactions" {{if eq .Active "transactions"}}aria-current="page"{{end}}>Transactions</a>
-    <a href="/trends" {{if eq .Active "trends"}}aria-current="page"{{end}}>Trends</a>
-    <a href="/networth" {{if eq .Active "networth"}}aria-current="page"{{end}}>Net worth</a>
-    <a href="/budgets" {{if eq .Active "budgets"}}aria-current="page"{{end}}>Budgets</a>
-    <a href="/subscriptions" {{if eq .Active "subscriptions"}}aria-current="page"{{end}}>Subscriptions</a>
-    <a href="/import" {{if eq .Active "import"}}aria-current="page"{{end}}>Import</a>
-    <a href="/rules" {{if eq .Active "rules"}}aria-current="page"{{end}}>Rules</a>
-    <a href="/health" {{if eq .Active "health"}}aria-current="page"{{end}}>Health</a>
-    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>Settings</a>
-  </nav>
-  {{if .ShowLogout}}<form class="logout" method="post" action="/logout"><button type="submit" class="ghost">Log out</button></form>{{end}}
-</header>
-{{end}}
-<main>
-  {{with .Flash}}<div class="flash" role="status">{{.}}</div>{{end}}
+{{if .Bare}}
+<body class="bare">
+<main class="auth">
+  {{with .Flash}}<div class="flash" role="status">{{icon "info"}}<span>{{.}}</span></div>{{end}}
   {{template "content" .D}}
 </main>
 </body>
+{{else}}
+<body hx-boost="true" hx-swap="innerHTML transition:true">
+<div class="progress" aria-hidden="true"></div>
+<aside class="sidebar" id="nav" aria-label="Menu">
+  <div class="sidebar-head">
+    <a class="brand" href="/"><span class="brand-mark">₾</span><span class="brand-name">Finance</span></a>
+    <button class="icon-btn drawer-close" type="button" data-drawer-close aria-label="Close menu">{{icon "x"}}</button>
+  </div>
+  <nav class="nav">
+    <p class="nav-label">Money</p>
+    <a href="/" {{if eq .Active "overview"}}aria-current="page"{{end}}>{{icon "overview"}}<span>Overview</span></a>
+    <a href="/transactions" {{if eq .Active "transactions"}}aria-current="page"{{end}}>{{icon "receipt"}}<span>Transactions</span></a>
+    <a href="/trends" {{if eq .Active "trends"}}aria-current="page"{{end}}>{{icon "trends"}}<span>Trends</span></a>
+    <a href="/networth" {{if eq .Active "networth"}}aria-current="page"{{end}}>{{icon "wallet"}}<span>Net worth</span></a>
+    <a href="/budgets" {{if eq .Active "budgets"}}aria-current="page"{{end}}>{{icon "target"}}<span>Budgets</span></a>
+    <a href="/subscriptions" {{if eq .Active "subscriptions"}}aria-current="page"{{end}}>{{icon "repeat"}}<span>Subscriptions</span></a>
+    <p class="nav-label">Data</p>
+    <a href="/import" {{if eq .Active "import"}}aria-current="page"{{end}}>{{icon "upload"}}<span>Import</span></a>
+    <a href="/rules" {{if eq .Active "rules"}}aria-current="page"{{end}}>{{icon "sliders"}}<span>Rules</span></a>
+    <p class="nav-label">System</p>
+    <a href="/health" {{if eq .Active "health"}}aria-current="page"{{end}}>{{icon "pulse"}}<span>Health</span></a>
+    <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>{{icon "settings"}}<span>Settings</span></a>
+  </nav>
+  {{if .ShowLogout}}
+  <form class="nav-foot" method="post" action="/logout" hx-boost="false">
+    <button type="submit" class="nav-btn">{{icon "logout"}}<span>Log out</span></button>
+  </form>
+  {{end}}
+</aside>
+<div class="scrim" data-drawer-close></div>
+
+<div class="shell">
+  <header class="appbar">
+    <button class="icon-btn" type="button" data-drawer-open aria-controls="nav" aria-expanded="false" aria-label="Open menu">{{icon "menu"}}</button>
+    <a class="brand" href="/"><span class="brand-mark">₾</span><span class="brand-name">Finance</span></a>
+  </header>
+  <main id="main">
+    {{with .Flash}}<div class="flash" role="status">{{icon "check"}}<span>{{.}}</span></div>{{end}}
+    {{template "content" .D}}
+  </main>
+</div>
+
+<nav class="tabbar" aria-label="Shortcuts">
+  <a href="/" {{if eq .Active "overview"}}aria-current="page"{{end}}>{{icon "overview"}}<span>Overview</span></a>
+  <a href="/transactions" {{if eq .Active "transactions"}}aria-current="page"{{end}}>{{icon "receipt"}}<span>Activity</span></a>
+  <a href="/trends" {{if eq .Active "trends"}}aria-current="page"{{end}}>{{icon "trends"}}<span>Trends</span></a>
+  <a href="/budgets" {{if eq .Active "budgets"}}aria-current="page"{{end}}>{{icon "target"}}<span>Budgets</span></a>
+  <button type="button" data-drawer-open aria-controls="nav" aria-label="More pages">{{icon "more"}}<span>More</span></button>
+</nav>
+</body>
+{{end}}
 </html>{{end}}

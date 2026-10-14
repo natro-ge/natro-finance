@@ -1,78 +1,99 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Transactions</h1>
-  <div class="quick">
-    {{range .Quick}}<a class="chip" href="{{.Href}}">{{.Label}}</a>{{end}}
-    <a class="chip" href="/transactions">Clear</a>
+  <div>
+    <p class="eyebrow">Activity</p>
+    <h1>Transactions</h1>
   </div>
 </div>
 
-<form class="filters card" method="get" action="/transactions">
-  <input type="search" name="q" value="{{.F.Query}}" placeholder="Search merchant, description, note…" aria-label="Search">
-  <label>From <input type="date" name="from" value="{{.F.From}}"></label>
-  <label>To <input type="date" name="to" value="{{.F.To}}"></label>
-  <select name="account" aria-label="Account">
-    <option value="">All accounts</option>
-    {{range .Accounts}}<option value="{{.ID}}" {{if eq64 .ID $.F.AccountID}}selected{{end}}>{{.Label}}</option>{{end}}
-  </select>
-  <select name="category" aria-label="Category">
-    <option value="">All categories</option>
-    <option value="none" {{if lt .F.CategoryID 0}}selected{{end}}>❓ Uncategorized</option>
-    {{range .Categories}}<option value="{{.ID}}" {{if eq64 .ID $.F.CategoryID}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}
-  </select>
-  <select name="type" aria-label="Type">
-    <option value="">All types</option>
-    {{range .Types}}<option value="{{.}}" {{if eq . $.F.Type}}selected{{end}}>{{typeLabel .}}</option>{{end}}
-  </select>
-  <select name="status" aria-label="Status">
-    <option value="">Any status</option>
-    {{range .Statuses}}<option value="{{.}}" {{if eq . $.F.Status}}selected{{end}}>{{.}}</option>{{end}}
-  </select>
-  <select name="internal" aria-label="Internal transfers">
-    <option value="">Incl. internal</option>
-    <option value="no" {{if eq .F.Internal "no"}}selected{{end}}>Hide internal</option>
-    <option value="yes" {{if eq .F.Internal "yes"}}selected{{end}}>Only internal</option>
-  </select>
+<nav class="chips" aria-label="Quick filters">
+  {{range .Quick}}<a class="chip" href="{{.Href}}">{{.Label}}</a>{{end}}
+  <a class="chip" href="/transactions">{{icon "x"}}Clear</a>
+</nav>
+
+{{$adv := or .F.From .F.To .F.AccountID .F.CategoryID .F.Type .F.Status .F.Internal}}
+<form class="filters card{{if $adv}} open{{end}}" method="get" action="/transactions">
+  <div class="filters-main">
+    <label class="search">{{icon "search"}}<input type="search" name="q" value="{{.F.Query}}" placeholder="Search merchant, description, note…" aria-label="Search"></label>
+    <button type="button" class="ghost filters-toggle" data-toggle-filters aria-label="Filters" aria-expanded="{{if $adv}}true{{else}}false{{end}}">{{icon "filter"}}<span>Filters</span></button>
+    <button type="submit" class="primary" aria-label="Search">{{icon "search"}}<span class="hide-sm">Search</span></button>
+  </div>
+  <div class="filters-more">
+    <label>From <input type="date" name="from" value="{{.F.From}}"></label>
+    <label>To <input type="date" name="to" value="{{.F.To}}"></label>
+    <label>Account
+      <select name="account">
+        <option value="">All accounts</option>
+        {{range .Accounts}}<option value="{{.ID}}" {{if eq64 .ID $.F.AccountID}}selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label>Category
+      <select name="category">
+        <option value="">All categories</option>
+        <option value="none" {{iconAttrs ""}} {{if lt .F.CategoryID 0}}selected{{end}}>Uncategorized</option>
+        {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $.F.CategoryID}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>Type
+      <select name="type">
+        <option value="">All types</option>
+        {{range .Types}}<option value="{{.}}" {{if eq . $.F.Type}}selected{{end}}>{{typeLabel .}}</option>{{end}}
+      </select>
+    </label>
+    <label>Status
+      <select name="status">
+        <option value="">Any status</option>
+        {{range .Statuses}}<option value="{{.}}" {{if eq . $.F.Status}}selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    <label>Own transfers
+      <select name="internal">
+        <option value="">Included</option>
+        <option value="no" {{if eq .F.Internal "no"}}selected{{end}}>Hidden</option>
+        <option value="yes" {{if eq .F.Internal "yes"}}selected{{end}}>Only these</option>
+      </select>
+    </label>
+  </div>
   {{if .F.MerchantID}}<input type="hidden" name="merchant" value="{{.F.MerchantID}}">{{end}}
-  <button type="submit" class="primary">Filter</button>
 </form>
 
 <form id="bulk" class="bulkbar card" hx-post="/transactions/bulk" hidden>
   <input type="hidden" name="back" value="/transactions?{{.QueryNoPage}}">
-  <span><strong data-bulk-count>0</strong> selected</span>
+  <span class="bulk-count"><strong data-bulk-count>0</strong> selected</span>
   <select name="bulk_category" aria-label="New category">
-    <option value="">❓ Uncategorized</option>
-    {{range .Categories}}<option value="{{.ID}}">{{.Icon}} {{.Name}}</option>{{end}}
+    <option value="" {{iconAttrs ""}}>Uncategorized</option>
+    {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
   </select>
-  <label class="check"><input type="checkbox" name="bulk_apply" checked> also create rules for their merchants</label>
+  <label class="check"><input type="checkbox" name="bulk_apply" checked> <span>also create rules for their merchants</span></label>
   <button type="submit" class="primary">Recategorize</button>
 </form>
 
-<p class="muted result-count">{{plural .Total "transaction"}}{{if gt .Last 1}} · page {{.Page}} of {{.Last}}{{end}}</p>
+<div class="result-bar">
+  {{if .Rows}}<label class="check hide-sm"><input type="checkbox" data-select-all aria-label="Select all"> <span>Select all</span></label>{{end}}
+  <p class="muted result-count">{{plural .Total "transaction"}}{{if gt .Last 1}} · page {{.Page}} of {{.Last}}{{end}}</p>
+</div>
 
 {{if .Rows}}
 <div class="card table-card">
 <div class="table-wrap">
 <table class="tx">
-  <thead>
-    <tr>
-      <th class="sel hide-sm"><input type="checkbox" data-select-all aria-label="Select all"></th>
-      <th>Date</th><th>Description</th><th class="hide-sm">Account</th><th class="hide-sm">Category</th><th class="num">Amount</th><th class="hide-sm"></th>
-    </tr>
-  </thead>
   <tbody>
-    {{range .Rows}}{{template "txrow" .}}{{end}}
+  {{$prev := ""}}
+  {{range .Rows}}{{$day := dayLabel .T.OccurredAt}}
+    {{if ne $day $prev}}<tr class="day"><td colspan="7">{{$day}}</td></tr>{{end}}{{$prev = $day}}
+    {{template "txrow" .}}
+  {{end}}
   </tbody>
 </table>
 </div>
 </div>
 {{if gt .Last 1}}
 <nav class="pager">
-  {{if gt .Page 1}}<a class="button ghost" href="/transactions?{{.QueryNoPage}}&amp;page={{sub .Page 1}}">← Newer</a>{{end}}
-  {{if lt .Page .Last}}<a class="button ghost" href="/transactions?{{.QueryNoPage}}&amp;page={{add .Page 1}}">Older →</a>{{end}}
+  {{if gt .Page 1}}<a class="button ghost" href="/transactions?{{.QueryNoPage}}&amp;page={{sub .Page 1}}">{{icon "chevron-left"}}Newer</a>{{end}}
+  {{if lt .Page .Last}}<a class="button ghost" href="/transactions?{{.QueryNoPage}}&amp;page={{add .Page 1}}">Older{{icon "chevron-right"}}</a>{{end}}
 </nav>
 {{end}}
 {{else}}
-<div class="card empty"><p>No transactions match these filters.</p></div>
+<div class="card empty"><span class="empty-ico">{{icon "search"}}</span><p>No transactions match these filters.</p></div>
 {{end}}
 {{end}}

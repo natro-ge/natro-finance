@@ -1,11 +1,21 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Budgets · {{.Month}}</h1>
-  <span class="muted">{{plural .M.DaysLeft "day"}} left this month</span>
+  <div>
+    <p class="eyebrow">Budgets</p>
+    <h1>{{.Month}}</h1>
+  </div>
+  <span class="pill">{{icon "calendar"}}{{plural .M.DaysLeft "day"}} left</span>
 </div>
 
 {{if .Limit}}
 <section class="tiles">
+  <div class="tile tile-hero">
+    <div class="tile-label">Left</div>
+    {{$left := sub64 .Limit .Spent}}
+    <div class="tile-value">{{gel $left}}</div>
+    <div class="meter{{if gt .Spent .Limit}} over{{end}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></div>
+    <div class="tile-delta muted">{{if gt $left 0}}≈ {{gel (perDay $left .M.DaysLeft)}} a day{{else}}nothing left{{end}}</div>
+  </div>
   <div class="tile">
     <div class="tile-label">Budgeted</div>
     <div class="tile-value">{{gel .Limit}}</div>
@@ -15,12 +25,6 @@
     <div class="tile-label">Spent in them</div>
     <div class="tile-value">{{gel .Spent}}</div>
     <div class="tile-delta"><span class="{{if gt .Spent .Limit}}worse{{else}}muted{{end}}">{{pct .Spent .Limit}}% of the budgets</span></div>
-  </div>
-  <div class="tile">
-    <div class="tile-label">Left</div>
-    {{$left := sub64 .Limit .Spent}}
-    <div class="tile-value">{{gel $left}}</div>
-    <div class="tile-delta muted">{{if gt $left 0}}≈ {{gel (perDay $left .M.DaysLeft)}} a day{{else}}nothing left{{end}}</div>
   </div>
   <div class="tile">
     <div class="tile-label">On pace would be</div>
@@ -33,10 +37,10 @@
 <section class="card">
   <div class="card-head"><h2>This month</h2><small class="muted">fullest first</small></div>
   {{$from := .M.Start.Format "2006-01-02"}}
-  <ul class="barlist">
+  <ul class="barlist cols-2">
   {{range .M.Budgeted}}
     <li>
-      <a class="barlist-label" href="/transactions?from={{$from}}&amp;category={{.CategoryID}}">{{.Icon}} {{.Name}}</a>
+      <a class="barlist-label" href="/transactions?from={{$from}}&amp;category={{.CategoryID}}">{{template "catname" .}}</a>
       <span class="barlist-value">{{gel .Spent}} <span class="muted">/ {{gel .Limit}}</span></span>
       <span class="bar {{budgetClass .Percent}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></span>
       <small class="barlist-sub">{{.Percent}}% · {{if lt .Left 0}}<span class="worse">over by {{gel (neg .Left)}}</span>{{else}}<span class="muted">{{gel .Left}} left</span>{{end}}</small>
@@ -61,7 +65,7 @@
       <tbody>
       {{range .M.Lines}}
         <tr>
-          <td>{{.Icon}} {{.Name}}</td>
+          <td>{{template "catname" .}}</td>
           <td class="num">{{if .Average}}{{gel .Average}}{{else}}<span class="muted">—</span>{{end}}</td>
           <td class="num hide-sm">{{if .LastMonth}}{{gel .LastMonth}}{{else}}<span class="muted">—</span>{{end}}</td>
           <td class="num">{{if .Spent}}<span class="{{if and .Limit (gt .Spent .Limit)}}worse{{end}}">{{gel .Spent}}</span>{{else}}<span class="muted">—</span>{{end}}</td>
@@ -73,7 +77,7 @@
     </table>
     </div>
     <div class="actions-row form-foot">
-      <button type="submit" class="primary">Save budgets</button>
+      <button type="submit" class="primary">{{icon "check"}}Save budgets</button>
       <button type="button" class="ghost" data-fill-suggestions>Fill empty boxes with the averages</button>
     </div>
     <p class="muted small">The grey suggestions are your average spending per month{{if .M.Months}} over the last {{plural .M.Months "full month"}}{{end}}, rounded up to 10 ₾. Telegram warns you at 80% and again at 100% of a budget.</p>
@@ -89,7 +93,7 @@
     <tbody>
     {{range .History}}{{$limit := .Limit}}
       <tr>
-        <td>{{.Icon}} {{.Name}}</td>
+        <td>{{template "catname" .}}</td>
         {{range .Values}}<td class="num">{{if .}}<span class="{{if gt . $limit}}worse{{end}}">{{gel .}}</span>{{else}}<span class="muted">—</span>{{end}}</td>{{end}}
         <td class="num"><strong>{{gel .Limit}}</strong></td>
       </tr>

@@ -1,11 +1,14 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Trends{{with .Category}} · {{.}}{{end}}</h1>
+  <div>
+    <p class="eyebrow">Trends</p>
+    <h1>{{with .Category}}{{.}}{{else}}All spending{{end}}</h1>
+  </div>
   <form class="inline" method="get" action="/trends">
     {{if eq .View "yoy"}}<input type="hidden" name="view" value="yoy">{{end}}
     <select name="category" aria-label="Category" data-autosubmit>
       <option value="">All categories</option>
-      {{range .Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{if eq64 .ID $.CategoryID}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}{{end}}
+      {{range .Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $.CategoryID}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}
     </select>
     {{if ne .View "yoy"}}
     <select name="months" aria-label="Period" data-autosubmit>
@@ -18,15 +21,15 @@
   </form>
 </div>
 
-<nav class="quick" aria-label="View">
-  <a class="chip" href="/trends{{if .CategoryID}}?category={{.CategoryID}}{{end}}" {{if ne .View "yoy"}}aria-current="page"{{end}}>Month by month</a>
-  <a class="chip" href="/trends?view=yoy{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "yoy"}}aria-current="page"{{end}}>Year over year</a>
+<nav class="segmented" aria-label="View">
+  <a href="/trends{{if .CategoryID}}?category={{.CategoryID}}{{end}}" {{if ne .View "yoy"}}aria-current="page"{{end}}>Month by month</a>
+  <a href="/trends?view=yoy{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "yoy"}}aria-current="page"{{end}}>Year over year</a>
 </nav>
 
 {{if eq .View "yoy"}}{{template "yoy" .}}{{else}}
 
 <section class="card">
-  <div class="card-head"><h2>Monthly spending{{if not .CategoryID}} by category{{end}}</h2><small class="muted">GEL · internal transfers excluded</small></div>
+  <div class="card-head"><h2>Monthly spending{{if not .CategoryID}} by category{{end}}</h2><small class="muted">GEL · own transfers left out</small></div>
   {{if .Series.Series}}
   <div class="chart-box"><canvas id="trend-chart" aria-label="Monthly spending chart" role="img"></canvas></div>
   <script type="application/json" id="trend-data">{{.Chart}}</script>
@@ -37,7 +40,7 @@
       <thead><tr><th>Category</th>{{range .Series.Months}}<th class="num">{{monthLabel .}}</th>{{end}}<th class="num">Total</th></tr></thead>
       <tbody>
         {{range .Series.Series}}
-        <tr><td>{{.Icon}} {{.Name}}</td>{{range .Values}}<td class="num">{{if .}}{{gel .}}{{else}}<span class="muted">—</span>{{end}}</td>{{end}}<td class="num"><strong>{{gel .Total}}</strong></td></tr>
+        <tr><td>{{template "catname" .}}</td>{{range .Values}}<td class="num">{{if .}}{{gel .}}{{else}}<span class="muted">—</span>{{end}}</td>{{end}}<td class="num"><strong>{{gel .Total}}</strong></td></tr>
         {{end}}
       </tbody>
       <tfoot>
@@ -53,14 +56,15 @@
 <section class="card">
   <div class="card-head"><h2>Top merchants</h2><small class="muted">{{dateLong .From}} – {{dateLong .To}}</small></div>
   {{if .Merchants}}
-  <table class="simple">
-    <thead><tr><th>Merchant</th><th class="num">Transactions</th><th class="num">Spent</th></tr></thead>
-    <tbody>
-    {{range .Merchants}}
-      <tr><td><a href="/transactions?merchant={{.MerchantID}}&amp;from={{$.From}}">{{.Name}}</a></td><td class="num">{{.Count}}</td><td class="num">{{gel .Amount}}</td></tr>
+  <ol class="rank">
+    {{range $i, $m := .Merchants}}
+    <li><a href="/transactions?merchant={{.MerchantID}}&amp;from={{$.From}}">
+      <span class="rank-n">{{add $i 1}}</span>
+      <span class="row-main">{{.Name}}<small>{{plural .Count "transaction"}}</small></span>
+      <span class="row-val">{{gel .Amount}}</span>
+    </a></li>
     {{end}}
-    </tbody>
-  </table>
+  </ol>
   {{else}}<p class="muted">No merchants yet.</p>{{end}}
 </section>
 {{end}}
@@ -68,13 +72,13 @@
 
 {{define "yoy"}}{{$y := .YoY}}
 {{if not $y.Months}}
-<section class="card empty"><h2>No transactions yet</h2></section>
+<section class="card empty"><span class="empty-ico">{{icon "calendar"}}</span><h2>No transactions yet</h2></section>
 {{else}}
 <section class="tiles">
-  <div class="tile">
+  <div class="tile tile-hero">
     <div class="tile-label">Spent, last {{plural $y.Compared "month"}}</div>
     <div class="tile-value">{{gel $y.This}}</div>
-    <div class="tile-delta">{{if $y.Compared}}{{$d := sub64 $y.This $y.Last}}<span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}} {{pctChange $y.This $y.Last}}</span> vs a year earlier{{else}}<span class="muted">no data a year back yet</span>{{end}}</div>
+    <div class="tile-delta">{{if $y.Compared}}{{template "delta" (sub64 $y.This $y.Last)}} <span class="muted">{{pctChange $y.This $y.Last}}</span> vs a year earlier{{else}}<span class="muted">no data a year back yet</span>{{end}}</div>
   </div>
   <div class="tile">
     <div class="tile-label">Same months a year earlier</div>
@@ -85,20 +89,20 @@
   <div class="tile">
     <div class="tile-label">{{.Month.Format "January"}} to date</div>
     <div class="tile-value">{{gel .This}}</div>
-    <div class="tile-delta">{{if .HasLast}}{{$d := .Change}}<span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}}</span> vs the same day last year{{else}}<span class="muted">no data a year back</span>{{end}}</div>
+    <div class="tile-delta">{{if .HasLast}}{{template "delta" .Change}} vs the same day last year{{else}}<span class="muted">no data a year back</span>{{end}}</div>
   </div>
   {{end}}
   <div class="tile">
     <div class="tile-label">Biggest change</div>
     {{with $y.Biggest}}
-    <div class="tile-value small-value">{{.Icon}} {{.Name}}</div>
-    <div class="tile-delta">{{$d := .Change}}<span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}}</span> vs a year before</div>
+    <div class="tile-value small-value">{{template "catname" .}}</div>
+    <div class="tile-delta">{{template "delta" .Change}} vs a year before</div>
     {{else}}<div class="tile-value small-value muted">—</div>{{end}}
   </div>
 </section>
 
 <section class="card">
-  <div class="card-head"><h2>Each month against the same month a year earlier</h2><small class="muted">GEL · internal transfers excluded</small></div>
+  <div class="card-head"><h2>Each month against the same month a year earlier</h2><small class="muted">GEL · own transfers left out</small></div>
   <div class="chart-box"><canvas id="yoy-chart" aria-label="Monthly spending this year and a year earlier" role="img"></canvas></div>
   <script type="application/json" id="yoy-data">{{.YoYChart}}</script>
   <details class="table-view">
@@ -135,7 +139,7 @@
     <tbody>
     {{range $y.Items}}{{$d := .Change}}
       <tr>
-        <td>{{if $cat}}<a href="/transactions?merchant={{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}">{{.Icon}} {{.Name}}</a>{{end}}</td>
+        <td>{{if $cat}}<a href="/transactions?merchant={{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}">{{template "catname" .}}</a>{{end}}</td>
         <td class="num">{{if .This}}{{gel .This}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{if .Last}}{{gel .Last}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num"><span class="{{if gt $d 0}}worse{{else if lt $d 0}}better{{end}}">{{gelSigned $d}}</span></td>

@@ -1,13 +1,16 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Health</h1>
-  {{if .Failed}}<form method="post" action="/health/retry"><button type="submit" class="ghost">Read failed messages again</button></form>{{end}}
+  <div>
+    <p class="eyebrow">System</p>
+    <h1>Health</h1>
+  </div>
+  {{if .Failed}}<form method="post" action="/health/retry"><button type="submit" class="ghost">{{icon "refresh"}}Read failed messages again</button></form>{{end}}
 </div>
 
 <section class="tiles">
-  <div class="tile"><div class="tile-label">Phone capture</div><div class="tile-value">{{if .IngestOn}}On{{else}}Off{{end}}</div>
+  <div class="tile"><div class="tile-label">Phone capture</div><div class="tile-value"><span class="status {{if .IngestOn}}on{{else}}off{{end}}"></span>{{if .IngestOn}}On{{else}}Off{{end}}</div>
     <div class="tile-delta muted">{{if .IngestOn}}/ingest accepts messages{{else}}set FINANCE_INGEST_TOKEN{{end}}</div></div>
-  <div class="tile"><div class="tile-label">Telegram bot</div><div class="tile-value">{{if .BotOn}}On{{else}}Off{{end}}</div>
+  <div class="tile"><div class="tile-label">Telegram bot</div><div class="tile-value"><span class="status {{if .BotOn}}on{{else}}off{{end}}"></span>{{if .BotOn}}On{{else}}Off{{end}}</div>
     <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}sends every payment{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last TBC import</div><div class="tile-value small-value">{{with index .LastImports "TBC"}}{{dateLong .}}{{else}}never{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last BoG import</div><div class="tile-value small-value">{{with index .LastImports "BOG"}}{{dateLong .}}{{else}}never{{end}}</div></div>
@@ -18,21 +21,23 @@
 
 <section class="card">
   <div class="card-head"><h2>Sources</h2><small class="muted">counts for the last 7 days</small></div>
+  <div class="table-wrap">
   <table class="simple">
-    <thead><tr><th>Source</th><th>Last message</th><th class="num">Parsed</th><th class="num">Failed</th><th class="num">Waiting for a parser</th><th class="num">Ignored</th></tr></thead>
+    <thead><tr><th>Source</th><th>Last message</th><th class="num">Parsed</th><th class="num">Failed</th><th class="num hide-sm">Waiting for a parser</th><th class="num hide-sm">Ignored</th></tr></thead>
     <tbody>
     {{range .Sources}}
       <tr>
         <td>{{.Name}}</td>
-        <td>{{if .Last}}{{dateLong .Last}} {{clock .Last}}{{else}}<span class="muted">never</span>{{end}}</td>
+        <td>{{if .Last}}{{date .Last}} {{clock .Last}}{{else}}<span class="muted">never</span>{{end}}</td>
         <td class="num">{{.Parsed}}</td>
         <td class="num">{{if .Failed}}<strong class="worse">{{.Failed}}</strong>{{else}}0{{end}}</td>
-        <td class="num">{{.Pending}}</td>
-        <td class="num muted">{{.Ignored}}</td>
+        <td class="num hide-sm">{{.Pending}}</td>
+        <td class="num muted hide-sm">{{.Ignored}}</td>
       </tr>
     {{end}}
     </tbody>
   </table>
+  </div>
   <p class="muted small">“Ignored” are one-time codes, notices and messages from senders that aren't your banks: their text is never stored.</p>
 </section>
 
@@ -57,7 +62,7 @@
     <td class="when">{{date .OccurredAt}}<small class="muted">{{clock .OccurredAt}}</small></td>
     <td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else}}Not in any message{{end}}</strong><small class="muted desc">{{if .Description}}{{.Description}}{{else}}{{.AccountLabel}}{{end}}</small></td>
     <td class="num">{{if .AmountMinor}}{{template "amount" .}}{{else}}<span class="muted">amount?</span>{{end}}</td>
-    <td class="act"><a class="button ghost" href="/transactions?status=missing">Edit</a></td>
+    <td class="act"><a class="icon-btn" href="/transactions?status=missing" aria-label="Edit" title="Edit">{{icon "pencil"}}</a></td>
   </tr>{{end}}</tbody></table>
   <p class="muted small">Balance checks compare the balance in each TBC SMS with the previous one plus everything captured in between. The next statement import replaces these with the real payments.</p>
 </section>

@@ -1,21 +1,27 @@
-{{define "catbadge"}}{{if .CategoryName}}<span class="badge kind-{{.CategoryKind}}{{if eq .CategoryOrigin "ai"}} ai{{end}}"{{if eq .CategoryOrigin "ai"}} title="AI suggestion: confirm it on the Rules page or by editing"{{end}}>{{if eq .CategoryOrigin "ai"}}🤖 {{else}}{{.CategoryIcon}} {{end}}{{.CategoryName}}{{if eq .CategoryOrigin "ai"}}?{{end}}</span>{{else}}<span class="badge uncat">❓ Uncategorized</span>{{end}}{{end}}
+{{define "catbadge"}}{{if .CategoryName}}<span class="cat-chip kind-{{.CategoryKind}}{{if eq .CategoryOrigin "ai"}} ai{{end}}"{{if eq .CategoryOrigin "ai"}} title="AI suggestion: confirm it on the Rules page or by editing"{{end}}>{{if eq .CategoryOrigin "ai"}}{{icon "sparkles"}}{{else}}{{catIcon .CategoryIcon}}{{end}}<span>{{.CategoryName}}{{if eq .CategoryOrigin "ai"}}?{{end}}</span></span>{{else}}<span class="cat-chip uncat">{{catIcon ""}}<span>Uncategorized</span></span>{{end}}{{end}}
+
+{{define "catname"}}<span class="cat-name">{{catIcon .Icon}}<span>{{.Name}}</span></span>{{end}}
+
+{{define "delta"}}{{if gt . 0}}<span class="delta worse">{{icon "chevron-up"}}{{gel .}}</span>{{else if lt . 0}}<span class="delta better">{{icon "chevron-down"}}{{gel (neg .)}}</span>{{else}}<span class="delta muted">no change</span>{{end}}{{end}}
 
 {{define "amount"}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{if and (ne .Currency "GEL") .AmountGELMinor.Valid}}<small class="muted">≈ {{gel (nullInt .AmountGELMinor)}}</small>{{end}}{{if .OriginalCurrency.Valid}}<small class="muted">{{money (nullInt .OriginalAmountMinor) (nullStr .OriginalCurrency)}}</small>{{end}}{{end}}
+
+{{define "payee"}}{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}{{end}}
 
 {{define "txrow"}}{{with .T}}
 <tr id="tx-{{.ID}}" class="{{if .IsInternalTransfer}}internal{{end}} status-{{.Status}}">
   <td class="sel hide-sm"><input type="checkbox" name="ids" value="{{.ID}}" form="bulk" aria-label="Select"></td>
-  <td class="when"><span>{{date .OccurredAt}}</span><small class="muted">{{clock .OccurredAt}}</small></td>
+  <td class="lead">{{if and .IsInternalTransfer (not .CategoryName)}}{{catIcon "arrows"}}{{else}}{{catIcon .CategoryIcon}}{{end}}</td>
   <td class="what" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">
-    <strong>{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}</strong>
+    <strong>{{template "payee" .}}</strong>
     <small class="muted desc" title="{{.Description}}">{{.Description}}</small>
-    {{with .Note}}<small class="note">📝 {{.}}</small>{{end}}
+    {{with .Note}}<small class="note">{{icon "note"}}<span>{{.}}</span></small>{{end}}
     <span class="show-sm">{{template "catbadge" $.T}}</span>
   </td>
   <td class="acct hide-sm"><small>{{.AccountLabel}}</small><small class="muted">{{typeLabel .Type}}{{if ne .Status "confirmed"}} · {{.Status}}{{end}}</small></td>
   <td class="cat hide-sm">{{template "catbadge" $.T}}{{if .IsInternalTransfer}}<small class="muted">internal{{if .TransferPairID.Valid}} · paired{{end}}</small>{{end}}</td>
-  <td class="num">{{template "amount" .}}</td>
-  <td class="act hide-sm"><button class="ghost" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" aria-label="Edit">Edit</button></td>
+  <td class="num">{{template "amount" .}}<small class="muted when">{{with clock .OccurredAt}}{{.}}{{else}}{{date .OccurredAt}}{{end}}</small></td>
+  <td class="act hide-sm"><button class="icon-btn" type="button" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" aria-label="Edit" title="Edit">{{icon "pencil"}}</button></td>
 </tr>{{end}}{{end}}
 
 {{define "txedit"}}{{$cats := .Categories}}{{with .T}}
@@ -23,28 +29,31 @@
   <td colspan="7">
     <form class="edit" hx-post="/transactions/{{.ID}}" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">
       <div class="edit-head">
-        <strong>{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}</strong>
+        {{catIcon .CategoryIcon}}
+        <div>
+          <strong>{{template "payee" .}}</strong>
+          <small class="muted">{{dateLong .OccurredAt}} {{clock .OccurredAt}} · {{.AccountLabel}} · {{sources .Sources}}</small>
+        </div>
         <span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>
-        <small class="muted">{{dateLong .OccurredAt}} {{clock .OccurredAt}} · {{.AccountLabel}} · {{sources .Sources}}</small>
       </div>
-      <p class="muted desc-full">{{.Description}}</p>
+      {{with .Description}}<p class="muted desc-full">{{.}}</p>{{end}}
       <div class="edit-grid">
         <label>Category
           <select name="category">
-            <option value="">❓ Uncategorized</option>
-            {{range $cats}}<option value="{{.ID}}" {{if eq64 .ID (nullInt $.T.CategoryID)}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}
+            <option value="" {{iconAttrs ""}}>Uncategorized</option>
+            {{range $cats}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID (nullInt $.T.CategoryID)}}selected{{end}}>{{.Name}}</option>{{end}}
           </select>
         </label>
-        <label>Note <input type="text" name="note" value="{{.Note}}" maxlength="200"></label>
+        <label>Note <input type="text" name="note" value="{{.Note}}" maxlength="200" placeholder="Add a note"></label>
       </div>
       <div class="edit-checks">
         {{if or .MerchantName .Counterparty}}
-        <label class="check"><input type="checkbox" name="apply" checked> Use this category for every transaction from <strong>{{if .MerchantName}}{{.MerchantName}}{{else}}{{.Counterparty}}{{end}}</strong> (creates a rule)</label>
+        <label class="check"><input type="checkbox" name="apply" checked> <span>Use this category for every transaction from <strong>{{if .MerchantName}}{{.MerchantName}}{{else}}{{.Counterparty}}{{end}}</strong> (creates a rule)</span></label>
         {{end}}
-        <label class="check"><input type="checkbox" name="internal" {{if .IsInternalTransfer}}checked{{end}}> Transfer between my own accounts (excluded from spending &amp; income)</label>
+        <label class="check"><input type="checkbox" name="internal" {{if .IsInternalTransfer}}checked{{end}}> <span>Transfer between my own accounts (left out of spending and income)</span></label>
       </div>
       <div class="edit-actions">
-        <button type="submit" class="primary">Save</button>
+        <button type="submit" class="primary">{{icon "check"}}Save</button>
         <button type="button" class="ghost" hx-get="/transactions/{{.ID}}/row" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">Cancel</button>
       </div>
     </form>

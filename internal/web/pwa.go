@@ -22,8 +22,8 @@ func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 		"start_url":        "/",
 		"scope":            "/",
 		"display":          "standalone",
-		"background_color": "#0d0d0d",
-		"theme_color":      "#2a78d6",
+		"background_color": "#0b0e12",
+		"theme_color":      "#0b0e12",
 		"icons": []map[string]string{
 			{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
 			{"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
@@ -60,14 +60,16 @@ var (
 	icons    map[int][]byte
 )
 
-// appIcon draws the app icon: a blue tile with three white chart bars.
+// appIcon draws the app icon: a gunmetal tile with three cyan chart bars.
 func appIcon(size int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	blue := color.RGBA{0x2a, 0x78, 0xd6, 0xff}
-	white := color.RGBA{0xff, 0xff, 0xff, 0xff}
+	cyan := color.RGBA{0x22, 0xd3, 0xee, 0xff}
 	for y := 0; y < size; y++ {
+		// top #2a3038 to bottom #111419
+		f := float64(y) / float64(size)
+		steel := color.RGBA{uint8(0x2a - f*0x19), uint8(0x30 - f*0x1c), uint8(0x38 - f*0x1f), 0xff}
 		for x := 0; x < size; x++ {
-			img.Set(x, y, blue)
+			img.Set(x, y, steel)
 		}
 	}
 	// Bars inside the maskable safe zone (central 60%).
@@ -77,7 +79,7 @@ func appIcon(size int) []byte {
 	for _, b := range bars {
 		for y := base - b.h; y < base; y++ {
 			for x := b.x; x < b.x+unit; x++ {
-				img.Set(x, y, white)
+				img.Set(x, y, cyan)
 			}
 		}
 	}

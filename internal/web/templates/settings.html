@@ -1,5 +1,10 @@
 {{define "content"}}
-<div class="page-head"><h1>Settings</h1></div>
+<div class="page-head">
+  <div>
+    <p class="eyebrow">System</p>
+    <h1>Settings</h1>
+  </div>
+</div>
 
 <section class="card">
   <div class="card-head"><h2>Your name on statements</h2></div>
@@ -15,25 +20,19 @@
 <section class="card">
   <div class="card-head"><h2>Accounts</h2><small class="muted">created automatically by imports</small></div>
   {{if .Accounts}}
-  <table class="simple">
-    <thead><tr><th>Bank</th><th>Account</th><th>Currency</th><th>Name &amp; type</th></tr></thead>
-    <tbody>
+  <ul class="rows accounts">
     {{range .Accounts}}
-      <tr>
-        <td>{{.Bank}}</td>
-        <td><code>{{if .IBANMasked}}{{.IBANMasked}}{{else}}(unknown){{end}}</code></td>
-        <td>{{.Currency}}</td>
-        <td>
-          <form class="inline" method="post" action="/settings/accounts/{{.ID}}">
-            <input type="text" name="name" value="{{.Name}}" placeholder="e.g. TBC salary card" aria-label="Account name">
-            <select name="type" aria-label="Account type">{{$t := .Type}}{{range $.Types}}<option value="{{.}}" {{if eq . $t}}selected{{end}}>{{.}}</option>{{end}}</select>
-            <button type="submit" class="ghost">Save</button>
-          </form>
-        </td>
-      </tr>
+    <li>
+      <span class="row-ico">{{icon "landmark"}}</span>
+      <span class="row-main">{{.Bank}} · {{.Currency}}<small><code>{{if .IBANMasked}}{{.IBANMasked}}{{else}}(unknown){{end}}</code></small></span>
+      <form class="inline" method="post" action="/settings/accounts/{{.ID}}">
+        <input type="text" name="name" value="{{.Name}}" placeholder="e.g. TBC salary card" aria-label="Account name">
+        <select name="type" aria-label="Account type">{{$t := .Type}}{{range $.Types}}<option value="{{.}}" {{if eq . $t}}selected{{end}}>{{.}}</option>{{end}}</select>
+        <button type="submit" class="ghost">Save</button>
+      </form>
+    </li>
     {{end}}
-    </tbody>
-  </table>
+  </ul>
   {{else}}<p class="muted">No accounts yet. Import a statement first.</p>{{end}}
 </section>
 
@@ -41,18 +40,20 @@
   <div class="card-head"><h2>Salary paid into another account</h2><small class="muted">accounts in your name that aren't imported</small></div>
   {{if .Inflows}}
   <form method="post" action="/settings/salary">
+    <div class="table-wrap">
     <table class="simple">
-      <thead><tr><th>Salary?</th><th>Account</th><th>Bank</th><th class="num">Transfers</th><th class="num">Total</th><th>Last</th></tr></thead>
+      <thead><tr><th>Salary?</th><th>Account</th><th class="hide-sm">Bank</th><th class="num hide-sm">Transfers</th><th class="num">Total</th><th class="hide-sm">Last</th></tr></thead>
       <tbody>
       {{range .Inflows}}
         <tr>
           <td><input type="checkbox" name="salary" value="{{.IBAN}}" {{if .Salary}}checked{{end}} aria-label="Count {{.IBAN}} as salary"></td>
-          <td><code>{{.IBAN}}</code></td><td>{{.Bank}}</td>
-          <td class="num">{{.Count}}</td><td class="num">{{gel .Total}}</td><td class="muted">{{dateLong .Last}}</td>
+          <td><code>{{.IBAN}}</code></td><td class="hide-sm">{{.Bank}}</td>
+          <td class="num hide-sm">{{.Count}}</td><td class="num">{{gel .Total}}</td><td class="muted hide-sm">{{dateLong .Last}}</td>
         </tr>
       {{end}}
       </tbody>
     </table>
+    </div>
     <p class="muted small">Money you move in from these accounts is normally an own transfer and left out of income. Tick an account if your employer pays your salary there, so the money counts as <strong>Income: Salary</strong> when it arrives here. Untick it if you later import that bank's statements too, or the salary would be counted twice.</p>
     <button type="submit" class="primary">Save</button>
   </form>
@@ -65,7 +66,7 @@
   <p>{{.RecoveryLeft}} of 10 recovery codes left.</p>
   <div class="actions-row">
     <form method="post" action="/settings/recovery"><button type="submit" class="ghost">Make new recovery codes</button></form>
-    <form method="post" action="/settings/logout-all"><button type="submit" class="ghost danger">Log out everywhere</button></form>
+    <form method="post" action="/settings/logout-all" hx-boost="false"><button type="submit" class="ghost danger">{{icon "logout"}}Log out everywhere</button></form>
   </div>
   <p class="muted small">New codes replace all old ones. “Log out everywhere” ends every session, including this one (e.g. after losing a phone).</p>
 </section>
@@ -74,8 +75,8 @@
 <section class="card">
   <div class="card-head"><h2>Maintenance</h2></div>
   <div class="actions-row">
-    <form method="post" action="/settings/detect-transfers"><button type="submit" class="ghost">Detect own transfers again</button></form>
-    <form method="post" action="/settings/fx"><button type="submit" class="ghost">Fetch NBG exchange rates</button></form>
+    <form method="post" action="/settings/detect-transfers"><button type="submit" class="ghost">{{icon "arrows"}}Detect own transfers again</button></form>
+    <form method="post" action="/settings/fx"><button type="submit" class="ghost">{{icon "refresh"}}Fetch NBG exchange rates</button></form>
   </div>
   <p class="muted small">Exchange rates come from the National Bank of Georgia's official daily rates and are fetched only for days you have foreign-currency transactions.</p>
 </section>

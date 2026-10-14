@@ -60,7 +60,7 @@ func CategoryTotals(ctx context.Context, q Querier, from, to time.Time, kind str
 	if kind == "income" {
 		cond, sign = incomeSQL, ""
 	}
-	rows, err := q.QueryContext(ctx, `SELECT COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'), COALESCE(c.icon, '❓'),
+	rows, err := q.QueryContext(ctx, `SELECT COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'), COALESCE(c.icon, ''),
 			COALESCE(c.kind, ?), `+sign+`SUM(COALESCE(t.amount_gel_minor, 0)), COUNT(*)
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND `+cond+` AND t.occurred_at >= ? AND t.occurred_at < ?
@@ -114,7 +114,7 @@ func Monthly(ctx context.Context, q Querier, now time.Time, n int, categoryID in
 		where, args = ` AND t.category_id = ?`, append(args, categoryID)
 	}
 	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7), COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'),
-			COALESCE(c.icon, '❓'), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(t.amount_gel_minor, 0))
+			COALESCE(c.icon, ''), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(t.amount_gel_minor, 0))
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY 1, 2, 5`, args...)

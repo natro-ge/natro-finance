@@ -1,13 +1,13 @@
 {{define "content"}}
 <section class="card auth-card">
-  <h1>₾ Finance</h1>
+  <div class="auth-brand"><span class="brand-mark big">₾</span><h1>Finance</h1></div>
   <p class="muted">Log in with your password and the 6-digit code from your authenticator app.</p>
-  {{with .Error}}<div class="flash error" role="alert">{{.}}</div>{{end}}
+  {{with .Error}}<div class="flash error" role="alert">{{icon "alert"}}<span>{{.}}</span></div>{{end}}
   <form class="stack" method="post" action="/login">
     <input type="hidden" name="next" value="{{.Next}}">
     <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus></label>
     <label>6-digit code <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9A-Za-z\- ]{6,12}" required placeholder="123456"></label>
-    <button type="submit" class="primary">Log in</button>
+    <button type="submit" class="primary">{{icon "lock"}}Log in</button>
     <p class="muted small">Lost your phone? Enter one of your recovery codes instead of the 6-digit code.</p>
   </form>
 </section>

@@ -1,6 +1,9 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Net worth</h1>
+  <div>
+    <p class="eyebrow">Money</p>
+    <h1>Net worth</h1>
+  </div>
   <form class="inline" method="get" action="/networth">
     <select name="range" aria-label="Period" data-autosubmit>
       <option value="3m" {{if eq .Range "3m"}}selected{{end}}>3 months</option>
@@ -14,23 +17,22 @@
 
 {{if not .S.HasData}}
 <section class="card empty">
+  <span class="empty-ico">{{icon "wallet"}}</span>
   <h2>No balances yet</h2>
   <p>Balances come from statements (their closing balance) and from SMS that state one. Import a statement, or add something by hand below.</p>
-  <a class="button primary" href="/import">Import a statement</a>
+  <a class="button primary" href="/import">{{icon "upload"}}Import a statement</a>
 </section>
 {{else}}
 <section class="tiles">
-  <div class="tile">
+  <div class="tile tile-hero">
     <div class="tile-label">Net worth</div>
     <div class="tile-value">{{gel .S.Total}}</div>
-    <div class="tile-delta">
-      {{$d := sub64 .S.Total .MonthStart}}
-      <span class="{{if lt $d 0}}worse{{else}}better{{end}}">{{if lt $d 0}}▼{{else}}▲{{end}} {{gel (abs64 $d)}}</span> since {{.MonthLabel}}
-    </div>
+    {{$d := sub64 .S.Total .MonthStart}}
+    <div class="tile-delta">{{if lt $d 0}}<span class="delta worse">{{icon "chevron-down"}}{{gel (neg $d)}}</span>{{else}}<span class="delta better">{{icon "chevron-up"}}{{gel $d}}</span>{{end}} since {{.MonthLabel}}</div>
   </div>
   <div class="tile">
     <div class="tile-label">Assets</div>
-    <div class="tile-value">{{gel .S.Assets}}</div>
+    <div class="tile-value pos-value">{{gel .S.Assets}}</div>
     <div class="tile-delta muted">{{plural (len .S.Accounts) "bank account"}}{{if .S.Items}} + {{len .S.Items}} by hand{{end}}</div>
   </div>
   <div class="tile">
@@ -45,7 +47,7 @@
   </div>
 </section>
 
-{{with .S.NoRate}}<p class="notice">No NBG rate stored yet for {{range $i, $c := .}}{{if $i}}, {{end}}{{$c}}{{end}}, so those balances count as 0 ₾ for now. Rates are fetched daily while the server runs; <a href="/settings">fetch them now</a>.</p>{{end}}
+{{with .S.NoRate}}<p class="notice">{{icon "alert"}}<span>No NBG rate stored yet for {{range $i, $c := .}}{{if $i}}, {{end}}{{$c}}{{end}}, so those balances count as 0 ₾ for now. Rates are fetched daily while the server runs; <a href="/settings">fetch them now</a>.</span></p>{{end}}
 
 <section class="card">
   <div class="card-head"><h2>Over time</h2><small class="muted">GEL at NBG rates · end of each day</small></div>
@@ -54,10 +56,12 @@
   <script type="application/json" id="networth-data">{{.Chart}}</script>
   <details class="table-view">
     <summary>Show as table</summary>
+    <div class="table-wrap">
     <table class="simple">
       <thead><tr><th>Date</th><th class="num">Net worth</th></tr></thead>
       <tbody>{{range .Points}}<tr><td>{{dateLong .Date}}</td><td class="num">{{gel .Total}}</td></tr>{{end}}</tbody>
     </table>
+    </div>
   </details>
   {{else}}<p class="muted">The chart appears once there are two days of history.</p>{{end}}
 </section>
@@ -66,21 +70,15 @@
 <section class="card">
   <div class="card-head"><h2>Bank accounts</h2><small class="muted">latest balance the bank stated, plus newer captures</small></div>
   {{if .S.Accounts}}
-  <div class="table-wrap">
-  <table class="simple">
-    <thead><tr><th>Account</th><th class="num">Balance</th><th class="num">In GEL</th><th>As of</th></tr></thead>
-    <tbody>
+  <ul class="rows">
     {{range .S.Accounts}}
-      <tr>
-        <td>{{.Label}}</td>
-        <td class="num">{{money .Balance .Currency}}</td>
-        <td class="num">{{if .HasRate}}{{gel .GEL}}{{else}}<span class="muted">no rate</span>{{end}}</td>
-        <td class="muted">{{dateLong .AnchorAt}} · {{.SourceLabel}}{{if .After}} + {{plural .After "newer capture"}}{{end}}</td>
-      </tr>
+    <li>
+      <span class="row-ico">{{icon "landmark"}}</span>
+      <span class="row-main">{{.Label}}<small>{{dateLong .AnchorAt}} · {{.SourceLabel}}{{if .After}} + {{plural .After "newer capture"}}{{end}}</small></span>
+      <span class="row-val">{{money .Balance .Currency}}{{if ne .Currency "GEL"}}<small>{{if .HasRate}}≈ {{gel .GEL}}{{else}}no rate{{end}}</small>{{end}}</span>
+    </li>
     {{end}}
-    </tbody>
-  </table>
-  </div>
+  </ul>
   {{end}}
   {{with .S.Unknown}}<p class="muted small">No balance known yet for {{range $i, $a := .}}{{if $i}}, {{end}}{{$a.Label}}{{end}}: it appears after a statement with a balance is imported.</p>{{end}}
   <p class="muted small">Statements give the booked balance. SMS give the available balance, with card holds already taken off. TBC SMS state a balance; BoG SMS don't, so BoG balances run from the last statement plus the payments captured since.</p>
@@ -106,7 +104,7 @@
             <button type="submit" class="ghost">Save</button>
           </form>
         </td>
-        <td><form method="post" action="/networth/items/{{.ID}}/delete"><button type="submit" class="ghost danger" aria-label="Remove {{.Name}}">Remove</button></form></td>
+        <td><form method="post" action="/networth/items/{{.ID}}/delete"><button type="submit" class="icon-btn danger" aria-label="Remove {{.Name}}" title="Remove">{{icon "trash"}}</button></form></td>
       </tr>
     {{end}}
     </tbody>
@@ -120,7 +118,7 @@
     <select name="currency" aria-label="Currency">{{range .Currencies}}<option>{{.}}</option>{{end}}</select>
     <input type="text" name="value" inputmode="decimal" size="10" placeholder="Amount" aria-label="Amount" required>
     <input type="date" name="date" value="{{.Today}}" aria-label="As of">
-    <button type="submit" class="primary">Add</button>
+    <button type="submit" class="primary">{{icon "plus"}}Add</button>
   </form>
 </section>
 {{end}}

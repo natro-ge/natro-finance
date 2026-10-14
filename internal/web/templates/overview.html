@@ -1,127 +1,144 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>{{.Month}}</h1>
-  <a class="button ghost" href="/transactions?from={{.MonthFrom}}">All transactions this month →</a>
+  <div>
+    <p class="eyebrow">Overview</p>
+    <h1>{{.Month}}</h1>
+  </div>
+  <a class="button ghost" href="/transactions?from={{.MonthFrom}}">{{icon "receipt"}}This month's transactions</a>
 </div>
 
 {{if not .HasData}}
 <section class="card empty">
+  <span class="empty-ico">{{icon "upload"}}</span>
   <h2>No transactions yet</h2>
   <p>Export a statement (.xlsx) from TBC or Bank of Georgia internet banking and import it. Instructions are in <code>docs/PHASE0.md</code>.</p>
-  <a class="button primary" href="/import">Import a statement</a>
+  <a class="button primary" href="/import">{{icon "upload"}}Import a statement</a>
 </section>
 {{else}}
 
 <section class="tiles">
-  <div class="tile">
+  <div class="tile tile-hero">
     <div class="tile-label">Spent this month</div>
     <div class="tile-value">{{gel .This.Spending}}</div>
     <div class="tile-delta">
-      {{$d := sub64 .This.Spending .PrevSamePoint.Spending}}
-      {{if gt .PrevSamePoint.Spending 0}}
-        <span class="{{if gt $d 0}}worse{{else}}better{{end}}">{{if gt $d 0}}▲{{else}}▼{{end}} {{gel (abs64 $d)}}</span>
-        vs {{.PrevMonth}} at this point
-      {{else}}<span class="muted">nothing to compare yet</span>{{end}}
-      {{if .YearAgoLabel}}{{$y := sub64 .This.Spending .YearAgo}}
-        <br><a class="quiet" href="/trends?view=yoy"><span class="{{if gt $y 0}}worse{{else}}better{{end}}">{{if gt $y 0}}▲{{else}}▼{{end}} {{gel (abs64 $y)}}</span> vs {{.YearAgoLabel}}</a>
-      {{end}}
+      {{if gt .PrevSamePoint.Spending 0}}{{template "delta" (sub64 .This.Spending .PrevSamePoint.Spending)}} vs {{.PrevMonth}} at this point{{else}}<span class="muted">nothing to compare yet</span>{{end}}
     </div>
+    {{if .YearAgoLabel}}<div class="tile-delta"><a class="quiet" href="/trends?view=yoy">{{template "delta" (sub64 .This.Spending .YearAgo)}} vs {{.YearAgoLabel}}</a></div>{{end}}
   </div>
   <div class="tile">
     <div class="tile-label">Income this month</div>
-    <div class="tile-value">{{gel .This.Income}}</div>
+    <div class="tile-value pos-value">{{gel .This.Income}}</div>
     <div class="tile-delta muted">{{.PrevMonth}}: {{gel .Prev.Income}}</div>
   </div>
   <div class="tile">
     <div class="tile-label">{{.PrevMonth}} spending</div>
     <div class="tile-value">{{gel .Prev.Spending}}</div>
-    <div class="tile-delta muted">net {{gelSigned (sub64 .Prev.Income .Prev.Spending)}}</div>
+    {{$net := sub64 .Prev.Income .Prev.Spending}}
+    <div class="tile-delta">net <span class="{{if lt $net 0}}worse{{else}}better{{end}}">{{gelSigned $net}}</span></div>
   </div>
   <div class="tile">
     <div class="tile-label">Auto-categorized</div>
     <div class="tile-value">{{.Coverage.Percent}}%</div>
+    <div class="meter" aria-hidden="true"><span style="width: {{.Coverage.Percent}}%"></span></div>
     <div class="tile-delta">
-      {{if gt .Coverage.Uncategorized 0}}<a href="/transactions?category=none&amp;internal=no">{{.Coverage.Uncategorized}} need a category →</a>
+      {{if gt .Coverage.Uncategorized 0}}<a href="/transactions?category=none&amp;internal=no">{{.Coverage.Uncategorized}} need a category{{icon "chevron-right"}}</a>
       {{else}}<span class="better">everything categorized</span>{{end}}
     </div>
   </div>
 </section>
 
 {{if gt .This.Unconverted 0}}
-<p class="notice">{{.This.Unconverted}} foreign-currency transactions this month have no GEL amount yet and are left out of totals. <a href="/settings">Fetch NBG rates</a>.</p>
+<p class="notice">{{icon "alert"}}<span>{{.This.Unconverted}} foreign-currency transactions this month have no GEL amount yet and are left out of totals. <a href="/settings">Fetch NBG rates</a>.</span></p>
 {{end}}
 
-{{with .BudgetTop}}
-<section class="card">
-  <div class="card-head"><h2>Budgets</h2><a href="/budgets">{{plural $.Budgets.DaysLeft "day"}} left{{if $.BudgetMore}} · {{$.BudgetMore}} more{{end}} →</a></div>
-  <ul class="barlist cols-2">
-  {{range .}}
-    <li>
-      <a class="barlist-label" href="/transactions?from={{$.MonthFrom}}&amp;category={{.CategoryID}}">{{.Icon}} {{.Name}}</a>
-      <span class="barlist-value">{{.Percent}}%</span>
-      <span class="bar {{budgetClass .Percent}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></span>
-      <small class="barlist-sub muted">{{gel .Spent}} of {{gel .Limit}}{{if lt .Left 0}} · <span class="worse">over by {{gel (neg .Left)}}</span>{{end}}</small>
-    </li>
-  {{end}}
-  </ul>
-</section>
-{{else}}
-<p class="muted small">No budgets yet. <a href="/budgets">Set monthly budgets</a>: the page suggests amounts from your average spending.</p>
-{{end}}
-
-<div class="grid-2">
-  <section class="card">
-    <div class="card-head"><h2>Top categories</h2><a href="/trends">Trends →</a></div>
+<div class="grid-main">
+  <section class="card donut-card">
+    <div class="card-head"><h2>Where it went</h2><a class="more" href="/trends">Trends{{icon "chevron-right"}}</a></div>
     {{if .Categories}}
-    <ul class="barlist">
-      {{$max := .MaxCategory}}{{$from := .MonthFrom}}
-      {{range .Categories}}
-      <li>
-        <a class="barlist-label" href="/transactions?from={{$from}}&amp;category={{if eq .CategoryID 0}}none{{else}}{{.CategoryID}}{{end}}">{{.Icon}} {{.Name}}</a>
-        <span class="barlist-value">{{gel .Amount}}</span>
-        <span class="bar" aria-hidden="true"><span style="width: {{widthPct .Amount $max}}"></span></span>
-        <small class="muted barlist-sub">{{plural .Count "transaction"}}{{if gt .Prev 0}} · {{gel .Prev}} last month{{end}}</small>
-      </li>
-      {{end}}
-    </ul>
+    <div class="donut-wrap">
+      <div class="donut">
+        <canvas id="donut-chart" role="img" aria-label="Spending by category this month"></canvas>
+        <div class="donut-center"><small>Spent</small><strong>{{gel .This.Spending}}</strong></div>
+      </div>
+      <script type="application/json" id="donut-data">{{.Donut}}</script>
+      {{$from := .MonthFrom}}{{$total := .This.Spending}}
+      <ul class="legend">
+        {{range .Categories}}
+        <li><a href="/transactions?from={{$from}}&amp;category={{if eq .CategoryID 0}}none{{else}}{{.CategoryID}}{{end}}">
+          {{catIcon .Icon}}
+          <span class="legend-name">{{.Name}}<small>{{plural .Count "payment"}}{{if gt .Prev 0}} · {{gel .Prev}} last month{{end}}</small></span>
+          <span class="legend-val">{{gel .Amount}}<small>{{pct .Amount $total}}%</small></span>
+        </a></li>
+        {{end}}
+      </ul>
+    </div>
     {{else}}<p class="muted">No spending yet this month.</p>{{end}}
   </section>
 
   <section class="card">
-    <div class="card-head"><h2>Net worth</h2><a href="/networth">Details →</a></div>
+    <div class="card-head"><h2>Net worth</h2><a class="more" href="/networth">Details{{icon "chevron-right"}}</a></div>
     {{if .NetWorth.HasData}}
-    <p class="big-number">{{gel .NetWorth.Total}}
-      {{$d := sub64 .NetWorth.Total .NetWorthPrev}}<small class="{{if lt $d 0}}worse{{else}}better{{end}}">{{if lt $d 0}}▼{{else}}▲{{end}} {{gel (abs64 $d)}} this month</small></p>
-    <table class="simple">
-      <tbody>
+    {{$d := sub64 .NetWorth.Total .NetWorthPrev}}
+    <p class="big-number">{{gel .NetWorth.Total}}</p>
+    <p class="big-sub">{{if lt $d 0}}<span class="delta worse">{{icon "chevron-down"}}{{gel (neg $d)}}</span>{{else}}<span class="delta better">{{icon "chevron-up"}}{{gel $d}}</span>{{end}} this month</p>
+    <ul class="rows">
       {{range .NetWorth.Accounts}}
-        <tr><td>{{.Label}}</td><td class="muted">{{date .AnchorAt}}{{if .After}} +{{.After}}{{end}}</td><td class="num">{{money .Balance .Currency}}</td></tr>
+      <li><span class="row-ico">{{icon "landmark"}}</span><span class="row-main">{{.Label}}<small>{{date .AnchorAt}}{{if .After}} + {{.After}} since{{end}}</small></span><span class="row-val">{{money .Balance .Currency}}</span></li>
       {{end}}
       {{range .NetWorth.Items}}
-        <tr><td>{{.Name}}</td><td class="muted">{{date .Date}}</td><td class="num">{{if eq .Kind "debt"}}−{{end}}{{money .Value .Currency}}</td></tr>
+      <li><span class="row-ico">{{icon "wallet"}}</span><span class="row-main">{{.Name}}<small>{{date .Date}} · {{if eq .Kind "debt"}}debt{{else}}by hand{{end}}</small></span><span class="row-val">{{if eq .Kind "debt"}}−{{end}}{{money .Value .Currency}}</span></li>
       {{end}}
-      </tbody>
-    </table>
+    </ul>
     {{else}}<p class="muted">Statements with a balance and TBC SMS show balances here.</p>{{end}}
   </section>
 </div>
 
-<section class="card">
-  <div class="card-head"><h2>Latest transactions</h2><a href="/transactions">All →</a></div>
-  <div class="table-wrap">
-  <table class="tx">
-    <tbody>
-    {{range .Latest}}
-      <tr class="{{if .IsInternalTransfer}}internal{{end}}">
-        <td class="when"><span>{{date .OccurredAt}}</span></td>
-        <td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}</strong><small class="muted desc">{{.AccountLabel}}</small></td>
-        <td class="cat">{{template "catbadge" .}}</td>
-        <td class="num">{{template "amount" .}}</td>
-      </tr>
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Income and spending</h2><small class="muted">last 6 months</small></div>
+    <div class="chart-box short"><canvas id="flow-chart" role="img" aria-label="Income and spending per month"></canvas></div>
+    <script type="application/json" id="flow-data">{{.Flow}}</script>
+    {{$net := sub64 .This.Income .This.Spending}}
+    <p class="flow-foot"><span>{{.Month}}</span><span class="{{if lt $net 0}}worse{{else}}better{{end}}">{{gelSigned $net}}</span></p>
+  </section>
+
+  {{with .BudgetTop}}
+  <section class="card">
+    <div class="card-head"><h2>Budgets</h2><a class="more" href="/budgets">{{plural $.Budgets.DaysLeft "day"}} left{{if $.BudgetMore}} · {{$.BudgetMore}} more{{end}}{{icon "chevron-right"}}</a></div>
+    <ul class="barlist">
+    {{range .}}
+      <li>
+        <a class="barlist-label" href="/transactions?from={{$.MonthFrom}}&amp;category={{.CategoryID}}">{{template "catname" .}}</a>
+        <span class="barlist-value">{{.Percent}}%</span>
+        <span class="bar {{budgetClass .Percent}}" aria-hidden="true"><span style="width: {{widthPct .Spent .Limit}}"></span></span>
+        <small class="barlist-sub muted">{{gel .Spent}} of {{gel .Limit}}{{if lt .Left 0}} · <span class="worse">over by {{gel (neg .Left)}}</span>{{end}}</small>
+      </li>
     {{end}}
-    </tbody>
-  </table>
-  </div>
+    </ul>
+  </section>
+  {{else}}
+  <section class="card empty compact">
+    <span class="empty-ico">{{icon "target"}}</span>
+    <h2>No budgets yet</h2>
+    <p>The Budgets page suggests amounts from your average spending.</p>
+    <a class="button ghost" href="/budgets">Set monthly budgets</a>
+  </section>
+  {{end}}
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Latest transactions</h2><a class="more" href="/transactions">All{{icon "chevron-right"}}</a></div>
+  <ul class="feed">
+  {{$prev := ""}}
+  {{range .Latest}}{{$day := dayLabel .OccurredAt}}
+    {{if ne $day $prev}}<li class="feed-day">{{$day}}</li>{{end}}{{$prev = $day}}
+    <li class="feed-row{{if .IsInternalTransfer}} internal{{end}}">
+      {{if and .IsInternalTransfer (not .CategoryName)}}{{catIcon "arrows"}}{{else}}{{catIcon .CategoryIcon}}{{end}}
+      <span class="feed-main"><strong>{{template "payee" .}}</strong><small>{{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}} · {{.AccountLabel}}</small></span>
+      <span class="feed-amt">{{template "amount" .}}<small class="muted">{{clock .OccurredAt}}</small></span>
+    </li>
+  {{end}}
+  </ul>
 </section>
 {{end}}
 {{end}}

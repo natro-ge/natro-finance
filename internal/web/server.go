@@ -5,6 +5,7 @@ package web
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/hex"
@@ -85,7 +86,13 @@ var funcs = template.FuncMap{
 		}
 		return ""
 	},
-	"mul64": func(a, b int64) int64 { return a * b },
+	"mul64":     func(a, b int64) int64 { return a * b },
+	"icon":      uiIcon,
+	"catIcon":   categoryBadge,
+	"iconAttrs": iconAttrs,
+	"catColor":  categoryColor,
+	"asset":     assetURL,
+	"sprite":    func() string { buildSprite(); return spriteURL },
 	// pctChange is the relative change from before to now ("+12%"), or "" without a base.
 	"pctChange": func(now, before int64) string {
 		if before <= 0 {
@@ -127,6 +134,7 @@ var funcs = template.FuncMap{
 		return "neg"
 	},
 	"date":     fmtDate,
+	"dayLabel": dayLabel,
 	"dateLong": fmtDateLong,
 	"clock":    fmtClock,
 	"sources":  store.SourceLabel,
@@ -185,6 +193,27 @@ func fmtDate(s string) string {
 		return s
 	}
 	return t.Format("02 Jan")
+}
+
+// dayLabel heads a day's transactions: "Today", "Yesterday", "Monday, 12 October".
+func dayLabel(s string) string {
+	t, err := store.ParseTime(s)
+	if err != nil {
+		return s
+	}
+	now := time.Now().In(store.Tbilisi)
+	t = t.In(store.Tbilisi)
+	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, store.Tbilisi)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, store.Tbilisi)
+	switch {
+	case day.Equal(today):
+		return "Today"
+	case day.Equal(today.AddDate(0, 0, -1)):
+		return "Yesterday"
+	case t.Year() == now.Year():
+		return t.Format("Monday, 2 January")
+	}
+	return t.Format("Monday, 2 January 2006")
 }
 
 func fmtDateLong(s string) string {
@@ -283,6 +312,7 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
 	root.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	root.HandleFunc("GET /static/icons.svg", s.iconSprite)
 	root.HandleFunc("GET /static/icon-192.png", s.iconPNG(192))
 	root.HandleFunc("GET /static/icon-512.png", s.iconPNG(512))
 	root.HandleFunc("GET /manifest.webmanifest", s.manifest)
@@ -346,8 +376,11 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		if !strings.HasPrefix(r.URL.Path, "/static/") {
+		switch {
+		case !strings.HasPrefix(r.URL.Path, "/static/"):
 			h.Set("Cache-Control", "no-store") // never cache financial data
+		case r.URL.Query().Has("v"): // versioned by content (assetURL)
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
@@ -375,6 +408,28 @@ func hostCheck(allowed []string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+var (
+	assetMu   sync.Mutex
+	assetURLs = map[string]string{}
+)
+
+// assetURL links a static file with a hash of its content, so browsers
+// cache it for good and fetch the new one after a deploy.
+func assetURL(name string) string {
+	assetMu.Lock()
+	defer assetMu.Unlock()
+	if u, ok := assetURLs[name]; ok {
+		return u
+	}
+	u := "/static/" + name
+	if b, err := staticFS.ReadFile("static/" + name); err == nil {
+		sum := sha256.Sum256(b)
+		u += "?v=" + hex.EncodeToString(sum[:4])
+	}
+	assetURLs[name] = u
+	return u
 }
 
 func newToken() string {

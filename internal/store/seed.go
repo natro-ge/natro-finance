@@ -18,32 +18,33 @@ const (
 	CatTransfersOut  = "Transfers to people"
 )
 
+// icon is a key into the dashboard's icon set (internal/web/icons.go).
 type seedCategory struct {
 	name, icon, kind string
 }
 
 var seedCategories = []seedCategory{
-	{"Groceries", "🛒", "expense"},
-	{"Restaurants & Cafés", "🍽️", "expense"},
-	{"Food delivery", "🛵", "expense"},
-	{"Taxi", "🚕", "expense"},
-	{"Fuel", "⛽", "expense"},
-	{"Public transport", "🚌", "expense"},
-	{"Utilities", "💡", "expense"},
-	{"Mobile & Internet", "📶", "expense"},
-	{"Rent", "🏠", "expense"},
-	{"Health & Pharmacy", "💊", "expense"},
-	{"Shopping", "🛍️", "expense"},
-	{"Entertainment", "🎬", "expense"},
-	{"Subscriptions", "🔁", "expense"},
-	{"Travel", "✈️", "expense"},
-	{"Education", "🎓", "expense"},
-	{"Gifts", "🎁", "expense"},
-	{"Fees & Interest", "🏦", "expense"},
-	{"Cash withdrawals", "💵", "expense"},
-	{"Transfers (internal)", "🔄", "transfer"},
-	{"Income: Salary", "💼", "income"},
-	{"Income: Other", "💰", "income"},
+	{"Groceries", "cart", "expense"},
+	{"Restaurants & Cafés", "utensils", "expense"},
+	{"Food delivery", "scooter", "expense"},
+	{"Taxi", "car", "expense"},
+	{"Fuel", "fuel", "expense"},
+	{"Public transport", "bus", "expense"},
+	{"Utilities", "bulb", "expense"},
+	{"Mobile & Internet", "wifi", "expense"},
+	{"Rent", "home", "expense"},
+	{"Health & Pharmacy", "pill", "expense"},
+	{"Shopping", "bag", "expense"},
+	{"Entertainment", "film", "expense"},
+	{"Subscriptions", "repeat", "expense"},
+	{"Travel", "plane", "expense"},
+	{"Education", "cap", "expense"},
+	{"Gifts", "gift", "expense"},
+	{"Fees & Interest", "percent", "expense"},
+	{"Cash withdrawals", "banknote", "expense"},
+	{"Transfers (internal)", "arrows", "transfer"},
+	{"Income: Salary", "briefcase", "income"},
+	{"Income: Other", "coins", "income"},
 }
 
 // seedRules maps a category to merchant patterns ("contains", matched on
@@ -83,9 +84,9 @@ var seedRulesV2 = []struct {
 
 // seedCategoriesV3 fill gaps seen in real statements.
 var seedCategoriesV3 = []seedCategory{
-	{CatTransfersOut, "👥", "expense"},
-	{"Personal care", "💇", "expense"},
-	{"Government & fees", "🏛️", "expense"},
+	{CatTransfersOut, "users", "expense"},
+	{"Personal care", "scissors", "expense"},
+	{"Government & fees", "landmark", "expense"},
 }
 
 var seedRulesV3 = []struct {

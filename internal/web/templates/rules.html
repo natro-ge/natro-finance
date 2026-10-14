@@ -1,61 +1,57 @@
 {{define "content"}}
 <div class="page-head">
-  <h1>Rules &amp; merchants</h1>
-  <form method="post" action="/recategorize"><button class="ghost" type="submit">Re-run categorization</button></form>
+  <div>
+    <p class="eyebrow">Data</p>
+    <h1>Rules &amp; merchants</h1>
+  </div>
+  <form method="post" action="/recategorize"><button class="ghost" type="submit">{{icon "refresh"}}Re-run categorization</button></form>
 </div>
 
 <section class="tiles">
-  <div class="tile"><div class="tile-label">Auto-categorized</div><div class="tile-value">{{.Coverage.Percent}}%</div><div class="tile-delta muted">goal for Phase 1: 90%</div></div>
-  <div class="tile"><div class="tile-label">Uncategorized</div><div class="tile-value">{{.Coverage.Uncategorized}}</div><div class="tile-delta"><a href="/transactions?category=none&amp;internal=no">review →</a></div></div>
+  <div class="tile"><div class="tile-label">Auto-categorized</div><div class="tile-value">{{.Coverage.Percent}}%</div>
+    <div class="meter" aria-hidden="true"><span style="width: {{.Coverage.Percent}}%"></span></div><div class="tile-delta muted">goal for Phase 1: 90%</div></div>
+  <div class="tile"><div class="tile-label">Uncategorized</div><div class="tile-value">{{.Coverage.Uncategorized}}</div><div class="tile-delta"><a href="/transactions?category=none&amp;internal=no">review{{icon "chevron-right"}}</a></div></div>
   <div class="tile"><div class="tile-label">Set by you</div><div class="tile-value">{{.Coverage.ByUser}}</div><div class="tile-delta muted">transactions</div></div>
-  <div class="tile"><div class="tile-label">Internal transfers</div><div class="tile-value">{{.Coverage.Internal}}</div><div class="tile-delta muted">excluded from totals</div></div>
+  <div class="tile"><div class="tile-label">Own transfers</div><div class="tile-value">{{.Coverage.Internal}}</div><div class="tile-delta muted">left out of totals</div></div>
 </section>
 
 {{if .AI}}
 <section class="card">
-  <div class="card-head"><h2>🤖 AI suggestions to confirm</h2><small class="muted">confirming creates a rule</small></div>
-  <table class="simple review">
-    <tbody>
+  <div class="card-head"><h2 class="with-ico">{{icon "sparkles"}}AI suggestions to confirm</h2><small class="muted">confirming creates a rule</small></div>
+  <ul class="review">
     {{range .AI}}{{$sel := .CategoryID}}
-      <tr>
-        <td><a href="/transactions?merchant={{.MerchantID}}"><strong>{{.Merchant}}</strong></a><small class="muted"> {{plural .Count "transaction"}}</small></td>
-        <td>
-          <form class="inline" method="post" action="/merchants/{{.MerchantID}}/category">
-            <select name="category" aria-label="Category for {{.Merchant}}">
-              {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{if eq64 .ID $sel}}selected{{end}}>{{.Icon}} {{.Name}}</option>{{end}}{{end}}
-            </select>
-            <button type="submit" class="primary">Confirm</button>
-          </form>
-        </td>
-      </tr>
+    <li>
+      <a class="row-main" href="/transactions?merchant={{.MerchantID}}"><strong>{{.Merchant}}</strong><small>{{plural .Count "transaction"}}</small></a>
+      <form class="inline" method="post" action="/merchants/{{.MerchantID}}/category">
+        <select name="category" aria-label="Category for {{.Merchant}}">
+          {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $sel}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}
+        </select>
+        <button type="submit" class="primary">{{icon "check"}}Confirm</button>
+      </form>
+    </li>
     {{end}}
-    </tbody>
-  </table>
+  </ul>
 </section>
 {{end}}
 
 <section class="card">
   <div class="card-head"><h2>Merchants without a category</h2><small class="muted">busiest first · saving creates a rule</small></div>
   {{if .Review}}
-  <table class="simple review">
-    <tbody>
+  <ul class="review">
     {{range .Review}}
-      <tr>
-        <td><a href="/transactions?merchant={{.ID}}"><strong>{{.Name}}</strong></a><small class="muted"> {{.Uncategorized}} of {{.Count}} uncategorized</small></td>
-        <td>
-          <form class="inline" method="post" action="/merchants/{{.ID}}/category">
-            <select name="category" aria-label="Category for {{.Name}}">
-              <option value="">Choose…</option>
-              {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}">{{.Icon}} {{.Name}}</option>{{end}}{{end}}
-            </select>
-            <button type="submit" class="primary">Save</button>
-          </form>
-        </td>
-      </tr>
+    <li>
+      <a class="row-main" href="/transactions?merchant={{.ID}}"><strong>{{.Name}}</strong><small>{{.Uncategorized}} of {{.Count}} uncategorized</small></a>
+      <form class="inline" method="post" action="/merchants/{{.ID}}/category">
+        <select name="category" aria-label="Category for {{.Name}}" required>
+          <option value="">Choose…</option>
+          {{range $.Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}{{end}}
+        </select>
+        <button type="submit" class="primary">Save</button>
+      </form>
+    </li>
     {{end}}
-    </tbody>
-  </table>
-  {{else}}<p class="muted">Every merchant has a category. 🎉</p>{{end}}
+  </ul>
+  {{else}}<p class="muted">Every merchant has a category.</p>{{end}}
 </section>
 
 <div class="grid-2">
@@ -80,10 +76,10 @@
       <label>Category
         <select name="category" required>
           <option value="">Choose…</option>
-          {{range .Categories}}<option value="{{.ID}}">{{.Icon}} {{.Name}}</option>{{end}}
+          {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
         </select>
       </label>
-      <button type="submit" class="primary">Add rule</button>
+      <button type="submit" class="primary">{{icon "plus"}}Add rule</button>
       <p class="muted small">Your rules always win over the built-in ones. “Contains” matches whole words, so SPAR won’t match SPARK.</p>
     </form>
   </section>
@@ -91,11 +87,16 @@
     <div class="card-head"><h2>Add a category</h2></div>
     <form class="stack" method="post" action="/categories">
       <label>Name <input type="text" name="name" required placeholder="e.g. Pets"></label>
-      <label>Icon (emoji) <input type="text" name="icon" maxlength="8" placeholder="🐶"></label>
+      <label>Icon
+        <select name="icon">
+          {{range .Icons}}<option value="{{.Key}}" {{iconAttrs .Key}} {{if eq .Key "tag"}}selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
       <label>Kind
         <select name="kind"><option value="expense">expense</option><option value="income">income</option><option value="transfer">transfer</option></select>
       </label>
-      <button type="submit" class="primary">Add category</button>
+      <button type="submit" class="primary">{{icon "plus"}}Add category</button>
+      <p class="muted small">Each icon has its own colour, used on its disc and in the charts.</p>
     </form>
   </section>
 </div>
@@ -111,8 +112,8 @@
         <td><span class="badge origin-{{.Origin}}">{{.Origin}}</span></td>
         <td class="muted">{{.Field}} {{.MatchType}}</td>
         <td><code>{{.Pattern}}</code></td>
-        <td>{{.CategoryIcon}} {{.CategoryName}}</td>
-        <td class="num"><form method="post" action="/rules/{{.ID}}/delete"><button class="ghost danger" type="submit" aria-label="Delete rule {{.Pattern}}">Delete</button></form></td>
+        <td><span class="cat-name">{{catIcon .CategoryIcon}}<span>{{.CategoryName}}</span></span></td>
+        <td class="num"><form method="post" action="/rules/{{.ID}}/delete"><button class="icon-btn danger" type="submit" aria-label="Delete rule {{.Pattern}}" title="Delete">{{icon "trash"}}</button></form></td>
       </tr>
     {{end}}
     </tbody>
