@@ -26,3 +26,5 @@ Thumbs.db
 .DS_Store
 /finance.exe~
 *.exe~
+# Private keys (e.g. the backup key from GO-LIVE step 9) never go in the repo
+*.key
