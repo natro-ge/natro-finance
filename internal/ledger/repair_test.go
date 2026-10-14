@@ -46,3 +46,33 @@ func TestRepairCardConversions(t *testing.T) {
 		t.Errorf("second run changed %d", n)
 	}
 }
+
+func TestRepairUnpairsWrongLeg(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	desc := "გადახდა - თანხა: GEL10.29; ობიექტი: GOOGLE *YouTube, United States of America; MCC:5815; თარიღი: 10/10/2026 00:00; " +
+		"ბარათის No: ****2567; ბანკის კონვერტაციის კურსი (USD-GEL): 2.7213"
+	day := time.Date(2026, 10, 10, 0, 0, 0, 0, store.Tbilisi)
+	gel, _, _ := store.EnsureAccount(ctx, db, "BOG", "GE00BG••••0001", "GEL")
+	usd, _, _ := store.EnsureAccount(ctx, db, "BOG", "GE00BG••••0001", "USD")
+	fee := store.Transaction{AccountID: gel, OccurredAt: store.FormatTime(day), AmountMinor: -15, Currency: "GEL", Type: store.TypeFX,
+		Description: desc, Status: store.StatusConfirmed, Sources: store.SourceStatement, IsInternalTransfer: true}
+	leg := store.Transaction{AccountID: usd, OccurredAt: store.FormatTime(day), AmountMinor: 636, Currency: "USD", Type: store.TypeFX,
+		Description: "ჩარიცხვა - თანხა USD6.36; ავტომატური კონვერტაცია", Status: store.StatusConfirmed, Sources: store.SourceStatement, IsInternalTransfer: true}
+	store.InsertTransaction(ctx, db, &fee)
+	store.InsertTransaction(ctx, db, &leg)
+	db.Exec(`UPDATE transactions SET transfer_pair_id = ? WHERE id = ?`, leg.ID, fee.ID)
+	db.Exec(`UPDATE transactions SET transfer_pair_id = ? WHERE id = ?`, fee.ID, leg.ID)
+
+	if n, err := RepairCardConversions(ctx, db); err != nil || n != 1 {
+		t.Fatalf("repaired %d, %v", n, err)
+	}
+	f, _ := store.GetTransaction(ctx, db, fee.ID)
+	l, _ := store.GetTransaction(ctx, db, leg.ID)
+	if f.Type != store.TypeFee || f.TransferPairID.Valid || f.IsInternalTransfer {
+		t.Errorf("fee = %+v", f)
+	}
+	if l.TransferPairID.Valid || !l.IsInternalTransfer || l.Type != store.TypeFX {
+		t.Errorf("exchange leg = %+v", l)
+	}
+}
