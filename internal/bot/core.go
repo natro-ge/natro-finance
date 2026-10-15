@@ -5,7 +5,6 @@ package bot
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"html"
@@ -15,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/networth"
@@ -261,107 +259,6 @@ func (c *Core) SetAmount(ctx context.Context, txID int64, text string) (Reply, e
 	return c.TxMessage(ctx, txID)
 }
 
-// AddCash logs a cash expense: "/add 15 taxi" or "/add 4.5 coffee with Nino".
-func (c *Core) AddCash(ctx context.Context, args string) (string, error) {
-	f := strings.Fields(args)
-	if len(f) == 0 {
-		return "", errors.New("usage: /add 15 taxi")
-	}
-	amt, err := money.Parse(f[0])
-	if err != nil || amt <= 0 {
-		return "", errors.New("start with the amount, e.g. /add 15 taxi")
-	}
-	desc := strings.TrimSpace(strings.Join(f[1:], " "))
-	var txID int64
-	var catName string
-	err = c.DB.InTx(ctx, func(tx *sql.Tx) error {
-		accID, created, err := store.EnsureAccount(ctx, tx, "CASH", "", "GEL")
-		if err != nil {
-			return err
-		}
-		if created {
-			if _, err := tx.ExecContext(ctx, `UPDATE accounts SET name = 'Cash', type = 'cash' WHERE id = ?`, accID); err != nil {
-				return err
-			}
-		}
-		catID, name, err := guessCategory(ctx, tx, desc)
-		if err != nil {
-			return err
-		}
-		catName = name
-		t := store.Transaction{
-			AccountID: accID, OccurredAt: store.FormatTime(c.now()), AmountMinor: -amt, Currency: "GEL",
-			AmountGELMinor: sql.NullInt64{Int64: -amt, Valid: true}, FXRate: sql.NullFloat64{Float64: 1, Valid: true},
-			Type: store.TypePurchase, MerchantRaw: desc, Description: desc, Status: store.StatusConfirmed,
-			Sources: store.SourceManual, CategoryID: sql.NullInt64{Int64: catID, Valid: catID != 0},
-			CategoryOrigin: map[bool]string{true: "user", false: "none"}[catID != 0],
-		}
-		if desc != "" {
-			m, err := store.EnsureMerchant(ctx, tx, categorize.Normalize(desc))
-			if err != nil {
-				return err
-			}
-			t.MerchantID = sql.NullInt64{Int64: m.ID, Valid: true}
-		}
-		if err := store.InsertTransaction(ctx, tx, &t); err != nil {
-			return err
-		}
-		txID = t.ID
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	c.setUndo(func(ctx context.Context) (string, error) {
-		_, err := c.DB.ExecContext(ctx, `DELETE FROM transactions WHERE id = ? AND sources = ?`, txID, store.SourceManual)
-		return "Cash expense removed.", err
-	})
-	out := "Logged <b>" + money.FormatCurrency(-amt, "GEL") + "</b> cash"
-	if desc != "" {
-		out += " · " + esc(desc)
-	}
-	if catName != "" {
-		out += "\n<i>" + esc(catName) + "</i>"
-	} else {
-		out += "\n<i>Uncategorized</i>: set it on the dashboard"
-	}
-	return out, nil
-}
-
-// guessCategory matches "/add" words to a category name ("taxi" → Taxi), then to rules.
-func guessCategory(ctx context.Context, q store.Querier, desc string) (int64, string, error) {
-	if desc == "" {
-		return 0, "", nil
-	}
-	cats, err := store.Categories(ctx, q)
-	if err != nil {
-		return 0, "", err
-	}
-	words := strings.Fields(textutil.Fold(desc))
-	for _, cat := range cats {
-		if cat.Kind != "expense" {
-			continue
-		}
-		name := textutil.Fold(cat.Name)
-		for _, w := range words {
-			if len([]rune(w)) >= 3 && categorize.ContainsWord(name, w) {
-				return cat.ID, cat.Name, nil
-			}
-		}
-	}
-	eng, err := categorize.Load(ctx, q)
-	if err != nil {
-		return 0, "", err
-	}
-	res := eng.Categorize(categorize.Input{Merchant: categorize.Normalize(desc), Description: desc, Type: store.TypePurchase})
-	for _, cat := range cats {
-		if cat.ID == res.CategoryID {
-			return cat.ID, cat.Name, nil
-		}
-	}
-	return 0, "", nil
-}
-
 func (c *Core) setUndo(f func(ctx context.Context) (string, error)) {
 	c.mu.Lock()
 	c.undo = f
@@ -504,6 +401,8 @@ const Help = `<b>Commands</b>
 /budget — this month's budgets
 /subs — subscriptions and bills
 /report — last month's report
-/add 15 taxi — log a cash expense
+/add 15 taxi — log a cash expense (/add 20 usd dinner)
+/cash — the cash wallet; after counting, /cash 80
+/owed — who owes you what
 /undo — revert the last change
 Send a statement (.xlsx) to import it.`

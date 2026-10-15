@@ -117,6 +117,9 @@ func (c *Client) RunDaily(ctx context.Context) {
 		today := time.Now().In(store.Tbilisi).Format(store.DateLayout)
 		if _, err := c.Rate(ctx, today, "USD"); err != nil && ctx.Err() == nil {
 			log.Printf("fx: today's rates: %v", err)
+		} else if _, err := c.FillMissing(ctx); err != nil && ctx.Err() == nil {
+			// Captures and cash in other currencies get their GEL amount here.
+			log.Printf("fx: converting: %v", err)
 		}
 		select {
 		case <-ctx.Done():

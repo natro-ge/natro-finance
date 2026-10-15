@@ -4,7 +4,7 @@
 
 {{define "delta"}}{{if gt . 0}}<span class="delta worse">{{icon "chevron-up"}}{{gel .}}</span>{{else if lt . 0}}<span class="delta better">{{icon "chevron-down"}}{{gel (neg .)}}</span>{{else}}<span class="delta muted">no change</span>{{end}}{{end}}
 
-{{define "amount"}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{if and (ne .Currency "GEL") .AmountGELMinor.Valid}}<small class="muted">≈ {{gel (nullInt .AmountGELMinor)}}</small>{{end}}{{if .OriginalCurrency.Valid}}<small class="muted">{{money (nullInt .OriginalAmountMinor) (nullStr .OriginalCurrency)}}</small>{{end}}{{end}}
+{{define "amount"}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{if and (ne .Currency "GEL") .AmountGELMinor.Valid}}<small class="muted">≈ {{gel (nullInt .AmountGELMinor)}}</small>{{end}}{{if .OriginalCurrency.Valid}}<small class="muted">{{money (nullInt .OriginalAmountMinor) (nullStr .OriginalCurrency)}}</small>{{end}}{{if .SharedMinor}}<small class="muted shared">{{icon "users"}}yours {{money .OwnAmount .Currency}}</small>{{end}}{{end}}
 
 {{define "payee"}}{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}{{end}}
 
@@ -54,7 +54,7 @@
 {{define "bankcard"}}
 <article class="bank-card" id="bank-{{.ID}}" style="{{.Style}}">
   <div class="bc-bank">{{.Bank}}</div>
-  <div class="bc-number"><span aria-hidden="true">••••</span> {{.Number}}</div>
+  {{with .Number}}<div class="bc-number"><span aria-hidden="true">••••</span> {{.}}</div>{{end}}
   {{with .Name}}<div class="bc-name">{{.}}</div>{{end}}
   <ul class="bc-balances">
     {{range .Lines}}
@@ -129,5 +129,29 @@
         <button type="button" class="ghost" hx-get="/transactions/{{.ID}}/row" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">Cancel</button>
       </div>
     </form>
+    {{if lt .AmountMinor 0}}
+    <div class="shares-box">
+      <div class="shares-head"><strong class="with-ico">{{icon "users"}}Split with someone</strong><small class="muted">Their part isn't your spending, and it's owed to you until they pay it back (<a href="/owed">Owed to you</a>).</small></div>
+      {{with $.Shares}}
+      <ul class="share-list">
+        {{range .}}
+        <li>
+          <span class="share-who">{{.Person}}</span>
+          <small class="muted">{{if eq .Status "open"}}owes you{{else if eq .Status "paid"}}paid back{{else}}forgiven{{end}}</small>
+          <span class="amt">{{money .Minor .Currency}}</span>
+          <button type="button" class="icon-btn danger" hx-post="/transactions/{{$.T.ID}}/shares/{{.ID}}/remove" hx-target="#tx-{{$.T.ID}}" hx-swap="outerHTML" aria-label="Remove {{.Person}}'s share" title="Remove">{{icon "trash"}}</button>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+      {{with $.ShareError}}<p class="notice">{{icon "alert"}}<span>{{.}}</span></p>{{end}}
+      <form class="inline share-add" hx-post="/transactions/{{.ID}}/shares" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">
+        <input type="text" name="person" list="share-people-{{.ID}}" placeholder="Who owes you" aria-label="Who owes you" required maxlength="40" autocomplete="off">
+        <input type="text" name="amount" inputmode="decimal" size="9" placeholder="{{$.HalfLeft}}" aria-label="Their part, {{.Currency}}" required>
+        <button type="submit" class="ghost">{{icon "plus"}}Add share</button>
+        <datalist id="share-people-{{.ID}}">{{range $.People}}<option value="{{.}}"></option>{{end}}</datalist>
+      </form>
+    </div>
+    {{end}}
   </td>
 </tr>{{end}}{{end}}

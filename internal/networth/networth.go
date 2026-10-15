@@ -36,6 +36,13 @@ type account struct {
 	txs     []txPoint // by time
 }
 
+// owedShare is money someone owes you for part of a payment (store.Share),
+// owed from the payment until it was paid back.
+type owedShare struct {
+	from, to string // stored times; to "" while open
+	gel      int64
+}
+
 // holdWindow matches the reconciliation rule: a capture more than 10 days
 // before a statement's end that it didn't book was a reversed hold
 // (ledger.flagStalePending), so later ones may still be waiting to be booked.
@@ -69,6 +76,8 @@ func (a anchor) after(t txPoint) bool {
 func (a *account) balanceBefore(cutoff string) (bal int64, an anchor, ok bool) {
 	i := sort.Search(len(a.anchors), func(i int) bool { return a.anchors[i].at >= cutoff })
 	switch {
+	case i == 0 && a.Bank == "CASH":
+		return 0, anchor{}, false // the wallet starts with its first count
 	case i > 0:
 		an = a.anchors[i-1]
 		bal = an.balance
@@ -95,6 +104,7 @@ func (a *account) balanceBefore(cutoff string) (bal int64, an anchor, ok bool) {
 type Book struct {
 	accounts []*account
 	items    []store.ManualItem
+	owed     []owedShare
 	rates    rateTable
 	first    string // earliest transaction, stored format
 }
@@ -166,6 +176,18 @@ func Load(ctx context.Context, q store.Querier) (*Book, error) {
 	if b.items, err = store.ManualItems(ctx, q); err != nil {
 		return nil, err
 	}
+	shares, err := store.ListShares(ctx, q, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, sh := range shares {
+		switch sh.Status {
+		case store.ShareOpen:
+			b.owed = append(b.owed, owedShare{from: sh.OccurredAt, gel: sh.GEL})
+		case store.SharePaid:
+			b.owed = append(b.owed, owedShare{from: sh.OccurredAt, to: sh.SettledAt.String, gel: sh.GEL})
+		}
+	}
 	if b.rates, err = loadRates(ctx, q); err != nil {
 		return nil, err
 	}
@@ -190,6 +212,8 @@ func (a AccountBalance) SourceLabel() string {
 		return "statement"
 	case strings.HasSuffix(a.Source, "_sms"):
 		return "SMS"
+	case a.Source == "count":
+		return "cash count"
 	}
 	return a.Source
 }
@@ -208,6 +232,7 @@ type Summary struct {
 	Accounts []AccountBalance // with a known balance
 	Unknown  []store.Account  // never stated a balance (e.g. cash)
 	Items    []ItemValue
+	Owed     int64 // GEL people owe you (open shares of payments)
 	Assets   int64 // GEL
 	Debts    int64 // GEL, positive
 	Total    int64 // GEL
@@ -215,7 +240,7 @@ type Summary struct {
 }
 
 // HasData says whether there's anything to show.
-func (s Summary) HasData() bool { return len(s.Accounts)+len(s.Items) > 0 }
+func (s Summary) HasData() bool { return len(s.Accounts)+len(s.Items) > 0 || s.Owed != 0 }
 
 // Now returns current balances and net worth, converted with the newest
 // stored NBG rate for each currency.
@@ -259,6 +284,8 @@ func (b *Book) Now(now time.Time) Summary {
 		s.Items = append(s.Items, iv)
 		s.add(iv.GEL)
 	}
+	s.Owed = b.owedAt("9999")
+	s.add(s.Owed)
 	for c := range noRate {
 		s.NoRate = append(s.NoRate, c)
 	}
@@ -299,6 +326,17 @@ func (b *Book) TotalAt(day string) int64 {
 		if v, ok := it.ValueOn(day); ok {
 			rate, _ := b.rates.at(it.Currency, day)
 			total += it.Sign() * fx.ToGEL(v.Minor, rate)
+		}
+	}
+	return total + b.owedAt(cutoff)
+}
+
+// owedAt is what people owed you just before cutoff (a stored timestamp).
+func (b *Book) owedAt(cutoff string) int64 {
+	var total int64
+	for _, o := range b.owed {
+		if o.from < cutoff && (o.to == "" || o.to >= cutoff) {
+			total += o.gel
 		}
 	}
 	return total

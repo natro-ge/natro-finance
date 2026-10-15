@@ -237,7 +237,8 @@ func detectTransfers(ctx context.Context, q store.Querier, eng *categorize.Engin
 			}
 		}
 	}
-	return marked, nil
+	// 4. ATM cash goes into the cash wallet, once it's on.
+	return marked, syncCashLegs(ctx, q, eng)
 }
 
 // sameValue: equal amounts in the same currency, or GEL equivalents within 3%.

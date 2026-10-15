@@ -1,0 +1,93 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Money</p>
+    <h1>Owed to you</h1>
+  </div>
+</div>
+
+{{if not .People}}
+<section class="card empty">
+  <span class="empty-ico">{{icon "users"}}</span>
+  <h2>Nobody owes you anything</h2>
+  <p>When you pay for someone, open that payment on the Transactions page and add their part under “Split with someone”. It stops counting as your spending and waits here until they pay you back.</p>
+  <a class="button primary" href="/transactions">{{icon "receipt"}}Transactions</a>
+</section>
+{{else}}
+<section class="tiles cols-3">
+  <div class="tile tile-hero">
+    <div class="tile-label">Owed to you</div>
+    <div class="tile-value">{{gel .Total}}</div>
+    <div class="tile-delta muted">counted in your net worth</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">People</div>
+    <div class="tile-value">{{len .People}}</div>
+    <div class="tile-delta muted">with an open share</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Most</div>
+    <div class="tile-value">{{gel (index .People 0).GEL}}</div>
+    <div class="tile-delta muted">{{(index .People 0).Person}}</div>
+  </div>
+</section>
+
+{{range .People}}
+<section class="card owed-person">
+  <div class="card-head"><h2>{{.Person}}</h2><span class="amt">{{gel .GEL}}</span></div>
+  <form method="post" action="/owed/settle">
+    <ul class="rows owed-shares">
+      {{range .Shares}}
+      <li>
+        <label class="check"><input type="checkbox" name="ids" value="{{.ID}}" checked aria-label="Paid back: {{.Payee}}">
+          <span class="row-main"><strong>{{with .Payee}}{{.}}{{else}}Payment{{end}}</strong><small class="muted">{{dateLong .OccurredAt}} · their part of {{money (neg .PaymentMinor) .Currency}}</small></span>
+        </label>
+        <span class="amt">{{money .Minor .Currency}}</span>
+        <button type="submit" class="ghost small-btn" formaction="/shares/{{.ID}}/forgive" title="They don't need to pay it: it becomes your spending">Forgive</button>
+      </li>
+      {{end}}
+    </ul>
+    {{if .Candidates}}
+    <fieldset class="candidates">
+      <legend>Paid back with</legend>
+      {{range $i, $c := .Candidates}}
+      <label class="check"><input type="radio" name="repayment" value="{{.ID}}" {{if eq $i 0}}checked{{end}}>
+        <span>{{dateLong .OccurredAt}} · {{template "payee" .}} · <strong>{{money .AmountMinor .Currency}}</strong>{{if .Sure}} <span class="badge">name and amount match</span>{{else if .NameMatch}} <span class="badge">name matches</span>{{else}} <span class="badge">amount matches</span>{{end}}</span>
+      </label>
+      {{end}}
+    </fieldset>
+    {{else}}
+    <p class="muted small">No matching money has come in yet. Transfers from {{.Person}}, or of the same amount, show up here once they're captured or imported.</p>
+    {{end}}
+    <div class="edit-actions">
+      {{if .Candidates}}<button type="submit" class="primary">{{icon "check"}}Mark paid back</button>{{end}}
+      <button type="submit" class="ghost" formaction="/owed/cash">{{icon "banknote"}}Paid back in cash</button>
+    </div>
+  </form>
+</section>
+{{end}}
+{{end}}
+
+{{with .Settled}}
+<section class="card">
+  <div class="card-head"><h2>Settled</h2><small class="muted">latest {{len .}}</small></div>
+  <div class="table-wrap">
+  <table class="simple">
+    <thead><tr><th>Who</th><th>For</th><th class="num">Their part</th><th>How</th><th></th></tr></thead>
+    <tbody>
+    {{range .}}
+      <tr>
+        <td>{{.Person}}</td>
+        <td>{{with .Payee}}{{.}}{{else}}Payment{{end}} <small class="muted">{{dateLong .OccurredAt}}</small></td>
+        <td class="num">{{money .Minor .Currency}}</td>
+        <td class="muted">{{if eq .Status "forgiven"}}forgiven{{else if .InCash}}paid back in cash {{dateLong .SettledAt.String}}{{else}}paid back {{dateLong .SettledAt.String}}{{end}}</td>
+        <td class="num"><form method="post" action="/shares/{{.ID}}/reopen"><button type="submit" class="ghost small-btn">Reopen</button></form></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+<p class="muted small">{{if .WalletOn}}Cash paid back goes into your cash wallet.{{else}}Cash paid back isn't tracked until you start the cash wallet on the Net worth page.{{end}}</p>
+{{end}}

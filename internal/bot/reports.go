@@ -294,6 +294,16 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		fmt.Fprintf(&b, "\n\n<b>Subscriptions &amp; bills</b> · %s a month (%d)", gel(monthly), len(subs))
 	}
 
+	if people, total, err := store.Owed(ctx, c.DB); err != nil {
+		return "", err
+	} else if total > 0 {
+		names := make([]string, len(people))
+		for i, p := range people {
+			names[i] = esc(p.Person)
+		}
+		fmt.Fprintf(&b, "\n<b>Owed to you</b> · %s (%s)", gel(total), strings.Join(names, ", "))
+	}
+
 	book, err := networth.Load(ctx, c.DB)
 	if err != nil {
 		return "", err

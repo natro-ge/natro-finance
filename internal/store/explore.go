@@ -19,7 +19,7 @@ func DailySpending(ctx context.Context, q Querier, from, to time.Time, categoryI
 	if merchantID > 0 {
 		where, args = where+` AND t.merchant_id = ?`, append(args, merchantID)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 10), -SUM(COALESCE(t.amount_gel_minor, 0))
+	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 10), -SUM(COALESCE(`+amountSQL+`, 0))
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY 1`, args...)
@@ -60,7 +60,7 @@ func MerchantList(ctx context.Context, q Querier, from, to time.Time, categoryID
 	args = append(args, limit)
 	// With a single max() aggregate SQLite takes the bare columns (c.*) from
 	// the row holding the max: the newest payment.
-	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(t.amount_gel_minor, 0)), COUNT(*),
+	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*),
 			MAX(t.occurred_at), COALESCE(mc.name, c.name, ''), COALESCE(mc.icon, c.icon, '')
 		FROM transactions t JOIN merchants m ON m.id = t.merchant_id
 			LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories mc ON mc.id = m.category_id
@@ -138,10 +138,10 @@ func (s MerchantStats) PerMonth() int64 {
 func GetMerchantStats(ctx context.Context, q Querier, id int64, from, to time.Time) (MerchantStats, error) {
 	var s MerchantStats
 	err := q.QueryRowContext(ctx, `SELECT
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
+			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
 			COUNT(*) FILTER (WHERE `+expenseSQL+`),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN t.amount_gel_minor END), 0),
-			COALESCE(-MIN(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
+			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
+			COALESCE(-MIN(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
 			COALESCE(MIN(t.occurred_at), ''), COALESCE(MAX(t.occurred_at), ''),
 			COUNT(DISTINCT CASE WHEN `+expenseSQL+` THEN substr(t.occurred_at, 1, 7) END)
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id

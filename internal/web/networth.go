@@ -20,6 +20,7 @@ type networthData struct {
 	Points     []networth.Point // month ends, for the table view
 	Today      string
 	Currencies []string
+	Cash       cashData
 }
 
 type nwChart struct {
@@ -40,7 +41,18 @@ func (s *Server) networth(w http.ResponseWriter, r *http.Request) {
 	}
 	d := networthData{S: b.Now(now), Today: now.Format(store.DateLayout),
 		Currencies: nwCurrencies, MonthLabel: store.MonthStart(now).AddDate(0, 0, -1).Format("2 Jan")}
-	d.Cards = bankCards(d.S, r.URL.RequestURI(), true)
+	var banks networth.Summary
+	for _, a := range d.S.Accounts {
+		if a.Bank != "CASH" {
+			banks.Accounts = append(banks.Accounts, a)
+		}
+	}
+	banks.Unknown = d.S.Unknown
+	d.Cards = bankCards(banks, r.URL.RequestURI(), true)
+	if d.Cash, err = s.cashSection(ctx, d.S, r.URL.RequestURI()); err != nil {
+		s.fail(w, err)
+		return
+	}
 	d.MonthStart = b.TotalAt(store.MonthStart(now).AddDate(0, 0, -1).Format(store.DateLayout))
 
 	rg, err := s.ranges(ctx, r.URL)

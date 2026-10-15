@@ -14,6 +14,10 @@ const (
 	countedSQL = `t.status IN ` + CountedStatusSQL + ` AND t.is_internal_transfer = 0`
 	expenseSQL = `(c.kind = 'expense' OR (c.id IS NULL AND t.amount_minor < 0))`
 	incomeSQL  = `(c.kind = 'income' OR (c.id IS NULL AND t.amount_minor > 0))`
+	// amountSQL is a transaction's GEL amount as totals count it: of a
+	// payment shared with other people, only your part.
+	amountSQL = `(CASE WHEN t.shared_minor = 0 THEN t.amount_gel_minor
+		ELSE t.amount_gel_minor * (t.amount_minor + t.shared_minor) / t.amount_minor END)`
 )
 
 // MonthStart returns the first instant of t's month in Tbilisi.
@@ -46,8 +50,8 @@ func PeriodTotalsIn(ctx context.Context, q Querier, from, to time.Time, category
 	}
 	var t Totals
 	err := q.QueryRowContext(ctx, `SELECT
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN t.amount_gel_minor END), 0),
+			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
+			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
 			COUNT(*),
 			COUNT(*) FILTER (WHERE `+expenseSQL+`),
 			COUNT(*) - COUNT(t.amount_gel_minor)
@@ -61,8 +65,8 @@ func PeriodTotalsIn(ctx context.Context, q Querier, from, to time.Time, category
 // transactions in [from, to).
 func MonthlyTotals(ctx context.Context, q Querier, from, to time.Time) (map[string]Totals, error) {
 	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7),
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN t.amount_gel_minor END), 0),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN t.amount_gel_minor END), 0),
+			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
+			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
 			COUNT(*),
 			COUNT(*) FILTER (WHERE `+expenseSQL+`),
 			COUNT(*) - COUNT(t.amount_gel_minor)
@@ -103,7 +107,7 @@ func CategoryTotals(ctx context.Context, q Querier, from, to time.Time, kind str
 		cond, sign = incomeSQL, ""
 	}
 	rows, err := q.QueryContext(ctx, `SELECT COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'), COALESCE(c.icon, ''),
-			COALESCE(c.kind, ?), `+sign+`SUM(COALESCE(t.amount_gel_minor, 0)), COUNT(*)
+			COALESCE(c.kind, ?), `+sign+`SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*)
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND `+cond+` AND t.occurred_at >= ? AND t.occurred_at < ?
 		GROUP BY 1 ORDER BY 5 DESC`, kind, FormatTime(from), FormatTime(to))
@@ -161,7 +165,7 @@ func MonthlyRange(ctx context.Context, q Querier, from, to time.Time, categoryID
 		where, args = ` AND t.category_id = ?`, append(args, categoryID)
 	}
 	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7), COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'),
-			COALESCE(c.icon, ''), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(t.amount_gel_minor, 0))
+			COALESCE(c.icon, ''), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(`+amountSQL+`, 0))
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY 1, 2, 5`, args...)
@@ -228,7 +232,7 @@ func TopMerchants(ctx context.Context, q Querier, from, to time.Time, categoryID
 		where, args = ` AND t.category_id = ?`, append(args, categoryID)
 	}
 	args = append(args, limit)
-	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(t.amount_gel_minor, 0)), COUNT(*)
+	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*)
 		FROM transactions t JOIN merchants m ON m.id = t.merchant_id LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY m.id ORDER BY 3 DESC LIMIT ?`, args...)
@@ -420,7 +424,7 @@ func TxSum(ctx context.Context, q Querier, f TxFilter) (int, int64, error) {
 	where, args := f.where()
 	var n int
 	var sum int64
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(t.amount_gel_minor), 0)`+txViewFrom+where, args...).Scan(&n, &sum)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(`+amountSQL+`), 0)`+txViewFrom+where, args...).Scan(&n, &sum)
 	return n, sum, err
 }
 
@@ -440,7 +444,7 @@ func scanTxView(s interface{ Scan(...any) error }) (TxView, error) {
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC,
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor,
 		&acc.Bank, &acc.Name, &acc.IBANMasked, &acc.Currency,
 		&v.CategoryName, &v.CategoryIcon, &v.CategoryKind, &v.MerchantName)
 	v.Bank = acc.Bank

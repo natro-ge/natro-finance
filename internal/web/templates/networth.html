@@ -67,6 +67,48 @@
   <p class="muted small">Statements give the booked balance. SMS give the available balance, with card holds already taken off. TBC SMS state a balance; BoG SMS don't, so BoG balances run from the last statement plus the payments captured since.</p>
 </section>
 
+<section class="card" id="cash">
+  <div class="card-head"><h2 class="with-ico">{{icon "banknote"}}Cash wallet</h2>{{if .Cash.On}}<small class="muted">your last count plus everything since</small>{{end}}</div>
+  {{if .Cash.On}}
+  {{with .Cash.Cards}}<div class="bank-cards wide">{{range .}}{{template "bankcard" .}}{{end}}</div>{{end}}
+  {{else}}
+  <p class="muted">Count the cash in your wallet to start. From then on ATM withdrawals move money into the wallet instead of counting as spending, cash you log comes out of it, and each count books the difference: cash spent without logging it. The bot asks for a count every Sunday.</p>
+  {{end}}
+  <div class="grid-2 cash-forms">
+    <form class="stack" method="post" action="/cash/count">
+      <strong>{{if .Cash.On}}Count your cash{{else}}Start with a count{{end}}</strong>
+      <div class="inline-fields">
+        <input type="text" name="amount" inputmode="decimal" placeholder="How much you have" aria-label="Cash you have" required>
+        <select name="currency" aria-label="Currency">{{range .Cash.Currencies}}<option>{{.}}</option>{{end}}</select>
+      </div>
+      <button type="submit" class="primary">{{icon "check"}}Save count</button>
+    </form>
+    <form class="stack" method="post" action="/cash/expense">
+      <strong>Log cash spending</strong>
+      <div class="inline-fields">
+        <input type="text" name="amount" inputmode="decimal" placeholder="Amount" aria-label="Amount spent" required>
+        <select name="currency" aria-label="Currency">{{range .Cash.Currencies}}<option>{{.}}</option>{{end}}</select>
+      </div>
+      <input type="text" name="description" placeholder="What for, e.g. taxi" aria-label="What for" maxlength="80">
+      <label>Category
+        <select name="category">
+          <option value="0" {{iconAttrs ""}}>From the description</option>
+          {{range .Cash.Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
+        </select>
+      </label>
+      <button type="submit" class="ghost">{{icon "plus"}}Log it</button>
+      <p class="muted small">Same as <code>/add 15 taxi</code> in Telegram.</p>
+    </form>
+  </div>
+</section>
+
+{{if .S.Owed}}
+<section class="card">
+  <div class="card-head"><h2 class="with-ico">{{icon "users"}}Owed to you</h2><a class="more" href="/owed">Who owes what{{icon "chevron-right"}}</a></div>
+  <p class="owed-total"><span class="amt">{{gel .S.Owed}}</span> <span class="muted">for payments you shared, counted as an asset until it's paid back</span></p>
+</section>
+{{end}}
+
 <section class="card">
   <div class="card-head"><h2>Added by hand</h2><small class="muted">accounts at other banks, loans, savings elsewhere</small></div>
   {{if .S.Items}}

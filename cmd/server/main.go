@@ -254,6 +254,7 @@ func serve(ctx context.Context, args []string) error {
 				log.Printf("telegram: send: %v", err)
 			}
 		}}
+		sched.Ask = b.Ask
 		proc.OnTransaction = b.NotifyTransaction
 		proc.OnFailure = sched.ParseFailure
 		if aiWorker != nil {

@@ -19,6 +19,9 @@ const (
 	// SourceGap marks a placeholder for money an SMS balance says left the
 	// account without a message about it (PLAN.md 7.4).
 	SourceGap = 1 << 6
+	// SourceCash marks what the cash wallet books itself: ATM cash going
+	// into it, differences found by counting, cash paid back.
+	SourceCash = 1 << 7
 )
 
 // SourceNames lists bitmask values in display order.
@@ -33,6 +36,7 @@ var SourceNames = []struct {
 	{SourceStatement, "Statement"},
 	{SourceManual, "Manual"},
 	{SourceGap, "Balance check"},
+	{SourceCash, "Cash wallet"},
 }
 
 // Transaction types.
@@ -174,7 +178,12 @@ type Transaction struct {
 	CardLast4           string
 	MCC                 string
 	Note                string
+	SharedMinor         int64 // others' part of a payment (open and paid shares), positive
 }
+
+// OwnAmount is what the transaction counts as for you: a shared payment
+// without the other people's part.
+func (t Transaction) OwnAmount() int64 { return t.AmountMinor + t.SharedMinor }
 
 // EnsureAccount returns the id of the account (bank, iban, currency), creating it if needed.
 func EnsureAccount(ctx context.Context, q Querier, bank, ibanMasked, currency string) (int64, bool, error) {
@@ -317,7 +326,7 @@ func SetMerchantCategory(ctx context.Context, q Querier, merchantID, categoryID 
 const txColumns = `id, account_id, occurred_at, posted_at, amount_minor, currency, amount_gel_minor, fx_rate,
 	original_amount_minor, original_currency, type, description, merchant_raw, merchant_id, counterparty,
 	counterparty_account, category_id, category_origin, status, is_internal_transfer, internal_origin,
-	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc`
+	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc, shared_minor`
 
 func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 	var t Transaction
@@ -325,7 +334,7 @@ func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC)
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor)
 	return t, err
 }
 

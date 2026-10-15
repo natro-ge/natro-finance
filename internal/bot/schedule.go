@@ -23,6 +23,9 @@ type Scheduler struct {
 	// LastBackup reports when the nightly backup last succeeded (false:
 	// backups aren't set up); a backup older than two days is reported.
 	LastBackup func() (time.Time, bool)
+	// Ask posts a question whose typed reply means kind (Sunday's cash
+	// count); without it the question isn't asked.
+	Ask func(ctx context.Context, r Reply, kind string)
 }
 
 // backupOverdue is how old the last backup may get before the bot warns.
@@ -71,6 +74,30 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 				return err
 			}
 			s.Send(ctx, text)
+			if s.Ask != nil {
+				q, ok, err := s.Core.CashQuestion(ctx)
+				if err != nil {
+					return err
+				}
+				if ok {
+					s.Ask(ctx, q, "cash")
+				}
+			}
+		}
+	}
+
+	// Once an hour: money that came in and surely pays back a share.
+	if s.SendReply != nil {
+		if ok, err := once(ctx, db, "repay_scan", now.Format("2006-01-02T15"), now); err != nil {
+			return err
+		} else if ok {
+			qs, err := s.Core.RepaymentQuestions(ctx)
+			if err != nil {
+				return err
+			}
+			for _, q := range qs {
+				s.SendReply(ctx, q)
+			}
 		}
 	}
 

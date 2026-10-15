@@ -15,6 +15,7 @@ import (
 
 	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/ledger"
+	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
@@ -279,6 +280,10 @@ type quickLink struct {
 type txRowData struct {
 	T          store.TxView
 	Categories []store.Category
+	Shares     []store.Share // the editor: who owes part of it
+	People     []string      // names used before, for the share form
+	ShareError string
+	HalfLeft   string // half of what isn't shared yet: the share form's hint
 }
 
 func parseFilter(q url.Values) store.TxFilter {
@@ -384,11 +389,27 @@ func (s *Server) txEdit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	d, err := s.loadRow(r.Context(), id)
+	s.renderEdit(w, r, id, "")
+}
+
+// renderEdit shows a transaction's editor, with its shares.
+func (s *Server) renderEdit(w http.ResponseWriter, r *http.Request, id int64, shareErr string) {
+	ctx := r.Context()
+	d, err := s.loadRow(ctx, id)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	if d.Shares, err = store.SharesOf(ctx, s.DB, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.People, err = store.People(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.ShareError = shareErr
+	d.HalfLeft = money.Decimal((-d.T.AmountMinor - d.T.SharedMinor) / 2)
 	s.renderPartial(w, "txedit", d)
 }
 

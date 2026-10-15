@@ -14,7 +14,7 @@ func Spending(ctx context.Context, q Querier, from, to time.Time, categoryID int
 		where, args = ` AND t.category_id = ?`, append(args, categoryID)
 	}
 	var v int64
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(-SUM(t.amount_gel_minor), 0)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(-SUM(`+amountSQL+`), 0)
 		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where, args...).Scan(&v)
 	return v, err

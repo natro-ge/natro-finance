@@ -37,7 +37,7 @@ type Bot struct {
 }
 
 type pendingReply struct {
-	kind string // "note" or "amount"
+	kind string // "note", "amount" or "cash"
 	txID int64
 }
 
@@ -71,6 +71,8 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "subs", Description: "Subscriptions and bills"},
 		{Command: "report", Description: "Last month's report"},
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
+		{Command: "cash", Description: "Cash wallet; after counting: /cash 80"},
+		{Command: "owed", Description: "Who owes you what"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},
 	}})
@@ -139,6 +141,16 @@ func (b *Bot) edit(ctx context.Context, msgID int, r Reply) {
 	if _, err := b.api.EditMessageText(ctx, p); err != nil && !strings.Contains(err.Error(), "not modified") {
 		log.Printf("telegram: edit: %v", err)
 	}
+}
+
+// Ask sends a question whose typed reply means kind ("cash": a count).
+func (b *Bot) Ask(ctx context.Context, r Reply, kind string) {
+	id, err := b.Send(ctx, r)
+	if err != nil {
+		log.Printf("telegram: send: %v", err)
+		return
+	}
+	b.expectReply(id, kind, 0)
 }
 
 // NotifyTransaction is the ingest processor's hook: a message for every new
@@ -234,6 +246,13 @@ func (b *Bot) callback(ctx context.Context, q *models.CallbackQuery) {
 	case "i":
 		r, err = b.Core.Ignore(ctx, txID)
 		answer = "Left out of totals. /undo to revert."
+	case "py": // "Paid back?" yes: py:<transaction>:<share ids>
+		if len(parts) != 3 {
+			return
+		}
+		r, err = b.Core.ConfirmRepayment(ctx, txID, parts[2])
+	case "pn":
+		r = Reply{Text: "<b>Not a repayment</b>\nLeft as it was. Its shares stay open on the dashboard's Owed page."}
 	case "n":
 		id, err := b.Send(ctx, Reply{Text: "Reply to this message with the note.", ForceText: true})
 		if err == nil {
@@ -259,9 +278,12 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		if p, ok := b.takeReply(m.ReplyToMessage.ID); ok {
 			var r Reply
 			var err error
-			if p.kind == "note" {
+			switch p.kind {
+			case "note":
 				r, err = b.Core.SetNote(ctx, p.txID, m.Text)
-			} else {
+			case "cash":
+				r.Text, err = b.Core.Cash(ctx, m.Text)
+			default:
 				r, err = b.Core.SetAmount(ctx, p.txID, m.Text)
 			}
 			if err != nil {
@@ -290,6 +312,10 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		text, err = b.Core.Balances(ctx)
 	case "/add":
 		text, err = b.Core.AddCash(ctx, args)
+	case "/cash":
+		text, err = b.Core.Cash(ctx, args)
+	case "/owed":
+		text, err = b.Core.Owed(ctx)
 	case "/undo":
 		text, err = b.Core.Undo(ctx)
 	case "/budget":

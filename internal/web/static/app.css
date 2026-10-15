@@ -577,6 +577,34 @@ label.swatch:has(input:focus-visible) { outline: 2px solid var(--blue); outline-
 label.swatch.custom.picked { background: var(--sw); }
 label.swatch.own::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); }
 
+/* ---------- Cash wallet ---------- */
+.cash-forms { margin-top: 18px; }
+.cash-forms input[type="text"] { width: 100%; }
+.inline-fields { display: flex; gap: 8px; width: 100%; }
+.inline-fields input { flex: 1; min-width: 0; }
+.inline-fields .dd { flex: none; width: 96px; }
+.owed-total { margin: 0; }
+.owed-total .amt { font-size: 1.3rem; }
+
+/* ---------- Shared payments ---------- */
+.amt + small.shared, small.shared { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+small.shared .ico { width: 12px; height: 12px; }
+.shares-box { display: flex; flex-direction: column; gap: 10px; margin: 6px 2px 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+.shares-head { display: flex; flex-direction: column; gap: 2px; }
+.shares-head .with-ico { display: inline-flex; align-items: center; gap: 8px; }
+.share-list { list-style: none; margin: 0; padding: 0; }
+.share-list li { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.share-list .share-who { font-weight: 600; }
+.share-list .amt { margin-left: auto; }
+form.share-add input[name="person"] { flex: 1 1 160px; }
+.owed-person .card-head .amt { font-size: 1.15rem; }
+.owed-shares li { gap: 10px; }
+.owed-shares label.check { flex: 1; min-width: 0; align-items: center; }
+.owed-shares .row-main { display: flex; flex-direction: column; min-width: 0; }
+fieldset.candidates { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; padding: 0; border: 0; }
+fieldset.candidates legend { margin-bottom: 8px; padding: 0; font-size: 0.84rem; font-weight: 500; color: var(--text-2); }
+.small-btn { min-height: 30px; padding: 4px 12px; font-size: 0.8rem; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
