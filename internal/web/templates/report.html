@@ -1,0 +1,146 @@
+{{define "content"}}
+<div class="page-head report-head">
+  <div>
+    <p class="eyebrow">Monthly report</p>
+    <h1>{{.Month.Format "January 2006"}}</h1>
+    {{if .Partial}}<p class="head-sub">So far: the month isn't over yet.</p>{{end}}
+  </div>
+  <div class="report-nav no-print">
+    {{if .Prev}}<a class="button ghost" href="/reports/{{.Prev}}" aria-label="Previous month">{{icon "chevron-left"}}</a>{{end}}
+    {{if .Next}}<a class="button ghost" href="/reports/{{.Next}}" aria-label="Next month">{{icon "chevron-right"}}</a>{{end}}
+    <button type="button" class="primary" data-print>{{icon "printer"}}Print or save as PDF</button>
+  </div>
+</div>
+
+<section class="tiles">
+  <div class="tile tile-hero">
+    <div class="tile-label">Spent</div>
+    <div class="tile-value">{{gel .Tot.Spending}}</div>
+    <div class="tile-delta">{{if .PrevTot.Count}}{{template "delta" (sub64 .Tot.Spending .PrevTot.Spending)}} vs {{.PrevLabel}}{{else}}<span class="muted">{{plural .Tot.Payments "payment"}}</span>{{end}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Income</div>
+    <div class="tile-value pos-value">{{gel .Tot.Income}}</div>
+    <div class="tile-delta muted">{{if .PrevTot.Count}}{{gel .PrevTot.Income}} in {{.PrevLabel}}{{end}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">{{if ge .Saved 0}}Saved{{else}}More out than in{{end}}</div>
+    <div class="tile-value {{if ge .Saved 0}}pos-value{{end}}">{{gel (abs64 .Saved)}}</div>
+    <div class="tile-delta muted">{{if and .HasIncome (ge .Saved 0)}}{{.SavedPct}}% of income{{end}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Compared</div>
+    <ul class="report-compare">
+      {{if .HasYearAgo}}<li>{{template "delta" (sub64 .Tot.Spending .YearAgo)}} vs a year ago</li>{{end}}
+      {{if gt .AvgMonths 1}}<li>{{template "delta" (sub64 .Tot.Spending .Avg)}} vs the {{.AvgMonths}}-month average</li>{{end}}
+      {{if and (not .HasYearAgo) (le .AvgMonths 1)}}<li class="muted">Not enough history yet</li>{{end}}
+    </ul>
+  </div>
+</section>
+
+{{if .Cats}}
+<section class="card">
+  <div class="card-head"><h2>Spending by category</h2><small class="muted">{{plural .Tot.Payments "payment"}}</small></div>
+  <div class="table-wrap">
+  <table class="simple report-cats">
+    <thead><tr><th>Category</th><th class="num">Spent</th><th class="share-col">Share</th><th class="num">vs {{.PrevLabel}}</th></tr></thead>
+    <tbody>
+    {{range .Cats}}
+      <tr>
+        <td>{{template "catname" (catOf .Name .Icon)}}</td>
+        <td class="num">{{gel .Amount}}</td>
+        <td class="share-col"><span class="share-bar"><span style="width: {{.Share}}%; background: {{catColor .Icon}}"></span></span><small class="muted">{{.Share}}%</small></td>
+        <td class="num">{{if .HasPrev}}{{template "delta" (sub64 .Amount .Prev)}}{{else}}<span class="muted">new</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Day by day</h2><small class="muted">weekends shaded</small></div>
+  <div class="day-bars" role="img" aria-label="Spending per day">
+    {{range .Days}}<a class="day-bar{{if .Weekend}} weekend{{end}}" href="/transactions?from={{.From}}&amp;to={{.From}}&amp;kind=spending" title="{{.Day}}: {{gel .Amount}}"><span style="height: {{widthPct .Amount $.MaxDay}}"></span><small>{{.Day}}</small></a>{{end}}
+  </div>
+</section>
+{{end}}
+
+<div class="grid-2">
+  {{if .Merchants}}
+  <section class="card">
+    <div class="card-head"><h2>Top merchants</h2></div>
+    <ol class="report-list">
+      {{range .Merchants}}<li><a class="quiet" href="/merchants/{{.MerchantID}}">{{.Name}}</a><small class="muted">{{plural .Count "payment"}}</small><span class="num">{{gel .Amount}}</span></li>{{end}}
+    </ol>
+  </section>
+  {{end}}
+  {{if .Largest}}
+  <section class="card">
+    <div class="card-head"><h2>Largest payments</h2></div>
+    <ol class="report-list">
+      {{range .Largest}}<li><span>{{template "payee" .}}</span><small class="muted">{{dateLong .OccurredAt}} · {{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}}</small><span class="num">{{gel (neg (nullInt .AmountGELMinor))}}</span></li>{{end}}
+    </ol>
+  </section>
+  {{end}}
+</div>
+
+<div class="grid-2">
+  {{if .Income}}
+  <section class="card">
+    <div class="card-head"><h2>Income</h2></div>
+    <ol class="report-list">
+      {{range .Income}}<li><span>{{.Name}}</span><small class="muted">{{plural .Count "payment"}}</small><span class="num">{{gel .Amount}}</span></li>{{end}}
+    </ol>
+  </section>
+  {{end}}
+  {{if .Budgets}}
+  <section class="card">
+    <div class="card-head"><h2>Budgets</h2><small class="muted">{{.BudgetsKept}} of {{len .Budgets}} kept</small></div>
+    <ul class="report-list">
+      {{range .Budgets}}<li><span>{{.Name}}</span><small class="{{if lt .Left 0}}worse{{else}}muted{{end}}">{{.Percent}}% of {{gel .Limit}}</small><span class="num">{{gel .Spent}}</span></li>{{end}}
+    </ul>
+  </section>
+  {{end}}
+</div>
+
+{{if .Subs}}
+<section class="card">
+  <div class="card-head"><h2>Subscriptions &amp; bills</h2><small class="muted">{{gel .SubsMonthly}} a month</small></div>
+  <ul class="report-list cols">
+    {{range .Subs}}<li><span>{{.Name}}</span><small class="muted">{{.Period}}</small><span class="num">{{money .Amount .Currency}}</span></li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+<div class="grid-2">
+  {{if .HasNW}}
+  <section class="card">
+    <div class="card-head"><h2>Net worth</h2></div>
+    <ul class="report-list">
+      <li><span>Start of the month</span><span class="num">{{gel .NWStart}}</span></li>
+      <li><span>{{if .Partial}}Today{{else}}End of the month{{end}}</span><span class="num">{{gel .NWEnd}}</span></li>
+      <li><strong>Change</strong>{{$c := sub64 .NWEnd .NWStart}}<span class="num {{if lt $c 0}}worse{{else}}better{{end}}">{{gelSigned $c}}</span></li>
+    </ul>
+  </section>
+  {{end}}
+  {{if or .Goals .OwedTotal}}
+  <section class="card">
+    {{if .Goals}}
+    <div class="card-head"><h2>Goals</h2></div>
+    <ul class="report-list">
+      {{range .Goals}}<li><span>{{.Name}}</span><small class="muted">{{.Percent}}%{{with .Status}} · {{.}}{{end}}</small><span class="num">{{money .Current .Currency}} / {{money .TargetMinor .Currency}}</span></li>{{end}}
+    </ul>
+    {{end}}
+    {{if .OwedTotal}}
+    <div class="card-head report-sub"><h2>Owed to you now</h2></div>
+    <ul class="report-list">
+      {{range .Owed}}<li><span>{{.Person}}</span><small class="muted">{{plural (len .Shares) "share"}}</small><span class="num">{{gel .GEL}}</span></li>{{end}}
+    </ul>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+
+<p class="muted small report-foot">Made {{.Generated.Format "2 January 2006, 15:04"}}. Amounts in GEL at NBG rates; own transfers left out; shared payments count only your part.</p>
+{{end}}

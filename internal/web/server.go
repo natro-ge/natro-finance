@@ -345,6 +345,8 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("POST /transactions/bulk", s.txBulk)
 	mux.HandleFunc("POST /transactions/{id}/shares", s.shareAdd)
 	mux.HandleFunc("POST /transactions/{id}/shares/{sid}/remove", s.shareRemoveInEdit)
+	mux.HandleFunc("GET /reports", s.reportsIndex)
+	mux.HandleFunc("GET /reports/{month}", s.report)
 	mux.HandleFunc("GET /goals", s.goalsPage)
 	mux.HandleFunc("POST /goals", s.goalSave)
 	mux.HandleFunc("POST /goals/{id}", s.goalSave)

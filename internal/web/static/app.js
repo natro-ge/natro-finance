@@ -441,6 +441,7 @@
         if (input.value === "" && v && v !== "0.00") input.value = v;
       });
     }
+    if (e.target.closest("[data-print]")) window.print();
     const close = e.target.closest("[data-detail-close]");
     if (close) {
       const panel = close.closest(".detail");

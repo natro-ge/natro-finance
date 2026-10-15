@@ -321,5 +321,8 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 		first := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))
 		fmt.Fprintf(&b, "\n<b>Net worth</b> · %s at the end of %s, %s", gel(last), start.Format("January"), upDown(last-first))
 	}
+	if c.PublicURL != "" {
+		fmt.Fprintf(&b, "\n\n<a href=\"%s/reports/%s\">The full report</a>, to read or save as PDF", esc(c.PublicURL), start.Format("2006-01"))
+	}
 	return b.String(), nil
 }

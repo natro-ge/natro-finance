@@ -78,6 +78,11 @@ func TestPagesRender(t *testing.T) {
 		"/networth?range=all":         "Bank accounts",
 		"/budgets":                    "Monthly budgets",
 		"/subscriptions":              "Nothing confirmed yet",
+		"/categories":                 "Add a category",
+		"/owed":                       "Nobody owes you anything",
+		"/goals":                      "No goals yet",
+		"/reports/2026-09":            "Spending by category",
+		"/networth?range=1y":          "Start with a count",
 		"/trends?view=yoy":            "yoy-data",
 		"/trends?view=yoy&category=1": "Year over year",
 	}

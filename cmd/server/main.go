@@ -243,7 +243,7 @@ func serve(ctx context.Context, args []string) error {
 	// Telegram bot: enabled when TELEGRAM_BOT_TOKEN and TELEGRAM_USER_ID are set.
 	if tok := os.Getenv("TELEGRAM_BOT_TOKEN"); tok != "" {
 		uid, _ := strconv.ParseInt(os.Getenv("TELEGRAM_USER_ID"), 10, 64)
-		core := &bot.Core{DB: db, Detail: envOr("TELEGRAM_DETAIL", "full")}
+		core := &bot.Core{DB: db, Detail: envOr("TELEGRAM_DETAIL", "full"), PublicURL: strings.TrimSuffix(*publicURL, "/")}
 		b, err := bot.New(tok, uid, core)
 		if err != nil {
 			return fmt.Errorf("telegram: %w", err)

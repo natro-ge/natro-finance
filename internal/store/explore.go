@@ -164,3 +164,25 @@ func SetAccountColor(ctx context.Context, q Querier, accountID int64, color stri
 	}
 	return nil
 }
+
+// LargestPayments are the biggest single payments over [from, to), by what
+// they count as for you.
+func LargestPayments(ctx context.Context, q Querier, from, to time.Time, limit int) ([]TxView, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+prefixed("t.", txColumns)+`, a.bank, a.name, a.iban_masked, a.currency,
+			COALESCE(c.name, ''), COALESCE(c.icon, ''), COALESCE(c.kind, ''), COALESCE(m.normalized_name, '')`+
+		txViewFrom+` WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?
+		ORDER BY `+amountSQL+` ASC LIMIT ?`, FormatTime(from), FormatTime(to), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TxView
+	for rows.Next() {
+		v, err := scanTxView(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

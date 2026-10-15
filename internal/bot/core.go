@@ -40,6 +40,8 @@ type Core struct {
 	DB     *store.DB
 	Detail string // "full" (amount + merchant) or "minimal" (amount + category)
 	Now    func() time.Time
+	// PublicURL is the dashboard's address, for links ("" = no links).
+	PublicURL string
 
 	mu   sync.Mutex
 	undo func(ctx context.Context) (string, error)
