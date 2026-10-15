@@ -75,44 +75,75 @@ func smsInspect(path, dbPath string, since time.Time, minWords int) error {
 		ctx := context.Background()
 		db, err := store.Open(ctx, dbPath)
 		if err == nil {
-			owners, _ := store.OwnerNames(ctx, db)
-			for _, o := range owners {
-				for _, w := range strings.Fields(o) {
-					people[textutil.Fold(w)] = true
-				}
-			}
-			rows, err := db.QueryContext(ctx, `SELECT DISTINCT counterparty FROM transactions WHERE counterparty != ''`)
-			if err == nil {
-				for rows.Next() {
-					var cp string
-					rows.Scan(&cp)
-					if !mask.IsCompany(cp) {
-						for _, w := range strings.Fields(cp) {
-							people[textutil.Fold(w)] = true
-						}
-					}
-				}
-				rows.Close()
-			}
+			addPeople(ctx, db, people)
 			db.Close()
 		}
 	}
 
-	bySender := map[string][]backupSMS{}
+	groups := map[string][]capture{}
 	for _, m := range msgs {
 		if m.Type == 1 && !time.UnixMilli(m.Date).Before(since) {
-			bySender[m.Address] = append(bySender[m.Address], m)
+			name := m.Address
+			if numTok.MatchString(strings.TrimPrefix(name, "+")) && len(name) > 6 {
+				name = mask.Text(name) // a phone number
+			}
+			key := fmt.Sprintf("sender %q", name)
+			groups[key] = append(groups[key], capture{Body: m.Body, At: time.UnixMilli(m.Date).In(store.Tbilisi)})
 		}
 	}
-	senders := make([]string, 0, len(bySender))
-	for s := range bySender {
-		senders = append(senders, s)
+	out, err := templates(groups, people, nil, minWords)
+	if err != nil {
+		return err
 	}
-	sort.Slice(senders, func(i, j int) bool { return len(bySender[senders[i]]) > len(bySender[senders[j]]) })
+	_, err = os.Stdout.WriteString(out)
+	return err
+}
+
+// addPeople adds the words of the owner's names and of every counterparty
+// that isn't a company to people.
+func addPeople(ctx context.Context, q store.Querier, people map[string]bool) {
+	owners, _ := store.OwnerNames(ctx, q)
+	for _, o := range owners {
+		for _, w := range strings.Fields(o) {
+			people[textutil.Fold(w)] = true
+		}
+	}
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT counterparty FROM transactions WHERE counterparty != ''`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cp string
+		rows.Scan(&cp)
+		if !mask.IsCompany(cp) {
+			for _, w := range strings.Fields(cp) {
+				people[textutil.Fold(w)] = true
+			}
+		}
+	}
+}
+
+// capture is one message to template.
+type capture struct {
+	Body string
+	At   time.Time
+}
+
+// templates prints each group's message templates with counts. Words in
+// fewer than minWords messages (default: 2% of the group, at least 8), and
+// words of people or of hidden (e.g. merchant names), become ▢. It refuses
+// to return output that still contains a known person's name.
+func templates(groups map[string][]capture, people, hidden map[string]bool, minWords int) (string, error) {
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(groups[keys[i]]) > len(groups[keys[j]]) })
 
 	var buf strings.Builder
-	for _, sender := range senders {
-		list := bySender[sender]
+	for _, group := range keys {
+		list := groups[group]
 		// How many messages each word appears in.
 		freq := map[string]int{}
 		for _, m := range list {
@@ -142,9 +173,8 @@ func smsInspect(path, dbPath string, since time.Time, minWords int) error {
 		type tpl struct {
 			count       int
 			first, last time.Time
-			lines       int
 		}
-		templates := map[string]*tpl{}
+		tpls := map[string]*tpl{}
 		for _, m := range list {
 			body := mask.Text(m.Body)
 			var parts []string
@@ -163,7 +193,7 @@ func smsInspect(path, dbPath string, since time.Time, minWords int) error {
 						toks = append(toks, "‹"+strconv.Itoa(len(t))+"d›")
 					case strings.HasPrefix(t, "•"):
 						toks = append(toks, "•")
-					case people[k]:
+					case people[k], hidden[k]:
 						toks = append(toks, "▢")
 					case len([]rune(t)) == 1:
 						toks = append(toks, t)
@@ -180,38 +210,33 @@ func smsInspect(path, dbPath string, since time.Time, minWords int) error {
 				parts = append(parts, line)
 			}
 			key := strings.Join(parts, " ⏎ ")
-			at := time.UnixMilli(m.Date).In(store.Tbilisi)
-			t := templates[key]
+			t := tpls[key]
 			if t == nil {
-				t = &tpl{first: at, last: at}
-				templates[key] = t
+				t = &tpl{first: m.At, last: m.At}
+				tpls[key] = t
 			}
 			t.count++
-			if at.Before(t.first) {
-				t.first = at
+			if m.At.Before(t.first) {
+				t.first = m.At
 			}
-			if at.After(t.last) {
-				t.last = at
+			if m.At.After(t.last) {
+				t.last = m.At
 			}
 		}
-		keys := make([]string, 0, len(templates))
-		for k := range templates {
-			keys = append(keys, k)
+		order := make([]string, 0, len(tpls))
+		for k := range tpls {
+			order = append(order, k)
 		}
-		sort.Slice(keys, func(i, j int) bool { return templates[keys[i]].count > templates[keys[j]].count })
+		sort.Slice(order, func(i, j int) bool { return tpls[order[i]].count > tpls[order[j]].count })
 
-		name := sender
-		if numTok.MatchString(strings.TrimPrefix(sender, "+")) && len(sender) > 6 {
-			name = mask.Text(sender) // a phone number
-		}
-		fmt.Fprintf(&buf, "\n## sender %q: %d messages, %d templates (words in < %d messages shown as ▢)\n", name, len(list), len(keys), minFreq)
+		fmt.Fprintf(&buf, "\n## %s: %d messages, %d templates (words in < %d messages shown as ▢)\n", group, len(list), len(order), minFreq)
 		fmt.Fprintf(&buf, "date/time formats: %v\n", shapes)
-		for i, k := range keys {
+		for i, k := range order {
 			if i == 60 {
-				fmt.Fprintf(&buf, "… %d more templates\n", len(keys)-60)
+				fmt.Fprintf(&buf, "… %d more templates\n", len(order)-60)
 				break
 			}
-			t := templates[k]
+			t := tpls[k]
 			fmt.Fprintf(&buf, "%5d×  %s – %s\n       %s\n", t.count, t.first.Format("2006-01-02"), t.last.Format("2006-01-02"), k)
 		}
 	}
@@ -219,11 +244,10 @@ func smsInspect(path, dbPath string, since time.Time, minWords int) error {
 	// Final check, word by word: no known name may appear in the output.
 	for _, w := range tokenRe.FindAllString(out, -1) {
 		if k := textutil.Fold(w); people[k] && len([]rune(k)) >= 3 && !commonWord(k) {
-			return fmt.Errorf("refusing to print: a known name would appear in the output")
+			return "", fmt.Errorf("refusing to print: a known name would appear in the output")
 		}
 	}
-	_, err = os.Stdout.WriteString(out)
-	return err
+	return out, nil
 }
 
 // commonWord lets very short or bank-vocabulary words through the final name check.

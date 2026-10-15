@@ -2,6 +2,7 @@
 // how the parser reads a file.
 //
 //	go run ./cmd/mask -inspect private/tbc-sept.xlsx
+//	mask -inspect -raw bog_push,gwallet -db /var/lib/finance/finance.db   (read-only)
 //	go run ./cmd/mask -me "GIORGI BERIDZE,გიორგი ბერიძე" private/tbc-sept.xlsx testdata/samples/tbc/tbc-sept.xlsx
 //	go run ./cmd/mask -me "..." private/sms-tbc.txt testdata/samples/sms/tbc.txt
 //
@@ -37,6 +38,7 @@ func main() {
 	smsFile := flag.Bool("sms", false, "with -inspect: the file is an SMS Backup & Restore .xml; print message templates per sender")
 	smsParse := flag.Bool("parse", false, "with -inspect -sms: run the SMS parsers and print outcome counts and failed templates")
 	smsGaps := flag.Bool("gaps", false, "with -inspect -sms: check that consecutive SMS balances add up (counts only)")
+	raw := flag.String("raw", "", "with -inspect: print the templates of these captured sources from -db's raw log, read-only (e.g. bog_push,gwallet)")
 	dbPath := flag.String("db", "finance.db", "with -sms: database whose owner and counterparty names are hidden")
 	since := flag.String("since", "", "with -sms: only messages from this date (YYYY-MM-DD)")
 	minWords := flag.Int("min", 0, "with -sms: show words that appear in at least this many messages (default: 2% of a sender's messages, at least 8)")
@@ -61,6 +63,10 @@ func main() {
 	}
 
 	switch {
+	case *inspect && *raw != "" && flag.NArg() == 0:
+		if err := rawInspect(*dbPath, *raw, *minWords); err != nil {
+			fail(err)
+		}
 	case *inspect && *smsFile && *smsGaps && flag.NArg() == 1:
 		if err := smsGapStats(flag.Arg(0)); err != nil {
 			fail(err)
