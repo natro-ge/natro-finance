@@ -1,0 +1,74 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Data</p>
+    <h1>Categories</h1>
+  </div>
+</div>
+
+{{range .Groups}}{{if .Rows}}
+<section class="card">
+  <div class="card-head"><h2>{{.Title}}</h2><small class="muted">{{plural (len .Rows) "category"}}</small></div>
+  <ul class="cat-list">
+    {{range .Rows}}{{$row := .}}
+    <li id="cat-{{.ID}}">
+      <details class="cat-edit">
+        <summary>
+          {{catIcon .Icon}}
+          <span class="cat-main"><strong>{{.Name}}</strong><small class="muted">{{plural .Use.Transactions "transaction"}}{{if .Use.Rules}} · {{plural .Use.Rules "rule"}}{{end}}{{if .Use.Budget}} · budget{{end}}{{if .Builtin}} · built in{{end}}</small></span>
+          <span class="cat-act" aria-hidden="true">{{icon "pencil"}}</span>
+        </summary>
+        <div class="cat-forms">
+          <form class="stack" method="post" action="/categories/{{.ID}}">
+            <label>Name <input type="text" name="name" value="{{.Name}}" required maxlength="40"></label>
+            <label>Icon
+              <select name="icon">
+                {{range $.Icons}}<option value="{{.Key}}" {{iconAttrs .Key}} {{if eq .Key $row.IconKey}}selected{{end}}>{{.Label}}</option>{{end}}
+              </select>
+            </label>
+            <fieldset class="swatches">
+              <legend>Colour</legend>
+              <label class="swatch own" style="--sw:{{catColor .IconKey}}" title="The icon's own colour"><input type="radio" name="color" value="" {{if not .Color}}checked{{end}} aria-label="The icon's own colour"></label>
+              {{range .Swatches}}<label class="swatch" style="{{.Style}}" title="{{.Name}}"><input type="radio" name="color" value="{{.Hex}}" {{if .On}}checked{{end}} aria-label="{{.Name}}"></label>{{end}}
+              <label class="swatch custom{{if .Custom}} picked{{end}}" {{if .Custom}}style="--sw:{{.Color}}"{{end}} title="Any colour">{{icon "plus"}}<input type="radio" name="color" value="custom" {{if .Custom}}checked{{end}} aria-label="Any colour"><input type="color" name="custom" value="{{.Shown}}" data-pick aria-label="Pick any colour"></label>
+            </fieldset>
+            <button type="submit" class="primary">{{icon "check"}}Save</button>
+          </form>
+          {{if .Protected}}
+          <p class="muted small">The app books into this category itself, so it can be renamed but not removed.</p>
+          {{else}}
+          <form class="stack cat-remove" method="post" action="/categories/{{.ID}}/remove">
+            <label>Remove it, and move its {{plural .Use.Transactions "transaction"}} to
+              <select name="into">
+                <option value="0" {{iconAttrs ""}}>Uncategorized</option>
+                {{range .Targets}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
+              </select>
+            </label>
+            <button type="submit" class="ghost danger">{{icon "trash"}}Remove</button>
+            <p class="muted small">Moving them merges the two: rules, merchants and subscriptions follow, and so does the budget unless the other category has one. Uncategorized: its rules and budget are deleted, and categorization runs again.</p>
+          </form>
+          {{end}}
+        </div>
+      </details>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>Add a category</h2></div>
+  <form class="stack" method="post" action="/categories">
+    <label>Name <input type="text" name="name" required maxlength="40" placeholder="e.g. Pets"></label>
+    <label>Icon
+      <select name="icon">
+        {{range .Icons}}<option value="{{.Key}}" {{iconAttrs .Key}} {{if eq .Key "tag"}}selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label>Counts as
+      <select name="kind"><option value="expense">spending</option><option value="income">income</option><option value="transfer">neither (transfers)</option></select>
+    </label>
+    <button type="submit" class="primary">{{icon "plus"}}Add category</button>
+  </form>
+</section>
+{{end}}

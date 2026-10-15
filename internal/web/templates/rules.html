@@ -54,52 +54,34 @@
   {{else}}<p class="muted">Every merchant has a category.</p>{{end}}
 </section>
 
-<div class="grid-2">
-  <section class="card">
-    <div class="card-head"><h2>Add a rule</h2></div>
-    <form class="stack" method="post" action="/rules">
-      <label>When
-        <select name="field">
-          <option value="merchant">merchant</option>
-          <option value="description">description</option>
-          <option value="counterparty">counterparty (transfers)</option>
-        </select>
-      </label>
-      <label>Match
-        <select name="match">
-          <option value="contains">contains the word(s)</option>
-          <option value="equals">equals</option>
-          <option value="regex">matches regex</option>
-        </select>
-      </label>
-      <label>Text <input type="text" name="pattern" required placeholder="e.g. GLOVO"></label>
-      <label>Category
-        <select name="category" required>
-          <option value="">Choose…</option>
-          {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
-        </select>
-      </label>
-      <button type="submit" class="primary">{{icon "plus"}}Add rule</button>
-      <p class="muted small">Your rules always win over the built-in ones. “Contains” matches whole words, so SPAR won’t match SPARK.</p>
-    </form>
-  </section>
-  <section class="card">
-    <div class="card-head"><h2>Add a category</h2></div>
-    <form class="stack" method="post" action="/categories">
-      <label>Name <input type="text" name="name" required placeholder="e.g. Pets"></label>
-      <label>Icon
-        <select name="icon">
-          {{range .Icons}}<option value="{{.Key}}" {{iconAttrs .Key}} {{if eq .Key "tag"}}selected{{end}}>{{.Label}}</option>{{end}}
-        </select>
-      </label>
-      <label>Kind
-        <select name="kind"><option value="expense">expense</option><option value="income">income</option><option value="transfer">transfer</option></select>
-      </label>
-      <button type="submit" class="primary">{{icon "plus"}}Add category</button>
-      <p class="muted small">Each icon has its own colour, used on its disc and in the charts.</p>
-    </form>
-  </section>
-</div>
+<section class="card">
+  <div class="card-head"><h2>Add a rule</h2><a class="small" href="/categories">Manage categories{{icon "chevron-right"}}</a></div>
+  <form class="stack" method="post" action="/rules">
+    <label>When
+      <select name="field">
+        <option value="merchant">merchant</option>
+        <option value="description">description</option>
+        <option value="counterparty">counterparty (transfers)</option>
+      </select>
+    </label>
+    <label>Match
+      <select name="match">
+        <option value="contains">contains the word(s)</option>
+        <option value="equals">equals</option>
+        <option value="regex">matches regex</option>
+      </select>
+    </label>
+    <label>Text <input type="text" name="pattern" required placeholder="e.g. GLOVO"></label>
+    <label>Category
+      <select name="category" required>
+        <option value="">Choose…</option>
+        {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <button type="submit" class="primary">{{icon "plus"}}Add rule</button>
+    <p class="muted small">Your rules always win over the built-in ones. “Contains” matches whole words, so SPAR won’t match SPARK.</p>
+  </form>
+</section>
 
 <section class="card">
   <div class="card-head"><h2>All rules</h2><small class="muted">{{len .Rules}} rules</small></div>

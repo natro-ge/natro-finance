@@ -587,7 +587,6 @@ type rulesData struct {
 	Review     []store.MerchantView
 	Categories []store.Category
 	Coverage   store.Coverage
-	Icons      []iconChoice // for a new category
 }
 
 func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
@@ -614,7 +613,6 @@ func (s *Server) rulesPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Icons = iconChoices()
 	s.render(w, r, "rules", page{Title: "Rules & merchants", Active: "rules", D: d})
 }
 
@@ -706,27 +704,6 @@ func (s *Server) merchantCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectFlash(w, r, "/rules", fmt.Sprintf("%s categorized; %d transactions updated.", name, n))
-}
-
-func (s *Server) categoryCreate(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimSpace(r.FormValue("name"))
-	kind := r.FormValue("kind")
-	if kind != "income" && kind != "transfer" {
-		kind = "expense"
-	}
-	if name == "" {
-		redirectFlash(w, r, "/rules", "A category needs a name.")
-		return
-	}
-	icon := r.FormValue("icon")
-	if _, ok := categoryIcons[icon]; !ok {
-		icon = "tag"
-	}
-	if _, err := store.InsertCategory(r.Context(), s.DB, name, icon, kind); err != nil {
-		redirectFlash(w, r, "/rules", "Couldn't add category: "+err.Error())
-		return
-	}
-	redirectFlash(w, r, "/rules", "Category “"+name+"” added.")
 }
 
 func (s *Server) recategorize(w http.ResponseWriter, r *http.Request) {

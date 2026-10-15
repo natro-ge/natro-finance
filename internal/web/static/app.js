@@ -412,6 +412,11 @@
       document.querySelectorAll('input[name="ids"]').forEach(function (cb) { cb.checked = t.checked; });
     }
     if (t.matches('input[name="ids"], [data-select-all]')) updateBulk();
+    // Any colour: picking one selects the "custom" choice next to it.
+    if (t.matches("input[type=color][data-pick]")) {
+      const radio = t.parentNode.querySelector('input[type="radio"]');
+      if (radio) radio.checked = true;
+    }
     if (t.matches("[data-autosubmit]") && t.form) {
       if (t.form.requestSubmit) t.form.requestSubmit(); else t.form.submit();
     }

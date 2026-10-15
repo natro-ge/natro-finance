@@ -96,8 +96,33 @@ type Category struct {
 	ID       int64
 	Name     string
 	ParentID sql.NullInt64
-	Icon     string
+	Icon     string // icon key, optionally with a colour: see SplitIcon
 	Kind     string
+	Builtin  string // the seeded name for built-in categories, kept when renamed; "" for your own
+}
+
+// Protected says whether the app itself books into this category (ATM cash,
+// fees, own transfers, salary, …), so it can be renamed but not removed.
+func (c Category) Protected() bool { return protectedCategories[c.Builtin] }
+
+var protectedCategories = map[string]bool{
+	CatCash: true, CatFees: true, CatInternal: true, CatSalary: true, CatIncomeOther: true,
+	CatTransfersOut: true, CatRepayments: true,
+}
+
+// SplitIcon separates a stored category icon into its key and the colour
+// picked for it ("" = the icon's own colour): "cart" or "cart #e9496f".
+func SplitIcon(icon string) (key, color string) {
+	key, color, _ = strings.Cut(icon, " ")
+	return key, color
+}
+
+// JoinIcon is the stored form of an icon key and an optional colour.
+func JoinIcon(key, color string) string {
+	if color == "" {
+		return key
+	}
+	return key + " " + color
 }
 
 type Rule struct {
@@ -189,7 +214,7 @@ func Accounts(ctx context.Context, q Querier) ([]Account, error) {
 }
 
 func Categories(ctx context.Context, q Querier) ([]Category, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id, icon, kind FROM categories
+	rows, err := q.QueryContext(ctx, `SELECT id, name, parent_id, icon, kind, builtin FROM categories
 		ORDER BY CASE kind WHEN 'expense' THEN 0 WHEN 'income' THEN 1 ELSE 2 END, name`)
 	if err != nil {
 		return nil, err
@@ -198,7 +223,7 @@ func Categories(ctx context.Context, q Querier) ([]Category, error) {
 	var out []Category
 	for rows.Next() {
 		var c Category
-		if err := rows.Scan(&c.ID, &c.Name, &c.ParentID, &c.Icon, &c.Kind); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.ParentID, &c.Icon, &c.Kind, &c.Builtin); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -206,9 +231,12 @@ func Categories(ctx context.Context, q Querier) ([]Category, error) {
 	return out, rows.Err()
 }
 
+// CategoryIDByName finds a category by its name, or a built-in one by the
+// name it was seeded with.
 func CategoryIDByName(ctx context.Context, q Querier, name string) (int64, error) {
 	var id int64
-	err := q.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ?`, name).Scan(&id)
+	err := q.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ? OR builtin = ? ORDER BY name = ? DESC LIMIT 1`,
+		name, name, name).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("category %q: %w", name, err)
 	}

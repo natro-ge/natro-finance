@@ -40,7 +40,7 @@ type compiledRule struct {
 // Engine holds the rules and category lookups. Build a new one after rules change.
 type Engine struct {
 	rules     []compiledRule
-	catByName map[string]int64
+	catByName map[string]int64 // built-in categories by their seeded name
 }
 
 var originRank = map[string]int{"user": 0, "bot": 1, "ai": 2, "seed": 3}
@@ -57,7 +57,9 @@ func Load(ctx context.Context, q store.Querier) (*Engine, error) {
 	}
 	e := &Engine{catByName: map[string]int64{}}
 	for _, c := range cats {
-		e.catByName[c.Name] = c.ID
+		if c.Builtin != "" {
+			e.catByName[c.Builtin] = c.ID
+		}
 	}
 	for _, r := range rules {
 		cr := compiledRule{Rule: r, folded: textutil.Fold(strings.TrimSpace(r.Pattern))}
@@ -86,7 +88,8 @@ func Load(ctx context.Context, q store.Querier) (*Engine, error) {
 	return e, nil
 }
 
-// CategoryID looks a category up by name (0 if missing).
+// CategoryID looks a built-in category up by the name it was seeded with,
+// which renaming doesn't change (0 if it was removed).
 func (e *Engine) CategoryID(name string) int64 { return e.catByName[name] }
 
 // typeCategory gives categories implied by the transaction type alone.

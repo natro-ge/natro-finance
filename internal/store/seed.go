@@ -16,6 +16,7 @@ const (
 	CatIncomeOther   = "Income: Other"
 	CatSubscriptions = "Subscriptions"
 	CatTransfersOut  = "Transfers to people"
+	CatRepayments    = "Repayments"
 )
 
 // icon is a key into the dashboard's icon set (internal/web/icons.go).
@@ -89,6 +90,12 @@ var seedCategoriesV3 = []seedCategory{
 	{"Government & fees", "landmark", "expense"},
 }
 
+// seedCategoriesV4 came with shared payments: money people pay back is
+// neither income nor spending.
+var seedCategoriesV4 = []seedCategory{
+	{CatRepayments, "return", "transfer"},
+}
+
 var seedRulesV3 = []struct {
 	category string
 	patterns []string
@@ -99,7 +106,7 @@ var seedRulesV3 = []struct {
 
 // seedVersion is bumped when seed data changes; each version's additions run
 // once, so rules the user deleted don't come back on every start.
-const seedVersion = 3
+const seedVersion = 4
 
 func (db *DB) seed(ctx context.Context) error {
 	cur, err := Setting(ctx, db, "seed_version")
@@ -112,11 +119,8 @@ func (db *DB) seed(ctx context.Context) error {
 	}
 	return db.InTx(ctx, func(tx *sql.Tx) error {
 		if have < 1 {
-			for _, c := range seedCategories {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
-					c.name, c.icon, c.kind); err != nil {
-					return err
-				}
+			if err := insertSeedCategories(ctx, tx, seedCategories); err != nil {
+				return err
 			}
 			if err := insertSeedRules(ctx, tx, seedRules); err != nil {
 				return err
@@ -128,18 +132,33 @@ func (db *DB) seed(ctx context.Context) error {
 			}
 		}
 		if have < 3 {
-			for _, c := range seedCategoriesV3 {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO categories (name, icon, kind) VALUES (?, ?, ?)`,
-					c.name, c.icon, c.kind); err != nil {
-					return err
-				}
+			if err := insertSeedCategories(ctx, tx, seedCategoriesV3); err != nil {
+				return err
 			}
 			if err := insertSeedRules(ctx, tx, seedRulesV3); err != nil {
 				return err
 			}
 		}
+		if have < 4 {
+			if err := insertSeedCategories(ctx, tx, seedCategoriesV4); err != nil {
+				return err
+			}
+		}
 		return SetSetting(ctx, tx, "seed_version", strconv.Itoa(seedVersion))
 	})
+}
+
+// insertSeedCategories adds built-in categories, unless one of that name or
+// identity is already there.
+func insertSeedCategories(ctx context.Context, tx *sql.Tx, cats []seedCategory) error {
+	for _, c := range cats {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO categories (name, icon, kind, builtin)
+			SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM categories WHERE name = ? OR builtin = ?)`,
+			c.name, c.icon, c.kind, c.name, c.name, c.name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func insertSeedRules(ctx context.Context, tx *sql.Tx, rules []struct {
@@ -148,9 +167,9 @@ func insertSeedRules(ctx context.Context, tx *sql.Tx, rules []struct {
 }) error {
 	for _, r := range rules {
 		var catID int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE name = ?`, r.category).Scan(&catID); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM categories WHERE builtin = ?`, r.category).Scan(&catID); err != nil {
 			if err == sql.ErrNoRows {
-				continue // the user removed or renamed that category
+				continue // the user removed that category
 			}
 			return err
 		}

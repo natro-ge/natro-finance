@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"tuxa.ge/finance/internal/store"
 )
 
 // Icons are solid glyphs on a 24×24 grid, served as one SVG sprite
@@ -108,6 +110,8 @@ var categoryIcons = map[string]catIcon{
 	"umbrella": {"Umbrella", "#3555b6", solid("M22 12.5H2a10 10 0 0 1 20 0z") + line("M12 12.5V19a2 2 0 0 0 4 0M12 2v.5")},
 	"star":     {"Star", "#ecb913", solid("M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z")},
 	"box":      {"Parcel", "#a6763f", solid("M12 2.6 20.6 7 12 11.4 3.4 7z") + solid("M2.8 8.7l8.3 4.3V21.4l-8.3-4.3z") + solid("M21.2 8.7l-8.3 4.3V21.4l8.3-4.3z")},
+	"return":   {"Money back", "#3c9c8c", line("M9 14.5 4 9.5l5-5M4 9.5h10.5a5.5 5.5 0 0 1 0 11H10")},
+	"flag":     {"Flag", "#d0573c", solid("M5 2.5a1 1 0 0 1 1 1V4h11.6a1 1 0 0 1 .82 1.57L16 9l2.42 3.43A1 1 0 0 1 17.6 14H6v7a1 1 0 0 1-2 0V3.5a1 1 0 0 1 1-1z")},
 }
 
 // uncategorized is drawn for transactions without a category.
@@ -152,6 +156,14 @@ var uiIcons = map[string]string{
 	"file":          solid("M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"),
 	"more":          dot(5, 12, 2) + dot(12, 12, 2) + dot(19, 12, 2),
 	"arrows":        line("M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"),
+	"tag":           solid("M3.5 2h7.4a2 2 0 0 1 1.4.6l9.1 9.1a2 2 0 0 1 0 2.8l-7.4 7.4a2 2 0 0 1-2.8 0L2.6 12.3A2 2 0 0 1 2 10.9V3.5A1.5 1.5 0 0 1 3.5 2z" + ring(7.2, 7.2, 1.7)),
+	"users": dot(9, 7.5, 3.6) + solid("M9 12.6a7 7 0 0 1 7 7v.9a.5.5 0 0 1-.5.5h-13a.5.5 0 0 1-.5-.5v-.9a7 7 0 0 1 7-7z") +
+		dot(16.8, 7.8, 3) + solid("M17.6 12.9A6 6 0 0 1 22.5 18.8v1.7a.5.5 0 0 1-.5.5h-4.1v-1.4a8.5 8.5 0 0 0-2.7-6.2c.8-.4 1.6-.5 2.4-.5z"),
+	"flag":     solid("M5 2.5a1 1 0 0 1 1 1V4h11.6a1 1 0 0 1 .82 1.57L16 9l2.42 3.43A1 1 0 0 1 17.6 14H6v7a1 1 0 0 1-2 0V3.5a1 1 0 0 1 1-1z"),
+	"banknote": solid("M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" + ring(12, 12, 2.8) + ring(5.8, 12, 1.1) + ring(18.2, 12, 1.1)),
+	"printer":  solid("M7 2h10a1 1 0 0 1 1 1v4H6V3a1 1 0 0 1 1-1zM5 8.5h14a3 3 0 0 1 3 3V17a1 1 0 0 1-1 1h-3v-3.5H6V18H3a1 1 0 0 1-1-1v-5.5a3 3 0 0 1 3-3z") + solid("M7.5 16h9v5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1z"),
+	"return":   line("M9 14.5 4 9.5l5-5M4 9.5h10.5a5.5 5.5 0 0 1 0 11H10"),
+	"merge":    line("M6 3v4.5a4.5 4.5 0 0 0 4.5 4.5H18M6 21v-4.5A4.5 4.5 0 0 1 10.5 12M14.5 8l4 4-4 4"),
 	"palette": solid("M12 2C6.5 2 2 6.2 2 11.5S6.5 21 12 21c1.2 0 2-.8 2-1.9 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-1.9 2-1.9h2.3c2.6 0 4.7-2.1 4.7-4.7C22 5.6 17.5 2 12 2z" +
 		ring(7, 11.5, 1.6) + ring(9.6, 7.2, 1.6) + ring(14.6, 7.2, 1.6) + ring(17.4, 11, 1.6)),
 }
@@ -168,20 +180,27 @@ func iconChoices() []iconChoice {
 
 type iconChoice struct{ Key, Label string }
 
-// lookupIcon returns a category icon, falling back to the tag for unknown
-// keys (e.g. emoji typed before icons existed) and to "?" for none.
-func lookupIcon(key string) catIcon {
+// lookupIcon returns a category icon (a stored value: a key, maybe with a
+// colour picked for it), falling back to the tag for unknown keys (e.g. emoji
+// typed before icons existed) and to "?" for none.
+func lookupIcon(stored string) catIcon {
+	key, color := store.SplitIcon(stored)
 	if key == "" {
 		return uncategorized
 	}
-	if ic, ok := categoryIcons[key]; ok {
-		return ic
+	ic, ok := categoryIcons[key]
+	if !ok {
+		ic = categoryIcons["tag"]
 	}
-	return categoryIcons["tag"]
+	if hexColor.MatchString(color) {
+		ic.Color = color
+	}
+	return ic
 }
 
 // iconID is the sprite id of a category icon (without the "c-" prefix).
-func iconID(key string) string {
+func iconID(stored string) string {
+	key, _ := store.SplitIcon(stored)
 	if key == "" {
 		return "none"
 	}

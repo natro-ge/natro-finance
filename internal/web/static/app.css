@@ -556,6 +556,27 @@ label.swatch.custom { position: relative; display: grid; place-items: center; ov
 table.tx.no-select td.sel { display: none; }
 .tiles.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
+/* ---------- Categories ---------- */
+.cat-list { list-style: none; margin: 0; padding: 0; }
+.cat-list > li { border-bottom: 1px solid var(--line); }
+.cat-list > li:last-child { border-bottom: 0; }
+.cat-edit { margin: 0; }
+.cat-edit > summary { display: flex; align-items: center; gap: 12px; padding: 10px 2px; list-style: none; color: var(--text); font-size: inherit; }
+.cat-edit > summary::-webkit-details-marker { display: none; }
+.cat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cat-act { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--muted); }
+.cat-edit > summary:hover .cat-act, .cat-edit[open] .cat-act { color: var(--text); background: var(--glass-2); }
+.cat-forms { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 28px; padding: 4px 2px 20px 50px; }
+.cat-forms input[type="text"], .cat-forms .dd { width: 100%; }
+fieldset.swatches { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; margin: 0; padding: 0; border: 0; }
+fieldset.swatches legend { margin-bottom: 8px; padding: 0; font-size: 0.84rem; font-weight: 500; color: var(--text-2); }
+fieldset.swatches label.swatch { position: relative; display: inline-block; width: 28px; cursor: pointer; }
+label.swatch input[type="radio"] { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+label.swatch:has(input:checked) { border-color: #fff; }
+label.swatch:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px; }
+label.swatch.custom.picked { background: var(--sw); }
+label.swatch.own::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1180px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -609,6 +630,7 @@ table.tx.no-select td.sel { display: none; }
   .legend { width: 100%; }
 }
 @media (max-width: 640px) {
+  .cat-forms { grid-template-columns: minmax(0, 1fr); padding-left: 2px; }
   h1 { font-size: 1.6rem; }
   .tiles { gap: 10px; }
   .tile { padding: 14px 16px; border-radius: 20px; }

@@ -125,7 +125,7 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	var names []string
 	catByName := map[string]int64{}
 	for _, c := range cats {
-		if c.Kind == "expense" && c.Name != store.CatTransfersOut {
+		if c.Kind == "expense" && c.Builtin != store.CatTransfersOut {
 			names = append(names, c.Name)
 			catByName[c.Name] = c.ID
 		}

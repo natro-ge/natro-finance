@@ -123,3 +123,32 @@ func TestEngine(t *testing.T) {
 		t.Errorf("merchant cache not applied: %+v", res)
 	}
 }
+
+// Built-in categories are found by the name they were seeded with, so the
+// type defaults and the MCC fallback survive a rename.
+func TestRenamedBuiltinCategories(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cash, _ := store.CategoryIDByName(ctx, db, store.CatCash)
+	groceries, _ := store.CategoryIDByName(ctx, db, "Groceries")
+	if err := store.UpdateCategory(ctx, db, cash, "Cash", "banknote"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateCategory(ctx, db, groceries, "Food shopping", "cart"); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := Load(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Categorize(Input{Type: store.TypeATM, Amount: -5000}); got.CategoryID != cash {
+		t.Errorf("ATM after rename: %+v", got)
+	}
+	if got := eng.Categorize(Input{Merchant: "SOME SHOP", Type: store.TypePurchase, MCC: "5411", Amount: -100}); got.CategoryID != groceries {
+		t.Errorf("MCC after rename: %+v", got)
+	}
+}
