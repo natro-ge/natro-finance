@@ -17,6 +17,11 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 1.10 Cash expenses from Telegram: `/add 15 taxi`.
 - 1.11 Assets and debts added by hand (accounts at other banks, loans, savings), with dated values.
 - 1.12 Raw message log: every captured message is kept and re-read after a parser fix. One-time codes and messages from non-bank senders are never stored.
+- 1.13 Cash wallet:
+  - starts with your first cash count (Net worth page, `/cash 120`, or the bot's Sunday question);
+  - from then on an ATM withdrawal moves its cash into the wallet, in the currency the ATM paid out, instead of counting as spending;
+  - cash spending comes out of it: `/add 15 taxi`, `/add 20 usd dinner`, or the form on the Net worth page;
+  - each count books the difference to what the wallet expected: cash spent without logging it, or cash that came from somewhere.
 
 ## 2. Categorization
 
@@ -29,7 +34,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 2.7 Bulk recategorize: select several transactions and change them at once.
 - 2.8 Review list of merchants without a category, busiest first.
 - 2.9 AI suggestions (Claude) for unknown merchants, which you confirm. Only merchant names are sent; names that look like people are never sent.
-- 2.10 Add your own categories, with an icon picked from about 50.
+- 2.10 Categories page: add categories, rename them, change their icon and colour, remove them or merge one into another (rules, merchants, subscriptions and the budget follow). Built-in categories keep working when renamed; the ones the app books into itself (cash, fees, own transfers, salary, other income, transfers to people, repayments) can't be removed.
 - 2.11 Re-run categorization over all history.
 
 ## 3. Own transfers
@@ -57,7 +62,8 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 5.2 **Transactions:**
   - search, filters (date, account, category, type, status, own transfers, counts as spending or income) and quick filters (this month, last month, uncategorized, own transfers);
   - list grouped by day, with paging;
-  - inline edit (category, note, own transfer) and bulk recategorize.
+  - inline edit (category, note, own transfer) and bulk recategorize;
+  - split a payment with someone: their part (see 6.5).
 - 5.3 **Trends → Spending** (every card has its own period: presets, any month, or a custom range):
   - summary: spent, income, net, per day and payments, with spending by category (or by merchant inside one category); this month by default;
   - spending day by day (week by week past a year), with the average, the biggest day and days without spending; last 3 months by default;
@@ -68,7 +74,9 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 5.5 **Net worth:**
   - total, assets, debts, and the change since last month;
   - daily history chart over any period;
-  - bank account cards (as on the Overview, with where each balance came from) and items added by hand.
+  - bank account cards (as on the Overview, with where each balance came from) and items added by hand;
+  - the cash wallet: its card, a count form and a cash spending form (1.13);
+  - what people owe you (5.16).
 - 5.6 **Budgets:**
   - a monthly limit per category, with suggestions from your average spending;
   - progress, comparison with an even pace, and what's left per day;
@@ -91,6 +99,13 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 5.12 **Trends → Merchants:** every merchant ranked by spending over any period (all time by default), searchable, within a category if one is picked.
 - 5.13 **Merchant page:** total spent over any period (all time by default), payments, average and biggest payment, per month, first and last payment, money back; a spending chart by month (by day for short periods); every transaction, editable inline.
 - 5.14 **Clickable charts:** a bar, slice or day opens the transactions behind it under the chart, with their total and a link to the Transactions page. Works on the donut, income vs spending, daily, monthly, year-over-year, net worth and merchant charts, and on the category list.
+- 5.15 **Goals:** savings goals, each a target amount (in GEL, USD, EUR or GBP), optionally by a date, following the balances of the accounts and hand-added items you link to it:
+  - progress, what's left, and the monthly amount needed to reach it by the date;
+  - ahead of or behind a steady pace, the pace since it started and when that pace gets there;
+  - a chart of the linked balances with the steady line to the target; archive or delete.
+- 5.16 **Owed to you:** who owes you what from shared payments; the money that came in and may pay a share back (their name, the exact amount), to confirm; paid back in cash (into the wallet); forgive; a list of settled shares that can be reopened.
+- 5.17 **Monthly report** (`/reports/2026-09`): spending, income and savings against last month, a year ago and the 3-month average; categories with their share and change; spending day by day; top merchants and largest payments; income; budgets; subscriptions; net worth, goals and what's owed. Prints as a white page, or saves as PDF from the print dialog.
+- 5.18 **Categories:** see 2.10.
 
 ## 6. Behind the numbers
 
@@ -101,12 +116,14 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
   - weekly, monthly, quarterly and yearly rhythms;
   - follows price changes;
   - catches monthly bills whose amount varies.
+- 6.5 Shared payments: when someone owes part of a payment, only your part counts as spending (in every total, chart, budget and report). Until it's paid back, their part counts as an asset in net worth. Money they pay back is a repayment: neither income nor spending. Forgiving a share makes the whole payment your spending again.
+- 6.6 Goals measure the linked balances now against the end of the day before the goal started; foreign balances convert at NBG rates.
 
 ## 7. Telegram bot
 
 - 7.1 A message for every captured payment: amount, merchant, category, account. Buttons: Change category, Add note, Ignore, and Confirm for AI suggestions.
 - 7.2 Reply with the amount to fill in a payment that came without one.
-- 7.3 Commands: `/today`, `/week`, `/month [category]`, `/balance`, `/budget`, `/subs`, `/report`, `/add`, `/undo`, `/help`.
+- 7.3 Commands: `/today`, `/week`, `/month [category]`, `/balance`, `/budget`, `/subs`, `/report`, `/add` (any currency: `/add 20 usd dinner`), `/cash`, `/owed`, `/goals`, `/undo`, `/help`.
 - 7.4 Weekly report (Sunday evening):
   - spending and top categories;
   - budgets at risk and charges coming up;
@@ -114,12 +131,16 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 7.5 Monthly report (1st of the month):
   - income, spending and the share saved;
   - comparisons with last month, a year ago and the 3-month average;
-  - top categories, budgets kept, subscriptions, and net worth.
+  - top categories, budgets kept, subscriptions, what's owed to you, goals and net worth;
+  - a link to the full report page (5.17).
 - 7.6 Budget alerts at 80% and 100%.
 - 7.7 Subscription reminders 2 days before each charge. New subscription candidates arrive daily with Yes / No buttons.
 - 7.8 Alerts: a bank message the app couldn't read, bank SMS silent for days, a backup overdue.
 - 7.9 Detail level: full (with merchant) or minimal (category only).
 - 7.10 Answers only you.
+- 7.11 Sunday cash count: after the weekly report it asks how much cash you have (reply with the amount). Before the wallet exists it asks once, as an invitation.
+- 7.12 "Paid back?": when money arrives from someone you shared a payment with, for exactly their part, it asks whether that's the repayment (Yes / No).
+- 7.13 A message when a goal reaches its target.
 
 ## 8. Design and app
 
@@ -143,21 +164,15 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 10.2 Nightly encrypted backups to Cloudflare R2, kept for 30 days. Health shows the last one, and the bot warns if it's over 2 days old.
 - 10.3 One-command deploy that keeps the previous version for rollback.
 - 10.4 Command-line tools: import, recategorize, detect transfers, fetch rates, stats, AI suggestions, backup, demo data, reset login.
-- 10.5 A masking tool that turns real exports into safe test samples.
+- 10.5 A masking tool that turns real exports into safe test samples, and prints masked templates of the captured notifications straight from the server's database, read-only (`mask -inspect -raw bog_push,gwallet`).
 - 10.6 A summary API (`/api/summary`) for a future app or widget.
 
 ## 11. Not built yet
 
 From the plan:
 
-- 11.1 Readers for BoG app notifications and Google Wallet (waiting for real samples).
+- 11.1 Readers for BoG app notifications and Google Wallet. On 15 Oct the server had 4 BoG app notifications, in 4 different formats, and no Google Wallet ones: too few samples yet.
 - 11.2 Own Android app, only if MacroDroid misses payments: capture that never loses messages, a home-screen widget, fingerprint login.
 - 11.3 QR phone pairing and signed uploads (only needed for that app).
-- 11.4 Monthly report as an HTML or PDF file.
-- 11.5 Cash wallet tracking.
-- 11.6 Split transactions, tags, savings goals.
-
-Small gaps I noticed:
-
-- 11.7 Rename existing categories or change their icon (today only new categories get the icon picker).
-- 11.8 Delete or merge categories.
+- 11.4 Tags across categories (e.g. a trip).
+- 11.5 Splitting one payment across several categories (splitting with people is 6.5).

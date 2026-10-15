@@ -30,6 +30,9 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Bank credentials | **Never stored or used.** No scraping of internet banking |
 | Net worth | Tracked TBC/BoG accounts, plus assets and debts entered by hand (another bank's account, a loan, savings elsewhere) |
 | Balance history | Starts with the statements (Jul 2026). The SMS export's older balances aren't imported |
+| Cash | A cash wallet from the first count: ATM withdrawals move money into it instead of counting as spending; counts (asked every Sunday) book what wasn't logged |
+| Shared payments | "Someone owes me part of this": only your part is spending; their part is owed to you (an asset) until paid back |
+| Savings goals | Follow the balances of linked accounts and hand-added items |
 
 ## 3. Data sources
 
@@ -95,7 +98,7 @@ Core principles:
 | `raw_events` | id, client_event_id (unique, makes retries safe), received_at, source, sender_or_package, body, parse_status, parser_version, error, transaction_id | Immutable log of every incoming message / statement row |
 | `transactions` | id, account_id, occurred_at, posted_at, amount_minor (signed), currency, amount_gel_minor, fx_rate, type, merchant_raw, merchant_id, category_id, status, is_internal_transfer, transfer_pair_id, sources (bitmask), statement_ref, note | The ledger |
 | `merchants` | id, normalized_name, category_id, ai_suggested_category_id, confirmed | Merchant cache, so AI is asked once per merchant |
-| `categories` | id, name, parent_id, icon, kind (expense/income/transfer) | |
+| `categories` | id, name, parent_id, icon (key, optionally with a colour), kind (expense/income/transfer), builtin | `builtin` is the seeded name, kept when the category is renamed |
 | `rules` | id, field, match_type (contains/regex/equals), pattern, category_id, priority, origin (seed/user/bot/ai) | Categorization rules |
 | `budgets` | id, category_id, monthly_limit_gel_minor, alert_at (e.g. 80,100) | |
 | `balance_snapshots` | account_id, at, balance_minor, source | From SMS and statement closing balances |
@@ -104,6 +107,8 @@ Core principles:
 | `manual_items`, `manual_values` | name, kind (asset/debt), currency; dated values | Net worth items the app can't see |
 | `alerts_sent` | kind, key, sent_at | Avoid duplicate alerts |
 | `devices` | id, name, upload_public_key, login_public_key, created_at, last_seen, revoked_at | Paired phones (Phase 4 app) |
+| `shares` | transaction_id, person, amount_minor, status (open/paid/forgiven), repaid_by, settled_at | Part of a payment someone owes back; `transactions.shared_minor` sums the open and paid ones |
+| `goals`, `goal_links` | name, target_minor, currency, target_date, start_date, archived; account or manual item | Savings goals |
 
 **Transaction `type`**: purchase, atm_withdrawal, transfer_in, transfer_out, fx_exchange, fee, interest, refund, salary, other.
 **Transaction `status`**: pending (real-time only), confirmed (matched to statement), missing (placeholder from gap detection / Wallet without amount), declined, not_in_statement (pending > 10 days with no statement match).
@@ -223,7 +228,10 @@ Groceries · TBC •1234         (category in italics)
 | `/balance` | Balances per account + net worth in GEL |
 | `/subs` | Subscriptions + next charges, with Yes / No buttons for new candidates |
 | `/report` | Last month's report |
-| `/add 15 taxi` | Log a cash expense |
+| `/add 15 taxi` | Log a cash expense (`/add 20 usd dinner` in another currency) |
+| `/cash`, `/cash 80` | The cash wallet; record a count |
+| `/owed` | Who owes you what |
+| `/goals` | Savings goals |
 | `/undo` | Revert last change |
 | *(send .xlsx file)* | Import a bank statement directly from the phone |
 
@@ -236,6 +244,8 @@ Groceries · TBC •1234         (category in italics)
 | 2 days before renewal | Subscription reminder |
 | Daily | New subscription/bill candidates (with Yes / No buttons) |
 | When a budget reaches 80% / 100% | Budget alert (once per level and month) |
+| Sunday, after the weekly summary | "How much cash do you have?" (reply with the amount) |
+| Hourly | "Paid back?" when a transfer from someone matches their share exactly; a goal that reached its target |
 
 ## 9. Dashboard (HTTPS + password + 2FA)
 
@@ -261,6 +271,10 @@ Works from any browser, on PC or phone, at `https://fin.tuxa.ge`.
 | **Import** | Upload .xlsx, preview, result (matched / new / conflicts) |
 | **Rules & merchants** | Manage rules, review AI suggestions |
 | **Health** | Failed parses, last message per source, gap placeholders awaiting answers |
+| **Goals** | Savings goals: progress, monthly amount needed, pace, chart |
+| **Owed to you** | Shares of payments people owe, repayment suggestions, settle or forgive |
+| **Reports** | A month's report to read, print or save as PDF |
+| **Categories** | Rename, icon and colour, remove or merge |
 
 ## 10. Android capture (MacroDroid)
 
@@ -419,7 +433,7 @@ finance/
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
 - [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)
-- [ ] Parsers: BoG push (package `ge.bog.mobilebank` confirmed), Google Wallet: built from the first real notifications once several kinds have arrived
+- [ ] Parsers: BoG push (package `ge.bog.mobilebank` confirmed), Google Wallet: built from the first real notifications once several kinds have arrived. 15 Oct: 4 BoG app notifications in 4 formats, no Google Wallet ones (`mask -inspect -raw bog_push,gwallet` on the server)
 - [x] Multi-source merge
 - [x] MacroDroid macros: SMS and app notifications reach `/ingest` (14 Oct; first real payment still to confirm)
 - [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
@@ -462,10 +476,13 @@ finance/
 - for two weeks, every card payment in the statement was already captured in real time,
 - MacroDroid is uninstalled.
 
-### Phase 5: Extras (optional)
-- [ ] Monthly report (HTML/PDF)
-- [ ] Cash wallet tracking
-- [ ] Split transactions, tags, savings goals
+### Phase 5: Extras
+- [x] Monthly report page to read, print or save as PDF (`/reports`), linked from the bot's monthly report
+- [x] Cash wallet: ATM cash goes into it, cash spending comes out, Sunday counts book the rest
+- [x] Payments shared with people: only your part is spending, what's owed is an asset, repayments matched and confirmed
+- [x] Savings goals following linked balances
+- [x] Categories: rename, icon and colour, remove, merge
+- [ ] Tags; splitting one payment across categories
 - [x] Year-over-year comparisons (Trends view, Overview, monthly report)
 
 ## 15. Risks & mitigations

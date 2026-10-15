@@ -8,8 +8,9 @@ binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 Payments arrive in real time from bank SMS (via MacroDroid) and are confirmed
 by the weekly statement import. Categorization is automatic (rules, MCC codes,
 AI suggestions), and there's net worth, budgets, subscriptions, trends,
-year-over-year comparisons, a Telegram bot with reports and alerts, 2FA login
-and nightly encrypted backups. The full list is in
+year-over-year comparisons, a cash wallet, payments shared with other people,
+savings goals, printable monthly reports, a Telegram bot with reports and
+alerts, 2FA login and nightly encrypted backups. The full list is in
 [docs/FEATURES.md](docs/FEATURES.md); setup steps are in
 [docs/GO-LIVE.md](docs/GO-LIVE.md).
 
@@ -50,6 +51,13 @@ The mask tool prepares real exports as test samples:
 
 ```bash
 go run ./cmd/mask -inspect private/statement.xlsx
+```
+
+It also prints masked templates of the notifications a database has
+captured, opening it read-only (safe on the live server):
+
+```bash
+mask -inspect -raw bog_push,gwallet -min 3 -db /var/lib/finance/finance.db
 ```
 
 ## Test
