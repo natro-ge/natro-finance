@@ -73,6 +73,7 @@ func (b *Bot) Start(ctx context.Context) {
 		{Command: "add", Description: "Log cash: /add 15 taxi"},
 		{Command: "cash", Description: "Cash wallet; after counting: /cash 80"},
 		{Command: "owed", Description: "Who owes you what"},
+		{Command: "goals", Description: "Savings goals"},
 		{Command: "undo", Description: "Revert the last change"},
 		{Command: "help", Description: "What I can do"},
 	}})
@@ -316,6 +317,8 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		text, err = b.Core.Cash(ctx, args)
 	case "/owed":
 		text, err = b.Core.Owed(ctx)
+	case "/goals":
+		text, err = b.Core.Goals(ctx)
 	case "/undo":
 		text, err = b.Core.Undo(ctx)
 	case "/budget":

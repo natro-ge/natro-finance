@@ -577,6 +577,24 @@ label.swatch:has(input:focus-visible) { outline: 2px solid var(--blue); outline-
 label.swatch.custom.picked { background: var(--sw); }
 label.swatch.own::after { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); }
 
+/* ---------- Goals ---------- */
+.goal-top { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.goal-amount { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.goal-now { font-family: var(--font-display); font-size: 1.9rem; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.goal-top .meter { height: 10px; }
+.meter.done span { background: var(--better); }
+.goal-facts { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; color: var(--text-2); font-size: 0.92rem; }
+.goal-status { text-transform: capitalize; }
+.goal-status.ok { color: var(--better); }
+.goal-status.behind { color: var(--worse); }
+.goal-edit { margin-top: 12px; }
+.goal-edit .edit-actions { margin-top: 14px; }
+.goal-form { margin-top: 12px; }
+.goal-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; width: 100%; }
+.goal-form-grid input[type="text"], .goal-form-grid input[type="date"] { width: 100%; }
+fieldset.goal-links { display: flex; flex-direction: column; gap: 8px; width: 100%; margin: 0; padding: 0; border: 0; }
+fieldset.goal-links legend { margin-bottom: 8px; padding: 0; font-size: 0.84rem; font-weight: 500; color: var(--text-2); }
+
 /* ---------- Cash wallet ---------- */
 .cash-forms { margin-top: 18px; }
 .cash-forms input[type="text"] { width: 100%; }
@@ -658,6 +676,7 @@ fieldset.candidates legend { margin-bottom: 8px; padding: 0; font-size: 0.84rem;
   .legend { width: 100%; }
 }
 @media (max-width: 640px) {
+  .goal-form-grid { grid-template-columns: minmax(0, 1fr); }
   .cat-forms { grid-template-columns: minmax(0, 1fr); padding-left: 2px; }
   h1 { font-size: 1.6rem; }
   .tiles { gap: 10px; }

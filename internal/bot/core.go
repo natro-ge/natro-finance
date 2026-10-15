@@ -404,5 +404,6 @@ const Help = `<b>Commands</b>
 /add 15 taxi — log a cash expense (/add 20 usd dinner)
 /cash — the cash wallet; after counting, /cash 80
 /owed — who owes you what
+/goals — savings goals
 /undo — revert the last change
 Send a statement (.xlsx) to import it.`

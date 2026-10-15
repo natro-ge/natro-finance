@@ -1,0 +1,100 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Money</p>
+    <h1>Goals</h1>
+  </div>
+</div>
+
+{{if and (not .Goals) (not .Archived)}}
+<section class="card empty">
+  <span class="empty-ico">{{icon "flag"}}</span>
+  <h2>No goals yet</h2>
+  <p>A goal is an amount to reach, maybe by a date. It follows the balance of the accounts you link to it (a savings account, the USD sub-account, savings you keep elsewhere) and works out what to put aside each month.</p>
+</section>
+{{end}}
+
+{{range .Goals}}
+<section class="card goal" id="goal-{{.ID}}">
+  <div class="card-head">
+    <h2 class="with-ico">{{icon "flag"}}{{.Name}}</h2>
+    {{with .Status}}<span class="badge goal-status {{if eq . "behind"}}behind{{else}}ok{{end}}">{{.}}</span>{{end}}
+  </div>
+  <div class="goal-top">
+    <div class="goal-amount"><span class="goal-now">{{money .Current .Currency}}</span><span class="muted">of {{money .TargetMinor .Currency}}</span></div>
+    <div class="meter{{if .Reached}} done{{end}}" aria-hidden="true"><span style="width: {{.Percent}}%"></span></div>
+    <ul class="goal-facts">
+      <li><strong>{{.Percent}}%</strong> there{{if not .Reached}}, {{money .Left .Currency}} to go{{end}}</li>
+      {{if .TargetDate}}
+      <li>{{if .Reached}}Target date {{dateLong .TargetDate}}{{else}}By {{dateLong .TargetDate}} ({{inDays .DaysLeft}}): <strong>{{money .PerMonth .Currency}}</strong> a month{{end}}</li>
+      {{if eq .Status "behind"}}<li class="worse">{{money .Behind .Currency}} behind a steady pace</li>{{else if eq .Status "on track"}}<li class="better">Ahead of a steady pace</li>{{end}}
+      {{end}}
+      {{if .Pace}}<li>{{if gt .Pace 0}}Saving {{money .Pace .Currency}} a month since {{dateLong .StartDate}}{{if not .ETA.IsZero}}: there around {{.ETA.Format "January 2006"}}{{end}}{{else}}Down {{money (neg .Pace) .Currency}} a month since {{dateLong .StartDate}}{{end}}</li>{{else}}<li class="muted">Counting from {{dateLong .StartDate}} ({{money .Start .Currency}} then)</li>{{end}}
+      {{if .NoRate}}<li class="muted">A linked balance has no exchange rate yet, so it counts as 0.</li>{{end}}
+    </ul>
+  </div>
+  {{if gt (len .Chart.Labels) 1}}
+  <div class="chart-box short"><canvas id="goal-chart-{{.ID}}" data-chart="goal" data-source="goal-data-{{.ID}}" role="img" aria-label="{{.Name}} over time"></canvas></div>
+  <script type="application/json" id="goal-data-{{.ID}}">{{.Chart}}</script>
+  {{end}}
+  <p class="muted small">Follows {{range $i, $l := .Links}}{{if $i}}, {{end}}{{$l.Label}}{{end}}.</p>
+  <details class="goal-edit">
+    <summary>Edit</summary>
+    {{template "goalform" .Form}}
+    <div class="edit-actions">
+      <form method="post" action="/goals/{{.ID}}/archive"><button type="submit" class="ghost">Archive</button></form>
+      <form method="post" action="/goals/{{.ID}}/delete"><button type="submit" class="ghost danger">{{icon "trash"}}Delete</button></form>
+    </div>
+  </details>
+</section>
+{{end}}
+
+<section class="card">
+  {{if or .Goals .Archived}}
+  <details>
+    <summary>{{icon "plus"}} Add a goal</summary>
+    {{template "goalform" .New}}
+  </details>
+  {{else}}
+  <div class="card-head"><h2>Add a goal</h2></div>
+  {{template "goalform" .New}}
+  {{end}}
+</section>
+
+{{with .Archived}}
+<section class="card">
+  <div class="card-head"><h2>Archived</h2></div>
+  <ul class="rows">
+    {{range .}}
+    <li>
+      <span class="row-main">{{.Name}}<small>{{money .Current .Currency}} of {{money .TargetMinor .Currency}}{{if .Reached}} · reached{{end}}</small></span>
+      <form method="post" action="/goals/{{.ID}}/restore"><button type="submit" class="ghost small-btn">Restore</button></form>
+      <form method="post" action="/goals/{{.ID}}/delete"><button type="submit" class="icon-btn danger" aria-label="Delete {{.Name}}" title="Delete">{{icon "trash"}}</button></form>
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+
+{{define "goalform"}}
+<form class="stack goal-form" method="post" action="{{.Action}}">
+  <div class="goal-form-grid">
+    <label>Name <input type="text" name="name" value="{{.Goal.Name}}" required maxlength="60" placeholder="e.g. Emergency fund"></label>
+    <label>Target
+      <span class="inline-fields">
+        <input type="text" name="target" inputmode="decimal" value="{{if .Goal.TargetMinor}}{{decimal .Goal.TargetMinor}}{{end}}" required placeholder="5000">
+        <select name="currency" aria-label="Currency">{{range .Currencies}}<option {{if eq . $.Goal.Currency}}selected{{end}}>{{.}}</option>{{end}}</select>
+      </span>
+    </label>
+    <label>By (optional) <input type="date" name="target_date" value="{{.Goal.TargetDate}}"></label>
+    <label>Counting from <input type="date" name="start_date" value="{{.Goal.StartDate}}" max="{{.Today}}" required></label>
+  </div>
+  <fieldset class="goal-links">
+    <legend>Follows the balance of</legend>
+    {{range .Links}}<label class="check"><input type="checkbox" name="link" value="{{.Value}}" {{if $.Goal.Linked .ID .Item}}checked{{end}}><span>{{.Label}}</span></label>{{end}}
+    {{if not .Links}}<p class="muted small">No accounts yet: import a statement, or add savings by hand on the Net worth page.</p>{{end}}
+  </fieldset>
+  <button type="submit" class="primary">{{icon "check"}}{{if .New}}Add goal{{else}}Save{{end}}</button>
+</form>
+{{end}}

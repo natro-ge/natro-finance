@@ -308,6 +308,14 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if goals, err := store.Goals(ctx, c.DB, false); err != nil {
+		return "", err
+	} else if len(goals) > 0 {
+		b.WriteString("\n<b>Goals</b>")
+		for _, g := range goals {
+			b.WriteString("\n• " + goalLine(book.Goal(g, end.Add(-time.Second))))
+		}
+	}
 	if book.Now(c.now()).HasData() {
 		last := book.TotalAt(end.AddDate(0, 0, -1).Format(store.DateLayout))
 		first := book.TotalAt(start.AddDate(0, 0, -1).Format(store.DateLayout))

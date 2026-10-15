@@ -635,6 +635,35 @@
       };
     },
 
+    // A savings goal: what the linked balances held, and the steady line
+    // from the start to the target date.
+    goal: function (d) {
+      const sym = { GEL: "₾", USD: "$", EUR: "€", GBP: "£" }[d.symbol] || d.symbol;
+      const money = function (v) { return fmt.format(v) + " " + sym; };
+      const sets = [{
+        label: "Saved", data: d.values, borderColor: C.white, borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+        pointHoverBackgroundColor: C.white, pointHoverBorderColor: C.blue, tension: 0, fill: true,
+        backgroundColor: "rgba(255,255,255,0.07)",
+      }];
+      if (d.plan && d.plan.length) {
+        sets.push({ label: "Steady pace", data: d.plan, borderColor: C.muted, borderWidth: 1.5, borderDash: [5, 5],
+          pointRadius: 0, pointHoverRadius: 0, tension: 0, fill: false });
+      }
+      return {
+        type: "line",
+        data: { labels: d.labels, datasets: sets },
+        options: Object.assign({}, base, {
+          scales: {
+            x: Object.assign({}, catAxis, { ticks: { color: C.muted, maxTicksLimit: 6, maxRotation: 0 } }),
+            y: Object.assign({}, gelAxis, { suggestedMin: 0, suggestedMax: d.target,
+              ticks: { color: C.muted, callback: function (v) { return fmtAxis.format(v) + " " + sym; } } }),
+          },
+          plugins: { legend: { display: false }, tooltip: { filter: function (i) { return i.raw != null; },
+            callbacks: { label: function (ctx) { return " " + ctx.dataset.label + ": " + money(ctx.raw); } } } },
+        }),
+      };
+    },
+
     // This year's months against last year's.
     yoy: function (d, el) {
       return {

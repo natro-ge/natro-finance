@@ -144,6 +144,19 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		}
 	}
 
+	// Goals that reached their target (balances move with imports and captures).
+	if ok, err := once(ctx, db, "goal_scan", now.Format("2006-01-02T15"), now); err != nil {
+		return err
+	} else if ok {
+		msgs, err := s.Core.GoalsReached(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range msgs {
+			s.Send(ctx, m)
+		}
+	}
+
 	// Reminders for confirmed subscriptions due within two days.
 	if now.Hour() >= 10 {
 		text, err := s.Core.SubReminders(ctx)
