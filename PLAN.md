@@ -86,7 +86,7 @@ Core principles:
 | AI | Anthropic Go SDK, Claude Haiku 5.5 | Batched, cached per merchant |
 | FX rates | National Bank of Georgia official daily rates | Fetched once a day, stored locally |
 | Phone capture | MacroDroid (Phase 2), own Android app (Phase 4) | See section 10.1 |
-| Android app (Phase 4) | Kotlin, Room, WorkManager, WebView, BiometricPrompt, Jetpack Glance | Native only for capture; the UI reuses the web dashboard |
+| Android app (Phase 4) | Kotlin, Compose, SQLite outbox, WorkManager, WebView, BiometricPrompt, Jetpack Glance, ML Kit code scanner | Native only for capture and settings; the dashboard UI is reused in a WebView. Built with Gradle in `android/` |
 | HTTPS | Cloudflare Tunnel (`cloudflared`), HTTPS at Cloudflare's edge | No certificate to manage and no inbound port, so the VPS firewall and its other services stay untouched. No Caddy/Nginx process |
 | 2FA | `github.com/pquerna/otp` (TOTP) + `golang.org/x/crypto/argon2` (password hash) | Works with any authenticator app |
 | Backups | Nightly `VACUUM INTO` snapshot, age-encrypted, uploaded to object storage (Cloudflare R2 / Backblaze B2) | Keep 30 days, test restores |
@@ -97,7 +97,7 @@ Core principles:
 |---|---|---|
 | `accounts` | id, bank (`TBC`/`BOG`), name, iban_masked, currency, type (current/card/savings/deposit) | One row per IBAN × currency (Georgian accounts are multi-currency) |
 | `cards` | id, account_id, last4, label | Maps the card digits in an SMS to an account |
-| `raw_events` | id, client_event_id (unique, makes retries safe), received_at, source, sender_or_package, body, parse_status, parser_version, error, transaction_id | Immutable log of every incoming message / statement row |
+| `raw_events` | id, client_event_id (unique, makes retries safe), received_at, source, sender_or_package, body, parse_status, parser_version, error, transaction_id, device_id, duplicate_of | Immutable log of every incoming message / statement row. `device_id` is the phone that sent it (NULL = MacroDroid's token); `duplicate_of` marks the second capturer's copy, which is never parsed |
 | `transactions` | id, account_id, occurred_at, posted_at, amount_minor (signed), currency, amount_gel_minor, fx_rate, type, merchant_raw, merchant_id, category_id, status, is_internal_transfer, transfer_pair_id, sources (bitmask), statement_ref, note | The ledger |
 | `merchants` | id, normalized_name, category_id, ai_suggested_category_id, confirmed | Merchant cache, so AI is asked once per merchant |
 | `categories` | id, name, parent_id, icon (key, optionally with a colour), kind (expense/income/transfer), builtin | `builtin` is the seeded name, kept when the category is renamed |
@@ -109,6 +109,7 @@ Core principles:
 | `manual_items`, `manual_values` | name, kind (asset/debt), currency; dated values | Net worth items the app can't see |
 | `alerts_sent` | kind, key, sent_at | Avoid duplicate alerts |
 | `devices` | id, name, upload_public_key, login_public_key, created_at, last_seen, revoked_at | Paired phones (Phase 4 app) |
+| `pairing_codes`, `device_nonces` | code_hash, expires_at, device_id; nonce, expires_at | One-time QR codes; nonces of signed requests, kept until their timestamp would be refused anyway |
 | `shares` | transaction_id, person, amount_minor, status (open/paid/forgiven), repaid_by, settled_at | Part of a payment someone owes back; `transactions.shared_minor` sums the open and paid ones |
 | `splits` | transaction_id, category_id, amount_minor (signed like the transaction) | Parts booked to other categories; `transactions.split_minor` sums them. Totals read the `tx_parts` view: the transaction's own category with the rest, then each split. A trigger shrinks splits that no longer fit when the amount changes |
 | `tags`, `transaction_tags` | name (unique, any case); transaction_id, tag_id | Tags across categories |
@@ -312,11 +313,11 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 |---|---|
 | SMS capture | `BroadcastReceiver` for incoming SMS, filtered on the phone to the TBC/BoG senders. OTPs and personal SMS never leave the phone |
 | Notification capture | `NotificationListenerService`, filtered to the Bank of Georgia and Google Wallet apps |
-| Outbox | Every captured message is saved to a local database (Room) first. A background job (WorkManager) uploads it and retries until the server confirms. Nothing is lost while offline |
-| Inbox catch-up | On app start and after reboot, it scans the SMS inbox for bank messages newer than the last one sent. This recovers anything missed while the app was killed (SMS only; missed notifications can't be recovered) |
+| Outbox | Every captured message is saved to a local SQLite database first. A background job (WorkManager) uploads it and retries until the server confirms. Nothing is lost while offline |
+| Inbox catch-up | After a reboot or an app update, and hourly, it scans the SMS inbox (up to 3 days back) for bank messages it hasn't sent. This recovers anything missed while the app was killed (SMS only; missed notifications can't be recovered) |
 | Settings | The app's own configuration instead of MacroDroid macros: server address and pairing, which SMS senders and apps to capture, battery-optimisation and permission checks, a test capture, and the latest uploads with their result |
-| Dashboard | Full-screen WebView of `fin.tuxa.ge`, unlocked with a fingerprint. The dashboard isn't rebuilt natively, so there's one UI to maintain |
-| Widget | Home-screen widget (Jetpack Glance): month spend, budget left for top categories, "last capture 2 h ago ✅" |
+| Dashboard | Full-screen WebView of `fin.tuxa.ge`, unlocked with a fingerprint and locked again 2 minutes after leaving the app. The dashboard isn't rebuilt natively, so there's one UI to maintain; inside the app its menu links to the native capture settings |
+| Widget | Home-screen widget (Jetpack Glance): month spend, the three fullest budgets, "Last capture 2 hours ago" |
 | Quick add | Quick Settings tile / shortcut to log a cash expense |
 | History import | One-time upload of past bank SMS from the inbox. Adds balance history; the transactions themselves already come from statements |
 
@@ -324,7 +325,7 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 - Pair once: the dashboard shows a QR code, and the app scans it to register itself.
 - The app creates two key pairs in the Android Keystore (hardware-backed; private keys never leave the phone):
   - an **upload key**, usable in the background, that signs every upload with a timestamp + nonce, so a captured request can't be replayed,
-  - a **login key**, usable only after a fingerprint check (BiometricPrompt), that signs a server challenge. The server then opens a dashboard session inside the WebView. The phone is the second factor, so there's no TOTP typing in the app. TOTP stays for browsers.
+  - a **login key**, usable only after a fingerprint check (BiometricPrompt), that signs a server challenge. The server answers with a one-minute ticket; the WebView posts it to `/api/app/session`, which sets the normal session cookie (12 hours). The phone is the second factor, so there's no TOTP typing in the app. TOTP stays for browsers.
 - Lost phone: revoke it on the dashboard's Devices page, and both keys stop working.
 
 **Distribution**
@@ -334,11 +335,13 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 - Keep an eye on Google's developer verification for apps installed outside Play (rolling out from 2026, global in 2027). Installing over ADB onto your own phone is expected to keep working.
 - Exclude the app from battery optimization.
 
-**Server-side groundwork (built in Phase 2, so the app plugs in later without server changes)**
-- `POST /ingest/batch`: many events per request, each with a `client_event_id`, so retries never create duplicates.
-- Device registry: the `devices` table, a QR pairing endpoint, and a Devices page in the dashboard.
-- Signed-request verification next to the MacroDroid token.
-- `GET /api/summary`: small JSON for the widget (month spend, budgets, last capture time).
+**Server side**
+- `POST /ingest/batch`: many events per request, each with a `client_event_id`, so retries never create duplicates. It takes the app's signed requests next to MacroDroid's token, and keeps working for paired phones with the token unset.
+- Devices page: pairing QR codes, paired phones with last seen, remove.
+- `/api/app/`: `pair` (with a code), and signed `challenge`, `login`, `summary` (the widget's data and the categories for a cash expense), `cash`; `session` trades a login ticket for the cookie.
+- Signed requests: `X-Device`, `X-Timestamp` (within 5 minutes), `X-Nonce` (single use) and `X-Signature` (ECDSA P-256 over method, path, timestamp, nonce and the body's SHA-256; `internal/device`).
+- Running next to MacroDroid: a message another capturer already sent within 5 minutes (same source and text) is stored as a copy and not parsed; Health compares the two.
+- Using it: [docs/ANDROID.md](docs/ANDROID.md).
 
 ## 11. Security & privacy
 
@@ -447,7 +450,7 @@ finance/
 - [x] Parser-failure and source-silence alerts
 - [x] Dashboard as an installable web app (PWA): manifest, icon, service worker
 - [x] App-ready groundwork: `/ingest/batch` with client event IDs, `/api/summary`, `devices` table
-- [ ] App-ready groundwork: QR pairing, signed requests (section 10.1); part of Phase 4
+- [x] App-ready groundwork: QR pairing, signed requests (section 10.1); built in Phase 4
 
 **Done when:**
 - a card payment appears in Telegram within ~10 seconds,
@@ -469,20 +472,22 @@ finance/
 
 **Decided 20 Oct 2026:** build it. MacroDroid hasn't missed payments, but you want a native app with its own configuration (section 10.1) instead of MacroDroid's macros.
 
-- [ ] Android Studio project (Kotlin), package `ge.tuxa.finance`
-- [ ] Settings screen: server and pairing, senders and apps to capture, permission and battery checks, test capture, latest uploads
-- [ ] SMS receiver + notification listener, with sender/app filtering on the phone
-- [ ] Outbox (Room) + upload worker (WorkManager, retry with backoff)
-- [ ] SMS inbox catch-up on app start and after reboot
-- [ ] QR pairing, Keystore keys, signed uploads
-- [ ] Dashboard WebView with fingerprint login
-- [ ] Home-screen widget + cash quick-add tile
+- [x] Android project (Kotlin, Compose, Gradle), package `ge.tuxa.finance`, in `android/`
+- [x] Settings screen: server and pairing, senders and apps to capture, permission and battery checks, test capture, latest uploads
+- [x] SMS receiver + notification listener, with sender/app filtering on the phone
+- [x] Outbox (SQLite) + upload worker (WorkManager, retry with backoff)
+- [x] SMS inbox catch-up after reboots, app updates and hourly
+- [x] QR pairing, Keystore keys, signed uploads
+- [x] Dashboard WebView with fingerprint login
+- [x] Home-screen widget + cash quick-add tile
 - [ ] One-time history import from the SMS inbox
 - [ ] Run alongside MacroDroid for 2 weeks and compare captures on the Health page
 
 **Done when:**
 - for two weeks, every card payment in the statement was already captured in real time,
 - MacroDroid is uninstalled.
+
+20 Oct 2026: app built and installed on the Nothing Phone (2), server side deployed. Tested first on an Android 16 emulator against a demo server: pairing, an SMS becoming a pending transaction, MacroDroid's copy kept aside, notifications, the fingerprint challenge.
 
 ### Phase 5: Extras
 - [x] Monthly report page to read, print or save as PDF (`/reports`), linked from the bot's monthly report

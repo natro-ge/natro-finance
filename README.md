@@ -5,7 +5,8 @@ automatic categorization, own-transfer detection, and a web dashboard. One Go
 binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 
 **Status:** live at fin.tuxa.ge with two years of TBC and BoG history.
-Payments arrive in real time from bank SMS (via MacroDroid) and are confirmed
+Payments arrive in real time from bank SMS and notifications (via the own
+Android app in `android/`, with MacroDroid alongside for now) and are confirmed
 by the weekly statement import. Categorization is automatic (rules, MCC codes,
 AI suggestions), and there's net worth, budgets, subscriptions, trends,
 year-over-year comparisons, a cash wallet, payments shared with other people,
@@ -74,6 +75,7 @@ cmd/mask          mask / inspect real exports for samples
 internal/store    SQLite schema, migrations, seed categories & rules, queries
 internal/parse    statement and SMS parsers (generic .xlsx reader + TBC / BoG profiles)
 internal/ingest   /ingest endpoint for phone capture, and the message processor
+internal/device   phone pairing, signed requests, fingerprint login challenges
 internal/ledger   import, dedupe, reconciliation, own-transfer detection, gap checks
 internal/categorize  merchant normalization and the rules engine
 internal/ai       AI category suggestions for unknown merchants
@@ -87,6 +89,8 @@ internal/auth     password + TOTP login, sessions, recovery codes
 internal/mask     masking of IBANs, cards, IDs, phones, names
 internal/web      dashboard (html/template + htmx + Chart.js, embedded)
 deploy/           systemd unit, server setup, deploy and backup scripts
+android/          the phone app (Kotlin, Compose): capture, outbox, widget
+docs/ANDROID.md      building, installing and pairing the phone app
 docs/STATEMENTS.md   exporting statements, teaching the parser a new format
 docs/FEATURES.md     every feature, numbered
 docs/GO-LIVE.md      server, tunnel, bot and backup setup

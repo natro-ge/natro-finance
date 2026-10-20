@@ -2,3 +2,5 @@
 *.png binary
 *.xlsx binary
 *.db binary
+*.bat text eol=crlf
+*.jar binary

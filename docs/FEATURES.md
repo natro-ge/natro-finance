@@ -10,7 +10,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 1.3 Import by sending the .xlsx file to the Telegram bot.
 - 1.4 Re-importing an overlapping period is safe: duplicates are skipped.
 - 1.5 BoG statements' daily closing balances (the "ნაშთი" lines) are kept for net worth history.
-- 1.6 Phone capture: MacroDroid forwards bank SMS and banking-app notifications to the server, protected by a token.
+- 1.6 Phone capture: the Finance Android app (section 12) sends bank SMS and banking-app notifications to the server, signed by the phone. MacroDroid still works next to it with its token; a message both send is booked once.
 - 1.7 SMS readers for TBC (Georgian) and BoG (English): purchases, foreign-currency payments, ATM, transfers in and out, refunds, declined payments.
 - 1.8 One payment seen by several sources (SMS, notification, statement) becomes a single transaction.
 - 1.9 Captured payments stay "pending" until a statement confirms them. Card holds that never post are flagged and left out of totals.
@@ -161,6 +161,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 9.3 Card numbers and IBANs are masked before anything is stored.
 - 9.4 Pages are never cached by Cloudflare or the browser.
 - 9.5 "Log out everywhere" (e.g. after losing a phone).
+- 9.6 The phone app opens the dashboard with a fingerprint instead of the password and code; its sessions last 12 hours. Lost phone: remove it on the Devices page.
 
 ## 10. Running it
 
@@ -169,12 +170,25 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 10.3 One-command deploy that keeps the previous version for rollback.
 - 10.4 Command-line tools: import, recategorize, detect transfers, fetch rates, stats, AI suggestions, backup, demo data, reset login.
 - 10.5 A masking tool that turns real exports into safe test samples, and prints masked templates of the captured notifications straight from the server's database, read-only (`mask -inspect -raw bog_push,gwallet`).
-- 10.6 A summary API (`/api/summary`) for a future app or widget.
+- 10.6 A summary API (`/api/summary`; the app's widget reads the signed `/api/app/summary`).
 
 ## 11. Not built yet
 
 From the plan:
 
 - 11.1 Readers for BoG app notifications and Google Wallet. On 15 Oct the server had 4 BoG app notifications, in 4 different formats, and no Google Wallet ones: too few samples yet.
-- 11.2 Own Android app, replacing MacroDroid with its own capture settings: capture that never loses messages, a home-screen widget, fingerprint login. MacroDroid hasn't missed payments; the app is wanted anyway (decided 20 Oct).
-- 11.3 QR phone pairing and signed uploads (for that app).
+
+## 12. Phone app (Android)
+
+How to build, install and pair it: [ANDROID.md](ANDROID.md).
+
+- 12.1 Pairing: Devices page → Pair a phone shows a one-time QR code (10 minutes); the app scans it, or the code is typed. The page lists paired phones with when each was last seen, and removes one.
+- 12.2 Two keys made in the phone's hardware keystore: one signs every upload (with a timestamp and a one-time nonce, so nothing can be replayed), one works only after a fingerprint. Removing the phone on the dashboard stops both.
+- 12.3 Bank SMS and notifications from chosen senders and apps; personal SMS and one-time codes never leave the phone.
+- 12.4 Nothing is lost offline: every capture waits on the phone until the server confirms it. After a restart or an update, and hourly, it checks the SMS inbox for bank SMS it missed.
+- 12.5 The dashboard inside the app, opened with a fingerprint (no password or code there); it locks again 2 minutes after leaving the app. The dashboard menu gets an **App settings** link there.
+- 12.6 Capture settings: a permission checklist, senders and apps to capture, a test capture, the latest uploads with what the server answered, unpair.
+- 12.7 Home-screen widget: this month's spending, the three fullest budgets, when the last payment was captured.
+- 12.8 Log cash from a Quick Settings tile or the app icon's shortcut, offline too.
+- 12.9 Next to MacroDroid: the copy that arrives second is kept aside, and Health compares what each one caught (both, app only, MacroDroid only).
+- 12.10 A notification if capturing stops working (SMS permission or notification access taken away), once a day.
