@@ -58,7 +58,7 @@ func TestDetailPanel(t *testing.T) {
 		t.Error("no link to the same rows on Transactions")
 	}
 	// The panel's total matches the summary's spending.
-	tot, _ := store.PeriodTotalsIn(ctx, db, day("2026-09-01"), day("2026-10-01"), groceries)
+	tot, _ := store.PeriodTotalsIn(ctx, db, day("2026-09-01"), day("2026-10-01"), store.Scope{CategoryID: groceries})
 	if !strings.Contains(body, gelString(tot.Spending)+" spent") {
 		t.Errorf("total %s not in %s", gelString(tot.Spending), body)
 	}

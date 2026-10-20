@@ -24,14 +24,14 @@ func (s *Server) shareAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	amount, err := money.Parse(r.FormValue("amount"))
 	if err != nil || amount <= 0 {
-		s.renderEdit(w, r, id, "Type their part as an amount, e.g. 12.50.")
+		s.renderEdit(w, r, id, editErrors{Share: "Type their part as an amount, e.g. 12.50."})
 		return
 	}
 	if _, err := store.AddShare(r.Context(), s.DB, id, r.FormValue("person"), amount); err != nil {
-		s.renderEdit(w, r, id, upperFirst(err.Error())+".")
+		s.renderEdit(w, r, id, editErrors{Share: upperFirst(err.Error()) + "."})
 		return
 	}
-	s.renderEdit(w, r, id, "")
+	s.renderEdit(w, r, id, editErrors{})
 }
 
 // shareRemoveInEdit removes a share from the transaction editor.
@@ -54,7 +54,7 @@ func (s *Server) shareRemoveInEdit(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderEdit(w, r, id, "")
+	s.renderEdit(w, r, id, editErrors{})
 }
 
 func upperFirst(s string) string {

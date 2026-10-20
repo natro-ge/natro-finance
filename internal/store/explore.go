@@ -9,20 +9,13 @@ import (
 
 // Queries behind the charts' own date ranges and the merchant pages.
 
-// DailySpending is net spending per day ("2026-10-14") over [from, to), in
-// one category (categoryID > 0) and/or at one merchant (merchantID > 0).
-func DailySpending(ctx context.Context, q Querier, from, to time.Time, categoryID, merchantID int64) (map[string]int64, error) {
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = where+` AND t.category_id = ?`, append(args, categoryID)
-	}
-	if merchantID > 0 {
-		where, args = where+` AND t.merchant_id = ?`, append(args, merchantID)
-	}
-	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 10), -SUM(COALESCE(`+amountSQL+`, 0))
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+// DailySpending is net spending per day ("2026-10-14") over [from, to)
+// within a scope.
+func DailySpending(ctx context.Context, q Querier, from, to time.Time, sc Scope) (map[string]int64, error) {
+	where, args := sc.sql()
+	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 10), -SUM(COALESCE(`+partSQL+`, 0))`+partsFrom+`
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
-		GROUP BY 1`, args...)
+		GROUP BY 1`, append([]any{FormatTime(from), FormatTime(to)}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -47,23 +40,20 @@ type MerchantRow struct {
 	CategoryIcon string
 }
 
-// MerchantList ranks merchants by spending over [from, to), optionally in
-// one category and matching a name.
-func MerchantList(ctx context.Context, q Querier, from, to time.Time, categoryID int64, name string, limit int) ([]MerchantRow, error) {
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = where+` AND t.category_id = ?`, append(args, categoryID)
-	}
+// MerchantList ranks merchants by spending over [from, to) within a scope,
+// optionally matching a name.
+func MerchantList(ctx context.Context, q Querier, from, to time.Time, sc Scope, name string, limit int) ([]MerchantRow, error) {
+	where, args := sc.sql()
+	args = append([]any{FormatTime(from), FormatTime(to)}, args...)
 	if name != "" {
 		where, args = where+` AND m.normalized_name LIKE ?`, append(args, "%"+name+"%")
 	}
 	args = append(args, limit)
 	// With a single max() aggregate SQLite takes the bare columns (c.*) from
 	// the row holding the max: the newest payment.
-	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*),
-			MAX(t.occurred_at), COALESCE(mc.name, c.name, ''), COALESCE(mc.icon, c.icon, '')
-		FROM transactions t JOIN merchants m ON m.id = t.merchant_id
-			LEFT JOIN categories c ON c.id = t.category_id LEFT JOIN categories mc ON mc.id = m.category_id
+	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+partSQL+`, 0)), COUNT(DISTINCT t.id),
+			MAX(t.occurred_at), COALESCE(mc.name, c.name, ''), COALESCE(mc.icon, c.icon, '')`+partsFrom+`
+			JOIN merchants m ON m.id = t.merchant_id LEFT JOIN categories mc ON mc.id = m.category_id
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY m.id ORDER BY 3 DESC, 4 DESC LIMIT ?`, args...)
 	if err != nil {
@@ -137,15 +127,16 @@ func (s MerchantStats) PerMonth() int64 {
 
 func GetMerchantStats(ctx context.Context, q Querier, id int64, from, to time.Time) (MerchantStats, error) {
 	var s MerchantStats
+	// Per payment first: a split one counts once, with its spending parts.
 	err := q.QueryRowContext(ctx, `SELECT
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
-			COUNT(*) FILTER (WHERE `+expenseSQL+`),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
-			COALESCE(-MIN(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
-			COALESCE(MIN(t.occurred_at), ''), COALESCE(MAX(t.occurred_at), ''),
-			COUNT(DISTINCT CASE WHEN `+expenseSQL+` THEN substr(t.occurred_at, 1, 7) END)
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-		WHERE `+countedSQL+` AND t.merchant_id = ? AND t.occurred_at >= ? AND t.occurred_at < ?`,
+			COALESCE(-SUM(spent), 0), COUNT(spent), COALESCE(SUM(back), 0), COALESCE(-MIN(spent), 0),
+			COALESCE(MIN(occurred_at), ''), COALESCE(MAX(occurred_at), ''),
+			COUNT(DISTINCT CASE WHEN spent IS NOT NULL THEN substr(occurred_at, 1, 7) END)
+		FROM (SELECT t.occurred_at,
+				SUM(CASE WHEN `+expenseSQL+` THEN `+partSQL+` END) AS spent,
+				SUM(CASE WHEN `+incomeSQL+` THEN `+partSQL+` END) AS back`+partsFrom+`
+			WHERE `+countedSQL+` AND t.merchant_id = ? AND t.occurred_at >= ? AND t.occurred_at < ?
+			GROUP BY t.id)`,
 		id, FormatTime(from), FormatTime(to)).
 		Scan(&s.Spent, &s.Payments, &s.Refunds, &s.Largest, &s.First, &s.Last, &s.Months)
 	return s, err
@@ -168,9 +159,7 @@ func SetAccountColor(ctx context.Context, q Querier, accountID int64, color stri
 // LargestPayments are the biggest single payments over [from, to), by what
 // they count as for you.
 func LargestPayments(ctx context.Context, q Querier, from, to time.Time, limit int) ([]TxView, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+prefixed("t.", txColumns)+`, a.bank, a.name, a.iban_masked, a.currency,
-			COALESCE(c.name, ''), COALESCE(c.icon, ''), COALESCE(c.kind, ''), COALESCE(m.normalized_name, '')`+
-		txViewFrom+` WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?
+	rows, err := q.QueryContext(ctx, txViewSelect+txViewFrom+` WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?
 		ORDER BY `+amountSQL+` ASC LIMIT ?`, FormatTime(from), FormatTime(to), limit)
 	if err != nil {
 		return nil, err

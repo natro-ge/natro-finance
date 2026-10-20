@@ -39,7 +39,7 @@ func (s *Server) budgets(w http.ResponseWriter, r *http.Request) {
 	days := m.Start.AddDate(0, 1, -1).Day()
 	d.Pace = d.Limit * int64(days-m.DaysLeft+1) / int64(days)
 	if budgeted := m.Budgeted(); len(budgeted) > 0 {
-		series, err := store.Monthly(ctx, s.DB, now, budgetHistoryMonths, 0)
+		series, err := store.Monthly(ctx, s.DB, now, budgetHistoryMonths, store.Scope{})
 		if err != nil {
 			s.fail(w, err)
 			return

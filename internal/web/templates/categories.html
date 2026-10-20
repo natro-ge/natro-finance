@@ -15,7 +15,7 @@
       <details class="cat-edit">
         <summary>
           {{catIcon .Icon}}
-          <span class="cat-main"><strong>{{.Name}}</strong><small class="muted">{{plural .Use.Transactions "transaction"}}{{if .Use.Rules}} · {{plural .Use.Rules "rule"}}{{end}}{{if .Use.Budget}} · budget{{end}}{{if .Builtin}} · built in{{end}}</small></span>
+          <span class="cat-main"><strong>{{.Name}}</strong><small class="muted">{{plural .Use.Transactions "transaction"}}{{if .Use.Splits}} · {{plural .Use.Splits "split part"}}{{end}}{{if .Use.Rules}} · {{plural .Use.Rules "rule"}}{{end}}{{if .Use.Budget}} · budget{{end}}{{if .Builtin}} · built in{{end}}</small></span>
           <span class="cat-act" aria-hidden="true">{{icon "pencil"}}</span>
         </summary>
         <div class="cat-forms">
@@ -45,7 +45,7 @@
               </select>
             </label>
             <button type="submit" class="ghost danger">{{icon "trash"}}Remove</button>
-            <p class="muted small">Moving them merges the two: rules, merchants and subscriptions follow, and so does the budget unless the other category has one. Uncategorized: its rules and budget are deleted, and categorization runs again.</p>
+            <p class="muted small">Moving them merges the two: rules, merchants, subscriptions and split parts follow, and so does the budget unless the other category has one. Uncategorized: its rules and budget are deleted, categorization runs again, and parts of split payments go back to their payment's own category.</p>
           </form>
           {{end}}
         </div>

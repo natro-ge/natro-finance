@@ -48,7 +48,45 @@ func demoCmd(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("demo %s: %d transactions, %d internal\n", res.Bank, res.New, res.InternalMarked)
 	}
+	if err := demoTagsAndSplits(ctx, db, now); err != nil {
+		return err
+	}
 	fmt.Printf("created %s — run: finance serve -db %s\n", *dbPath, *dbPath)
+	return nil
+}
+
+// demoTagsAndSplits tags a weekend away last month and splits the biggest
+// grocery bills, so those pages have something to show.
+func demoTagsAndSplits(ctx context.Context, db *store.DB, now time.Time) error {
+	last := store.MonthStart(now).AddDate(0, -1, 0)
+	trip, _, err := store.ListTransactions(ctx, db, store.TxFilter{Kind: "spending",
+		From: last.AddDate(0, 0, 9).Format(store.DateLayout), To: last.AddDate(0, 0, 11).Format(store.DateLayout)})
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for _, t := range trip {
+		ids = append(ids, t.ID)
+	}
+	if _, err := store.TagMany(ctx, db, ids, "Weekend in Kazbegi"); err != nil {
+		return err
+	}
+	groceries, _ := store.CategoryIDByName(ctx, db, "Groceries")
+	shopping, _ := store.CategoryIDByName(ctx, db, "Shopping")
+	bills, _, err := store.ListTransactions(ctx, db, store.TxFilter{CategoryID: groceries, Kind: "spending", Limit: 40})
+	if err != nil {
+		return err
+	}
+	split := 0
+	for _, t := range bills {
+		if t.AmountMinor <= -6000 && split < 4 {
+			if err := store.AddSplit(ctx, db, t.ID, shopping, -t.AmountMinor*3/10); err != nil {
+				return err
+			}
+			split++
+		}
+	}
+	fmt.Printf("demo: %d transactions tagged, %d grocery bills split\n", len(ids), split)
 	return nil
 }
 

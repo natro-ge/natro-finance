@@ -6,17 +6,13 @@ import (
 	"time"
 )
 
-// Spending is net spending in GEL over [from, to), in one category when
-// categoryID > 0.
-func Spending(ctx context.Context, q Querier, from, to time.Time, categoryID int64) (int64, error) {
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = ` AND t.category_id = ?`, append(args, categoryID)
-	}
+// Spending is net spending in GEL over [from, to) within a scope.
+func Spending(ctx context.Context, q Querier, from, to time.Time, sc Scope) (int64, error) {
+	where, args := sc.sql()
 	var v int64
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(-SUM(`+amountSQL+`), 0)
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where, args...).Scan(&v)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(-SUM(`+partSQL+`), 0)`+partsFrom+`
+		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where,
+		append([]any{FormatTime(from), FormatTime(to)}, args...)...).Scan(&v)
 	return v, err
 }
 
@@ -80,8 +76,9 @@ func (y YoY) Biggest() *YoYItem {
 }
 
 // YearOverYear compares the 12 months up to now (the current one to date)
-// with the same months a year earlier, overall or in one category.
-func YearOverYear(ctx context.Context, q Querier, now time.Time, categoryID int64) (YoY, error) {
+// with the same months a year earlier, overall or within a scope: by
+// category, or by merchant inside one category.
+func YearOverYear(ctx context.Context, q Querier, now time.Time, sc Scope) (YoY, error) {
 	now = now.In(Tbilisi)
 	var y YoY
 	first, err := FirstTransaction(ctx, q)
@@ -98,11 +95,11 @@ func YearOverYear(ctx context.Context, q Querier, now time.Time, categoryID int6
 		if i == 0 {
 			m.ToDate, end, lyEnd = true, now, ly.Add(elapsed)
 		}
-		if m.This, err = Spending(ctx, q, m.Month, end, categoryID); err != nil {
+		if m.This, err = Spending(ctx, q, m.Month, end, sc); err != nil {
 			return y, err
 		}
 		if m.HasLast = !ly.Before(first); m.HasLast {
-			if m.Last, err = Spending(ctx, q, ly, lyEnd, categoryID); err != nil {
+			if m.Last, err = Spending(ctx, q, ly, lyEnd, sc); err != nil {
 				return y, err
 			}
 			y.This += m.This
@@ -142,8 +139,8 @@ func YearOverYear(ctx context.Context, q Querier, now time.Time, categoryID int6
 		from, to time.Time
 		this     bool
 	}{{y.From, now, true}, {y.PrevFrom, y.PrevTo, false}} {
-		if categoryID > 0 {
-			ms, err := TopMerchants(ctx, q, p.from, p.to, categoryID, 1000)
+		if sc.CategoryID > 0 {
+			ms, err := TopMerchants(ctx, q, p.from, p.to, sc, 1000)
 			if err != nil {
 				return y, err
 			}
@@ -152,7 +149,7 @@ func YearOverYear(ctx context.Context, q Querier, now time.Time, categoryID int6
 			}
 			continue
 		}
-		cs, err := CategoryTotals(ctx, q, p.from, p.to, "expense")
+		cs, err := CategoryTotalsIn(ctx, q, p.from, p.to, "expense", sc)
 		if err != nil {
 			return y, err
 		}

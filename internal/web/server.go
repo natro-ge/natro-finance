@@ -173,6 +173,7 @@ var funcs = template.FuncMap{
 	// catOf makes a category name and icon into what "catname" draws.
 	"catOf":  func(name, icon string) struct{ Name, Icon string } { return struct{ Name, Icon string }{name, icon} },
 	"itoa":   store.Itoa,
+	"join":   strings.Join,
 	"plural": textutil.Plural,
 	"monthLabel": func(ym string) string {
 		t, err := time.Parse("2006-01", ym)
@@ -343,6 +344,13 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("GET /transactions/{id}/edit", s.txEdit)
 	mux.HandleFunc("POST /transactions/{id}", s.txSave)
 	mux.HandleFunc("POST /transactions/bulk", s.txBulk)
+	mux.HandleFunc("POST /transactions/bulk-tag", s.txBulkTag)
+	mux.HandleFunc("POST /transactions/{id}/splits", s.splitAdd)
+	mux.HandleFunc("POST /transactions/{id}/splits/{sid}/remove", s.splitRemove)
+	mux.HandleFunc("GET /tags", s.tagsPage)
+	mux.HandleFunc("GET /tags/{id}", s.tagPage)
+	mux.HandleFunc("POST /tags/{id}", s.tagRename)
+	mux.HandleFunc("POST /tags/{id}/delete", s.tagDelete)
 	mux.HandleFunc("POST /transactions/{id}/shares", s.shareAdd)
 	mux.HandleFunc("POST /transactions/{id}/shares/{sid}/remove", s.shareRemoveInEdit)
 	mux.HandleFunc("GET /reports", s.reportsIndex)

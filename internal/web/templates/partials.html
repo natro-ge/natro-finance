@@ -6,12 +6,17 @@
 
 {{define "amount"}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{if and (ne .Currency "GEL") .AmountGELMinor.Valid}}<small class="muted">≈ {{gel (nullInt .AmountGELMinor)}}</small>{{end}}{{if .OriginalCurrency.Valid}}<small class="muted">{{money (nullInt .OriginalAmountMinor) (nullStr .OriginalCurrency)}}</small>{{end}}{{if .SharedMinor}}<small class="muted shared">{{icon "users"}}yours {{money .OwnAmount .Currency}}</small>{{end}}{{end}}
 
+{{/* The other categories a payment is split into, after its own. */}}
+{{define "splitnote"}}{{with .SplitCats}}<small class="muted split-note" title="Split: part of it is booked to {{join . ", "}}">{{icon "split"}}<span>+ {{join . ", "}}</span></small>{{end}}{{end}}
+
+{{define "tagchips"}}{{with .Tags}}<span class="tags">{{range .}}<span class="tag">{{icon "hash"}}{{.Name}}</span>{{end}}</span>{{end}}{{end}}
+
 {{define "payee"}}{{if .MerchantName}}{{.MerchantName}}{{else if .Counterparty}}{{.Counterparty}}{{else}}{{typeLabel .Type}}{{end}}{{end}}
 
 {{define "feedrow"}}
 <li class="feed-row{{if .IsInternalTransfer}} internal{{end}}">
   {{if and .IsInternalTransfer (not .CategoryName)}}{{catIcon "arrows"}}{{else}}{{catIcon .CategoryIcon}}{{end}}
-  <span class="feed-main"><strong>{{if .MerchantID.Valid}}<a class="quiet" href="/merchants/{{nullInt .MerchantID}}">{{template "payee" .}}</a>{{else}}{{template "payee" .}}{{end}}</strong><small>{{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}} · {{.AccountLabel}}{{with .Note}} · {{.}}{{end}}</small></span>
+  <span class="feed-main"><strong>{{if .MerchantID.Valid}}<a class="quiet" href="/merchants/{{nullInt .MerchantID}}">{{template "payee" .}}</a>{{else}}{{template "payee" .}}{{end}}</strong><small>{{if .CategoryName}}{{.CategoryName}}{{else}}Uncategorized{{end}}{{with .SplitCats}} + {{join . ", "}}{{end}} · {{.AccountLabel}}{{range .Tags}} · #{{.Name}}{{end}}{{with .Note}} · {{.}}{{end}}</small></span>
   <span class="feed-amt">{{template "amount" .}}<small class="muted">{{clock .OccurredAt}}</small></span>
 </li>{{end}}
 
@@ -86,10 +91,11 @@
     <strong>{{template "payee" .}}</strong>
     <small class="muted desc" title="{{.Description}}">{{.Description}}</small>
     {{with .Note}}<small class="note">{{icon "note"}}<span>{{.}}</span></small>{{end}}
-    <span class="show-sm">{{template "catbadge" $.T}}</span>
+    {{template "tagchips" .}}
+    <span class="show-sm">{{template "catbadge" $.T}}{{template "splitnote" .}}</span>
   </td>
   <td class="acct hide-sm"><small>{{.AccountLabel}}</small><small class="muted">{{typeLabel .Type}}{{with .CardLast4}} · card •{{.}}{{end}}{{if ne .Status "confirmed"}} · {{.Status}}{{end}}</small></td>
-  <td class="cat hide-sm">{{template "catbadge" $.T}}{{if .IsInternalTransfer}}<small class="muted">internal{{if .TransferPairID.Valid}} · paired{{end}}</small>{{end}}</td>
+  <td class="cat hide-sm">{{template "catbadge" $.T}}{{template "splitnote" .}}{{if .IsInternalTransfer}}<small class="muted">internal{{if .TransferPairID.Valid}} · paired{{end}}</small>{{end}}</td>
   <td class="num">{{template "amount" .}}<small class="muted when">{{with clock .OccurredAt}}{{.}}{{else}}{{date .OccurredAt}}{{end}}</small></td>
   <td class="act hide-sm"><button class="icon-btn" type="button" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" aria-label="Edit" title="Edit">{{icon "pencil"}}</button></td>
 </tr>{{end}}{{end}}
@@ -118,6 +124,16 @@
         </label>
         <label>Note <input type="text" name="note" value="{{.Note}}" maxlength="200" placeholder="Add a note"></label>
       </div>
+      <div class="tag-field">
+        <span class="field-label">Tags</span>
+        <input type="hidden" name="tags_shown" value="1">
+        <div class="tag-edit">
+          {{range .Tags}}<label class="tag-pick" title="Untick to take it off"><input type="checkbox" name="tag" value="{{.Name}}" checked><span>{{icon "hash"}}{{.Name}}</span></label>{{end}}
+          <input type="text" name="new_tags" list="tag-list-{{.ID}}" maxlength="200" autocomplete="off" aria-label="Add tags" placeholder="{{if .Tags}}Add another{{else}}e.g. Batumi trip{{end}}">
+        </div>
+        <datalist id="tag-list-{{.ID}}">{{range $.AllTags}}<option value="{{.Name}}"></option>{{end}}</datalist>
+        {{with $.TagError}}<p class="notice">{{icon "alert"}}<span>{{.}}</span></p>{{else}}<small class="muted">Separate several with commas. Tags group payments across categories, like a trip.</small>{{end}}
+      </div>
       <div class="edit-checks">
         {{if or .MerchantName .Counterparty}}
         <label class="check"><input type="checkbox" name="apply" checked> <span>Use this category for every transaction from <strong>{{if .MerchantName}}{{.MerchantName}}{{else}}{{.Counterparty}}{{end}}</strong> (creates a rule)</span></label>
@@ -129,6 +145,34 @@
         <button type="button" class="ghost" hx-get="/transactions/{{.ID}}/row" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">Cancel</button>
       </div>
     </form>
+    {{if and .AmountMinor (not .IsInternalTransfer)}}
+    <div class="shares-box splits-box">
+      <div class="shares-head"><strong class="with-ico">{{icon "split"}}Split across categories</strong><small class="muted">Book part of it to another category, like household items on a grocery bill. The rest stays in {{if .CategoryName}}{{.CategoryName}}{{else}}its own category{{end}}.{{if .SharedMinor}} Each part counts only your share of it.{{end}}</small></div>
+      {{with $.Splits}}
+      <ul class="share-list split-list">
+        <li class="split-main">{{catIcon $.T.CategoryIcon}}<span class="share-who">{{if $.T.CategoryName}}{{$.T.CategoryName}}{{else}}Uncategorized{{end}}</span><small class="muted">the rest</small><span class="amt">{{money (abs64 $.T.MainPart) $.T.Currency}}</span><span class="icon-btn-space" aria-hidden="true"></span></li>
+        {{range .}}
+        <li>
+          {{catIcon .CategoryIcon}}<span class="share-who">{{.CategoryName}}</span>
+          <span class="amt">{{money (abs64 .Minor) $.T.Currency}}</span>
+          <button type="button" class="icon-btn danger" hx-post="/transactions/{{$.T.ID}}/splits/{{.ID}}/remove" hx-target="#tx-{{$.T.ID}}" hx-swap="outerHTML" aria-label="Give {{.CategoryName}}'s part back" title="Remove this part">{{icon "trash"}}</button>
+        </li>
+        {{end}}
+      </ul>
+      {{end}}
+      {{with $.SplitError}}<p class="notice">{{icon "alert"}}<span>{{.}}</span></p>{{end}}
+      {{if $.T.MainPart}}
+      <form class="inline share-add" hx-post="/transactions/{{.ID}}/splits" hx-target="#tx-{{.ID}}" hx-swap="outerHTML">
+        <select name="category" aria-label="Category for the part">
+          <option value="" {{iconAttrs ""}}>Category for the part</option>
+          {{range $cats}}{{if not (eq64 .ID (nullInt $.T.CategoryID))}}<option value="{{.ID}}" {{iconAttrs .Icon}}>{{.Name}}</option>{{end}}{{end}}
+        </select>
+        <input type="text" name="amount" inputmode="decimal" size="9" placeholder="{{decimal (abs64 $.T.MainPart)}}" aria-label="The part, {{.Currency}}" required>
+        <button type="submit" class="ghost">{{icon "plus"}}Add part</button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
     {{if lt .AmountMinor 0}}
     <div class="shares-box">
       <div class="shares-head"><strong class="with-ico">{{icon "users"}}Split with someone</strong><small class="muted">Their part isn't your spending, and it's owed to you until they pay it back (<a href="/owed">Owed to you</a>).</small></div>

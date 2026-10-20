@@ -11,7 +11,7 @@
   <a class="chip" href="/transactions">{{icon "x"}}Clear</a>
 </nav>
 
-{{$adv := or .F.From .F.To .F.AccountID .F.CategoryID .F.Type .F.Status .F.Internal .F.Kind}}
+{{$adv := or .F.From .F.To .F.AccountID .F.CategoryID .F.TagID .F.Type .F.Status .F.Internal .F.Kind}}
 <form class="filters card{{if $adv}} open{{end}}" method="get" action="/transactions">
   <div class="filters-main">
     <label class="search">{{icon "search"}}<input type="search" name="q" value="{{.F.Query}}" placeholder="Search merchant, description, note…" aria-label="Search"></label>
@@ -34,6 +34,14 @@
         {{range .Categories}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $.F.CategoryID}}selected{{end}}>{{.Name}}</option>{{end}}
       </select>
     </label>
+    {{if .Tags}}
+    <label>Tag
+      <select name="tag">
+        <option value="">Any tag</option>
+        {{range .Tags}}<option value="{{.ID}}" {{if eq64 .ID $.F.TagID}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}
     <label>Type
       <select name="type">
         <option value="">All types</option>
@@ -74,6 +82,12 @@
   </select>
   <label class="check"><input type="checkbox" name="bulk_apply" checked> <span>also create rules for their merchants</span></label>
   <button type="submit" class="primary">Recategorize</button>
+  <span class="bulk-tag">
+    <input type="text" name="bulk_tag" list="bulk-tags" maxlength="40" autocomplete="off" placeholder="Tag" aria-label="Tag">
+    <datalist id="bulk-tags">{{range .Tags}}<option value="{{.Name}}"></option>{{end}}</datalist>
+    <button type="button" class="ghost" hx-post="/transactions/bulk-tag" hx-vals='{"tag_action": "add"}'>{{icon "hash"}}Add tag</button>
+    <button type="button" class="ghost" hx-post="/transactions/bulk-tag" hx-vals='{"tag_action": "remove"}'>Remove</button>
+  </span>
 </form>
 
 <div class="result-bar">

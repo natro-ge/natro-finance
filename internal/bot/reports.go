@@ -207,7 +207,7 @@ func (c *Core) MonthlyReport(ctx context.Context, month time.Time) (string, erro
 	if first, err := store.FirstTransaction(ctx, c.DB); err != nil {
 		return "", err
 	} else if !first.IsZero() && !yearAgo.Before(first) {
-		ly, err := store.Spending(ctx, c.DB, yearAgo, yearAgo.AddDate(0, 1, 0), 0)
+		ly, err := store.Spending(ctx, c.DB, yearAgo, yearAgo.AddDate(0, 1, 0), store.Scope{})
 		if err != nil {
 			return "", err
 		}

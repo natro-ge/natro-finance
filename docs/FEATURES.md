@@ -36,6 +36,8 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 2.9 AI suggestions (Claude) for unknown merchants, which you confirm. Only merchant names are sent; names that look like people are never sent.
 - 2.10 Categories page: add categories, rename them, change their icon and colour, remove them or merge one into another (rules, merchants, subscriptions and the budget follow). Built-in categories keep working when renamed; the ones the app books into itself (cash, fees, own transfers, salary, other income, transfers to people, repayments) can't be removed.
 - 2.11 Re-run categorization over all history.
+- 2.12 Tags across categories ("Batumi trip", "Wedding"): any number per transaction, typed in its editor (with suggestions) or added to and removed from many at once on the Transactions page. A tag goes away when nothing carries it; renaming one to another's name merges them.
+- 2.13 Split one payment across categories: part of a grocery bill booked to Shopping, say. Each part counts in its own category everywhere (see 6.7); the payment's own category keeps the rest.
 
 ## 3. Own transfers
 
@@ -60,16 +62,16 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
   - an income vs spending chart over any period (6 months by default), and each month's gain or loss below it, as many months as fit;
   - budgets and the latest transactions, grouped by day.
 - 5.2 **Transactions:**
-  - search, filters (date, account, category, type, status, own transfers, counts as spending or income) and quick filters (this month, last month, uncategorized, own transfers);
-  - list grouped by day, with paging;
-  - inline edit (category, note, own transfer) and bulk recategorize;
-  - split a payment with someone: their part (see 6.5).
+  - search, filters (date, account, category, tag, type, status, own transfers, counts as spending or income) and quick filters (this month, last month, uncategorized, own transfers);
+  - list grouped by day, with paging; rows show their tags and the other categories a payment is split into;
+  - inline edit (category, note, tags, own transfer), bulk recategorize, and bulk add or remove a tag;
+  - split a payment across categories (see 2.13), and with someone: their part (see 6.5).
 - 5.3 **Trends → Spending** (every card has its own period: presets, any month, or a custom range):
   - summary: spent, income, net, per day and payments, with spending by category (or by merchant inside one category); this month by default;
   - spending day by day (week by week past a year), with the average, the biggest day and days without spending; last 3 months by default;
   - monthly spending stacked by category, with a table view; 12 months by default;
   - top merchants; 12 months by default;
-  - drill into one category.
+  - drill into one category, one tag, or both (all views, including Merchants and Year over year).
 - 5.4 **Trends → Year over year:** each month against the same month a year earlier, and the biggest changes by category or merchant.
 - 5.5 **Net worth:**
   - total, assets, debts, and the change since last month;
@@ -106,6 +108,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 5.16 **Owed to you:** who owes you what from shared payments; the money that came in and may pay a share back (their name, the exact amount), to confirm; paid back in cash (into the wallet); forgive; a list of settled shares that can be reopened.
 - 5.17 **Monthly report** (`/reports/2026-09`): spending, income and savings against last month, a year ago and the 3-month average; categories with their share and change; spending day by day; top merchants and largest payments; income; budgets; subscriptions; net worth, goals and what's owed. Prints as a white page, or saves as PDF from the print dialog.
 - 5.18 **Categories:** see 2.10.
+- 5.19 **Tags:** every tag with its transactions, dates and spending, latest first. Each tag has a page: spent, per day, money in and transactions over the tag's own dates (or any period); spending by category, by day (week or month for long ones) and by merchant, all clickable; its transactions, editable inline; rename (or merge) and remove.
 
 ## 6. Behind the numbers
 
@@ -118,6 +121,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
   - catches monthly bills whose amount varies.
 - 6.5 Shared payments: when someone owes part of a payment, only your part counts as spending (in every total, chart, budget and report). Until it's paid back, their part counts as an asset in net worth. Money they pay back is a repayment: neither income nor spending. Forgiving a share makes the whole payment your spending again.
 - 6.6 Goals measure the linked balances now against the end of the day before the goal started; foreign balances convert at NBG rates.
+- 6.7 Category splits: every total, chart, budget, report and filter reads a split payment as its parts, each in its own category; it still counts as one payment. A payment that's split and also shared counts only your share of each part. When a statement changes the amount (a hold settling lower), the payment's own category takes the difference; parts that no longer fit shrink to fill it. Removing a category moves its parts along when merging, or gives them back to their payment's own category.
 
 ## 7. Telegram bot
 
@@ -172,7 +176,5 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 From the plan:
 
 - 11.1 Readers for BoG app notifications and Google Wallet. On 15 Oct the server had 4 BoG app notifications, in 4 different formats, and no Google Wallet ones: too few samples yet.
-- 11.2 Own Android app, only if MacroDroid misses payments: capture that never loses messages, a home-screen widget, fingerprint login.
-- 11.3 QR phone pairing and signed uploads (only needed for that app).
-- 11.4 Tags across categories (e.g. a trip).
-- 11.5 Splitting one payment across several categories (splitting with people is 6.5).
+- 11.2 Own Android app, replacing MacroDroid with its own capture settings: capture that never loses messages, a home-screen widget, fingerprint login. MacroDroid hasn't missed payments; the app is wanted anyway (decided 20 Oct).
+- 11.3 QR phone pairing and signed uploads (for that app).

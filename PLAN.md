@@ -24,7 +24,7 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Hosting | The existing VPS (`natro-vps`, Ubuntu 26.04), shared with other small services |
 | Network | `fin.tuxa.ge` published through a **Cloudflare Tunnel**: the app listens on 127.0.0.1 and `cloudflared` dials out, so the VPS opens no port. Only two things are reachable: the token-protected `/ingest` endpoint and the dashboard. **No VPN on the phone** |
 | Dashboard login | Password + 6-digit TOTP code from an authenticator app |
-| Phone app | Dashboard installable as a web app (PWA) from Phase 2. Own Kotlin app in Phase 4, built only if MacroDroid proves unreliable |
+| Phone app | Dashboard installable as a web app (PWA) from Phase 2. Own Kotlin app in Phase 4 with its own capture settings, replacing MacroDroid (decided 20 Oct 2026: MacroDroid hasn't missed payments, but a native app is wanted) |
 | Language | **Go**: single binary, ~15–30 MB RAM, instant pages, trivial deploy |
 | AI categorization | Yes. Only the **merchant name** is sent (Claude Haiku 5.5), never amounts or account data |
 | Bank credentials | **Never stored or used.** No scraping of internet banking |
@@ -32,6 +32,8 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Balance history | Starts with the statements (Jul 2026). The SMS export's older balances aren't imported |
 | Cash | A cash wallet from the first count: ATM withdrawals move money into it instead of counting as spending; counts (asked every Sunday) book what wasn't logged |
 | Shared payments | "Someone owes me part of this": only your part is spending; their part is owed to you (an asset) until paid back |
+| Category splits | One payment can be split across categories; each part counts in its own category everywhere, and the payment's own category keeps the rest |
+| Tags | Any number per transaction, across categories (a trip, a wedding), each with its own page |
 | Savings goals | Follow the balances of linked accounts and hand-added items |
 
 ## 3. Data sources
@@ -108,6 +110,8 @@ Core principles:
 | `alerts_sent` | kind, key, sent_at | Avoid duplicate alerts |
 | `devices` | id, name, upload_public_key, login_public_key, created_at, last_seen, revoked_at | Paired phones (Phase 4 app) |
 | `shares` | transaction_id, person, amount_minor, status (open/paid/forgiven), repaid_by, settled_at | Part of a payment someone owes back; `transactions.shared_minor` sums the open and paid ones |
+| `splits` | transaction_id, category_id, amount_minor (signed like the transaction) | Parts booked to other categories; `transactions.split_minor` sums them. Totals read the `tx_parts` view: the transaction's own category with the rest, then each split. A trigger shrinks splits that no longer fit when the amount changes |
+| `tags`, `transaction_tags` | name (unique, any case); transaction_id, tag_id | Tags across categories |
 | `goals`, `goal_links` | name, target_minor, currency, target_date, start_date, archived; account or manual item | Savings goals |
 
 **Transaction `type`**: purchase, atm_withdrawal, transfer_in, transfer_out, fx_exchange, fee, interest, refund, salary, other.
@@ -300,7 +304,7 @@ If a POST fails (offline, phone restarted), gap detection and the weekly stateme
 
 ### 10.1 Own Android app (Phase 4)
 
-A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a fingerprint. It's built only if MacroDroid proves unreliable (see "Start when" in the roadmap).
+A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a fingerprint. Decided on 20 Oct 2026: MacroDroid hasn't missed payments, but a native app with its own configuration is wanted instead of MacroDroid's hand-made macros.
 
 **What it does**
 
@@ -310,6 +314,7 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 | Notification capture | `NotificationListenerService`, filtered to the Bank of Georgia and Google Wallet apps |
 | Outbox | Every captured message is saved to a local database (Room) first. A background job (WorkManager) uploads it and retries until the server confirms. Nothing is lost while offline |
 | Inbox catch-up | On app start and after reboot, it scans the SMS inbox for bank messages newer than the last one sent. This recovers anything missed while the app was killed (SMS only; missed notifications can't be recovered) |
+| Settings | The app's own configuration instead of MacroDroid macros: server address and pairing, which SMS senders and apps to capture, battery-optimisation and permission checks, a test capture, and the latest uploads with their result |
 | Dashboard | Full-screen WebView of `fin.tuxa.ge`, unlocked with a fingerprint. The dashboard isn't rebuilt natively, so there's one UI to maintain |
 | Widget | Home-screen widget (Jetpack Glance): month spend, budget left for top categories, "last capture 2 h ago ✅" |
 | Quick add | Quick Settings tile / shortcut to log a cash expense |
@@ -402,8 +407,8 @@ finance/
 ### Phase 0: Preparation (you)
 - [x] Enable BoG SMS notifications
 - [x] **Verify** a small Google Wallet payment (~1 GEL) produces a BoG SMS. Check for a minimum-amount setting and set it to 0 (1 GEL gives an SMS)
-- [ ] **Test** Google Wallet notifications: is the amount/merchant shown for the BoG card? For the TBC card?
-- [ ] Enable Android Notification history
+- [x] **Test** Google Wallet notifications: they show the amount and the merchant (20 Oct 2026)
+- [x] Enable Android Notification history (20 Oct 2026)
 - [x] Collect ~10 samples each of **TBC SMS** and **BoG SMS** (full SMS Backup & Restore export: 2,199 messages, Apr 2024 – Oct 2026); BoG push / Google Wallet notifications will come from MacroDroid's raw log. Cover:
   - [x] card purchase in GEL
   - [x] card purchase in USD/EUR
@@ -435,18 +440,20 @@ finance/
 - [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)
 - [ ] Parsers: BoG push (package `ge.bog.mobilebank` confirmed), Google Wallet: built from the first real notifications once several kinds have arrived. 15 Oct: 4 BoG app notifications in 4 formats, no Google Wallet ones (`mask -inspect -raw bog_push,gwallet` on the server)
 - [x] Multi-source merge
-- [x] MacroDroid macros: SMS and app notifications reach `/ingest` (14 Oct; first real payment still to confirm)
+- [x] MacroDroid macros: SMS and app notifications reach `/ingest` (14 Oct; real payments reach Telegram, confirmed 20 Oct)
 - [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
 - [x] Statement reconciliation (pending → confirmed)
 - [x] AI category suggestions + confirm flow
 - [x] Parser-failure and source-silence alerts
 - [x] Dashboard as an installable web app (PWA): manifest, icon, service worker
 - [x] App-ready groundwork: `/ingest/batch` with client event IDs, `/api/summary`, `devices` table
-- [ ] App-ready groundwork: QR pairing, signed requests (section 10.1); only needed if Phase 4 happens
+- [ ] App-ready groundwork: QR pairing, signed requests (section 10.1); part of Phase 4
 
 **Done when:**
 - a card payment appears in Telegram within ~10 seconds,
 - after the weekly import every pending transaction is confirmed or flagged.
+
+✅ 20 Oct 2026: real card payments reach Telegram (confirmed by you).
 
 ### Phase 3: Insights
 - [x] NBG FX rates, GEL conversion everywhere (done early, in Phase 1)
@@ -458,11 +465,12 @@ finance/
 
 ✅ 14 Oct 2026: live. Two years of statements imported (BoG Oct 2024 – Oct 2026 with its daily "ნაშთი" balance lines, TBC GEL and USD): 3,173 transactions. Net worth history checks out against the banks: 2,178 of 2,180 consecutive BoG daily balances add up exactly, and the worked-back TBC balance equals the statement's running balance on all 354 days. Fixed along the way: BoG converted card payments booked as exchanges (23, now spending), merchant names with invoice references ("SPOTIFY P3968D44E"), the cards table never filled for early imports.
 
-### Phase 4: Own Android app (optional)
+### Phase 4: Own Android app
 
-**Start when** MacroDroid has run for 1–2 months and the Health page shows lost captures: source-silence alerts, frequent gap placeholders, or card payments that only appear after the statement import. If none of that happens, skip this phase.
+**Decided 20 Oct 2026:** build it. MacroDroid hasn't missed payments, but you want a native app with its own configuration (section 10.1) instead of MacroDroid's macros.
 
 - [ ] Android Studio project (Kotlin), package `ge.tuxa.finance`
+- [ ] Settings screen: server and pairing, senders and apps to capture, permission and battery checks, test capture, latest uploads
 - [ ] SMS receiver + notification listener, with sender/app filtering on the phone
 - [ ] Outbox (Room) + upload worker (WorkManager, retry with backoff)
 - [ ] SMS inbox catch-up on app start and after reboot
@@ -482,7 +490,7 @@ finance/
 - [x] Payments shared with people: only your part is spending, what's owed is an asset, repayments matched and confirmed
 - [x] Savings goals following linked balances
 - [x] Categories: rename, icon and colour, remove, merge
-- [ ] Tags; splitting one payment across categories
+- [x] Tags (with a page each, a Trends and Transactions filter, bulk tagging) and splitting one payment across categories (20 Oct 2026)
 - [x] Year-over-year comparisons (Trends view, Overview, monthly report)
 
 ## 15. Risks & mitigations
@@ -498,12 +506,12 @@ finance/
 | VPS loss | Encrypted nightly off-site backups + restore tests |
 | Public endpoints get probed or attacked | VPS IP hidden behind Cloudflare, firewall admits Cloudflare only, token-protected `/ingest` that answers 404 otherwise, 2FA dashboard, rate limits |
 | Cloudflare bot protection blocks MacroDroid | Bot Fight Mode off, end-to-end test in Phase 2, source-silence alert |
-| Installing apps outside Play gets harder (Play Protect, restricted settings, Google developer verification) | The Phase 4 app is optional; MacroDroid + PWA keep working without it. ADB install onto your own phone |
+| Installing apps outside Play gets harder (Play Protect, restricted settings, Google developer verification) | ADB install onto your own phone. If the app can't be installed, MacroDroid + PWA keep working |
 
 ## 16. Open questions
 
 - [ ] Subdomain name: `fin.tuxa.ge` by default, easy to change
 - [x] SMS language: **TBC in Georgian, BoG in English**
 - [x] Salary is paid into an own account at **Liberty Bank** (not imported) and moved to BoG; transfers from it count as salary (Settings → Salary accounts)
-- [ ] Monthly budget amounts per category: set them on the Budgets page (it suggests 3-month averages rounded up to 10 ₾)
+- [x] Monthly budget amounts per category: set on the Budgets page (20 Oct 2026)
 - [ ] Telegram detail level: full (amount + merchant) or minimal (amount + category)

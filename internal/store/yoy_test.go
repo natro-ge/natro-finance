@@ -33,7 +33,7 @@ func TestYearOverYear(t *testing.T) {
 	add("2026-10-05T12:00:00", 6000, taxi)
 
 	now := time.Date(2026, 10, 14, 18, 0, 0, 0, Tbilisi)
-	y, err := YearOverYear(ctx, db, now, 0)
+	y, err := YearOverYear(ctx, db, now, Scope{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestYearOverYear(t *testing.T) {
 	}
 
 	// One category: merchants instead of categories, months for it only.
-	g, err := YearOverYear(ctx, db, now, groceries)
+	g, err := YearOverYear(ctx, db, now, Scope{CategoryID: groceries})
 	if err != nil || g.Months[11].This != 0 || g.Months[4].This != 15000 {
 		t.Errorf("groceries = %+v %v", g.Months, err)
 	}

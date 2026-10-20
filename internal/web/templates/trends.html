@@ -2,22 +2,28 @@
 <div class="page-head">
   <div>
     <p class="eyebrow">Trends</p>
-    <h1>{{if .Category}}{{.Category}}{{else if eq .View "merchants"}}All merchants{{else}}All spending{{end}}</h1>
+    <h1>{{if .Category}}{{.Category}}{{else if eq .View "merchants"}}All merchants{{else}}All spending{{end}}{{with .Tag}} <span class="tag-title">{{icon "hash"}}{{.}}</span>{{end}}</h1>
   </div>
-  <form class="inline" method="get" action="/trends" data-own="category">
-    {{range .CatKeep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
+  <form class="inline scope-pick" method="get" action="/trends" data-own="category tag">
+    {{range .Keep}}<input type="hidden" name="{{.K}}" value="{{.V}}">{{end}}
     <select name="category" aria-label="Category" data-autosubmit>
       <option value="">All categories</option>
       {{range .Categories}}{{if ne .Kind "transfer"}}<option value="{{.ID}}" {{iconAttrs .Icon}} {{if eq64 .ID $.CategoryID}}selected{{end}}>{{.Name}}</option>{{end}}{{end}}
     </select>
+    {{if .Tags}}
+    <select name="tag" aria-label="Tag" data-autosubmit>
+      <option value="">All tags</option>
+      {{range .Tags}}<option value="{{.ID}}" {{if eq64 .ID $.TagID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    {{end}}
     <noscript><button type="submit">Show</button></noscript>
   </form>
 </div>
 
 <nav class="segmented" aria-label="View">
-  <a href="/trends{{if .CategoryID}}?category={{.CategoryID}}{{end}}" {{if eq .View ""}}aria-current="page"{{end}}>Spending</a>
-  <a href="/trends?view=merchants{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "merchants"}}aria-current="page"{{end}}>Merchants</a>
-  <a href="/trends?view=yoy{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}" {{if eq .View "yoy"}}aria-current="page"{{end}}>Year over year</a>
+  <a href="/trends{{with .Filter}}?{{.}}{{end}}" {{if eq .View ""}}aria-current="page"{{end}}>Spending</a>
+  <a href="/trends?view=merchants{{with .Filter}}&amp;{{.}}{{end}}" {{if eq .View "merchants"}}aria-current="page"{{end}}>Merchants</a>
+  <a href="/trends?view=yoy{{with .Filter}}&amp;{{.}}{{end}}" {{if eq .View "yoy"}}aria-current="page"{{end}}>Year over year</a>
 </nav>
 
 {{if eq .View "yoy"}}{{template "yoy" .}}{{else if eq .View "merchants"}}{{template "merchants" .}}{{else}}
@@ -136,7 +142,7 @@
     </a></li>
     {{end}}
   </ol>
-  <p class="card-foot"><a class="more" href="/trends?view=merchants&amp;{{$p.As "range"}}{{if .CategoryID}}&amp;category={{.CategoryID}}{{end}}">Every merchant{{icon "chevron-right"}}</a></p>
+  <p class="card-foot"><a class="more" href="/trends?view=merchants&amp;{{$p.As "range"}}{{with .Filter}}&amp;{{.}}{{end}}">Every merchant{{icon "chevron-right"}}</a></p>
   {{else}}<p class="muted">No merchants in this period.</p>{{end}}
 </section>
 {{end}}
@@ -225,7 +231,7 @@
   </details>
 </section>
 
-{{if $y.Items}}{{$cat := .CategoryID}}
+{{if $y.Items}}{{$cat := .CategoryID}}{{$tag := .TagID}}
 <section class="card">
   <div class="card-head"><h2>{{if $cat}}Merchants{{else}}Categories{{end}}: what changed</h2>
     <small class="muted">{{dateLong ($y.From.Format "2006-01-02")}} – today vs {{dateLong ($y.PrevFrom.Format "2006-01-02")}} – {{dateLong ($y.PrevTo.Format "2006-01-02")}}</small></div>
@@ -235,7 +241,7 @@
     <tbody>
     {{range $y.Items}}{{$d := .Change}}
       <tr>
-        <td>{{if $cat}}<a href="/merchants/{{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}">{{template "catname" .}}</a>{{end}}</td>
+        <td>{{if $cat}}<a href="/merchants/{{.ID}}">{{.Name}}</a>{{else}}<a href="/trends?view=yoy&amp;category={{.ID}}{{if $tag}}&amp;tag={{$tag}}{{end}}">{{template "catname" .}}</a>{{end}}</td>
         <td class="num">{{if .This}}{{gel .This}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num">{{if .Last}}{{gel .Last}}{{else}}<span class="muted">—</span>{{end}}</td>
         <td class="num"><span class="{{if gt $d 0}}worse{{else if lt $d 0}}better{{end}}">{{gelSigned $d}}</span></td>

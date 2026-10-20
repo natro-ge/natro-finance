@@ -1,0 +1,34 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Data</p>
+    <h1>Tags</h1>
+  </div>
+</div>
+
+{{if not .Tags}}
+<section class="card empty">
+  <span class="empty-ico">{{icon "hash"}}</span>
+  <h2>No tags yet</h2>
+  <p>Tags group payments across categories: a trip, a wedding, the car. Add one in a transaction's editor, or select several on the Transactions page and tag them at once. Each tag gets a page with its total, categories and merchants.</p>
+  <a class="button primary" href="/transactions">{{icon "receipt"}}Transactions</a>
+</section>
+{{else}}
+<section class="card">
+  <div class="card-head"><h2>Your tags</h2><small class="muted">{{plural (len .Tags) "tag"}} · latest first</small></div>
+  <ul class="rows tag-rows">
+    {{range .Tags}}
+    <li>
+      <a class="tag-row" href="/tags/{{.ID}}">
+        <span class="tag-ico" aria-hidden="true">{{icon "hash"}}</span>
+        <span class="row-main"><strong>{{.Name}}</strong><small class="muted">{{plural .Count "transaction"}}{{if .First}} · {{if eq (dateLong .First) (dateLong .Last)}}{{dateLong .First}}{{else}}{{dateLong .First}} – {{dateLong .Last}}{{end}}{{end}}</small></span>
+        <span class="row-val">{{gel .Spent}}<small class="muted">spent</small></span>
+        {{icon "chevron-right"}}
+      </a>
+    </li>
+    {{end}}
+  </ul>
+</section>
+<p class="muted small">Add tags in a transaction's editor, or select several on the Transactions page and use “Add tag”. A tag goes away when nothing carries it.</p>
+{{end}}
+{{end}}

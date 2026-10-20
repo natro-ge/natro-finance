@@ -53,6 +53,7 @@ func UpdateCategory(ctx context.Context, q Querier, id int64, name, icon string)
 // CategoryUse counts what refers to a category.
 type CategoryUse struct {
 	Transactions int
+	Splits       int // parts of other transactions split into it
 	Rules        int
 	Budget       bool
 }
@@ -62,6 +63,7 @@ func CategoryUses(ctx context.Context, q Querier) (map[int64]CategoryUse, error)
 	out := map[int64]CategoryUse{}
 	rows, err := q.QueryContext(ctx, `SELECT c.id,
 			(SELECT COUNT(*) FROM transactions t WHERE t.category_id = c.id),
+			(SELECT COUNT(*) FROM splits s WHERE s.category_id = c.id),
 			(SELECT COUNT(*) FROM rules r WHERE r.category_id = c.id),
 			EXISTS (SELECT 1 FROM budgets b WHERE b.category_id = c.id)
 		FROM categories c`)
@@ -72,7 +74,7 @@ func CategoryUses(ctx context.Context, q Querier) (map[int64]CategoryUse, error)
 	for rows.Next() {
 		var id int64
 		var u CategoryUse
-		if err := rows.Scan(&id, &u.Transactions, &u.Rules, &u.Budget); err != nil {
+		if err := rows.Scan(&id, &u.Transactions, &u.Splits, &u.Rules, &u.Budget); err != nil {
 			return nil, err
 		}
 		out[id] = u
@@ -84,8 +86,9 @@ func CategoryUses(ctx context.Context, q Querier) (map[int64]CategoryUse, error)
 // transactions, rules, merchants, recurring charges and (if into has none)
 // budget move to into, which also takes over a built-in identity it doesn't
 // have. With into = 0 they become uncategorized and its rules and budget go;
-// re-run categorization afterwards so other rules can pick them up. It
-// returns how many transactions it touched.
+// re-run categorization afterwards so other rules can pick them up. Parts of
+// payments split into it move to into, or (into = 0) go back to their
+// payment's own category. It returns how many transactions it touched.
 func RemoveCategory(ctx context.Context, db *DB, id, into int64) (int, error) {
 	var moved int
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
@@ -137,6 +140,8 @@ func RemoveCategory(ctx context.Context, db *DB, id, into int64) (int, error) {
 		moved = int(n)
 
 		stmts := []string{
+			`UPDATE splits SET category_id = ?1 WHERE category_id = ?2 AND ?1 IS NOT NULL`,
+			`DELETE FROM splits WHERE category_id = ?2`,
 			`UPDATE merchants SET category_id = ?1 WHERE category_id = ?2`,
 			`UPDATE merchants SET ai_suggested_category_id = ?1 WHERE ai_suggested_category_id = ?2`,
 			`UPDATE recurring SET category_id = ?1 WHERE category_id = ?2`,
@@ -156,7 +161,9 @@ func RemoveCategory(ctx context.Context, db *DB, id, into int64) (int, error) {
 				return fmt.Errorf("%s: %w", strings.Fields(s)[1], err)
 			}
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, `UPDATE transactions SET split_minor = (SELECT COALESCE(SUM(amount_minor), 0) FROM splits s
+			WHERE s.transaction_id = transactions.id) WHERE split_minor != 0`)
+		return err
 	})
 	return moved, err
 }

@@ -108,7 +108,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		d.SavedPct = d.Saved * 100 / d.Tot.Income
 	}
 	if yearAgo := start.AddDate(-1, 0, 0); !first.IsZero() && !yearAgo.Before(first) {
-		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.AddDate(0, 1, 0), 0); err != nil {
+		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.AddDate(0, 1, 0), store.Scope{}); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -160,7 +160,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	if d.Merchants, err = store.TopMerchants(ctx, s.DB, start, end, 0, 10); err != nil {
+	if d.Merchants, err = store.TopMerchants(ctx, s.DB, start, end, store.Scope{}, 10); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -168,7 +168,7 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	daily, err := store.DailySpending(ctx, s.DB, start, end, 0, 0)
+	daily, err := store.DailySpending(ctx, s.DB, start, end, store.Scope{})
 	if err != nil {
 		s.fail(w, err)
 		return

@@ -11,14 +11,55 @@ import (
 // SQL fragments shared by reports. "Counted" excludes internal transfers and
 // reversed holds; GEL amounts are used so currencies add up.
 const (
-	countedSQL = `t.status IN ` + CountedStatusSQL + ` AND t.is_internal_transfer = 0`
+	// The unary + keeps SQLite off the status index, which matches nearly
+	// every row, so it uses the selective one (dates, mostly).
+	countedSQL = `+t.status IN ` + CountedStatusSQL + ` AND t.is_internal_transfer = 0`
 	expenseSQL = `(c.kind = 'expense' OR (c.id IS NULL AND t.amount_minor < 0))`
 	incomeSQL  = `(c.kind = 'income' OR (c.id IS NULL AND t.amount_minor > 0))`
-	// amountSQL is a transaction's GEL amount as totals count it: of a
-	// payment shared with other people, only your part.
+	// amountSQL is a whole transaction's GEL amount as it counts for you: of
+	// a payment shared with other people, only your part.
 	amountSQL = `(CASE WHEN t.shared_minor = 0 THEN t.amount_gel_minor
 		ELSE t.amount_gel_minor * (t.amount_minor + t.shared_minor) / t.amount_minor END)`
+
+	// Totals by category read transactions in parts (the tx_parts view, one
+	// row per part with the transaction's columns): a payment split across
+	// categories counts in each with its part. In partsFrom t is the part and
+	// c its category, so expenseSQL and incomeSQL judge each part by its own
+	// category; count transactions with COUNT(DISTINCT t.id).
+	partsFrom = ` FROM tx_parts t LEFT JOIN categories c ON c.id = t.part_category_id`
+	// partSQL is a part's GEL amount as totals count it: its share of the
+	// transaction's, and of a payment shared with other people only your part.
+	partSQL = `(CASE WHEN t.part_minor = t.amount_minor AND t.shared_minor = 0 THEN t.amount_gel_minor
+		ELSE CAST(ROUND(t.amount_gel_minor * (1.0 * t.part_minor / t.amount_minor)
+			* (1.0 * (t.amount_minor + t.shared_minor) / t.amount_minor)) AS INTEGER) END)`
 )
+
+// Scope narrows totals to one category (its parts of split payments), one
+// tag, one merchant, or any mix; zero fields don't narrow. Queries using it
+// read partsFrom.
+type Scope struct {
+	CategoryID int64
+	TagID      int64
+	MerchantID int64
+}
+
+// sql is the scope's extra conditions (each starting with AND) and their
+// arguments.
+func (s Scope) sql() (string, []any) {
+	var where string
+	var args []any
+	if s.CategoryID > 0 {
+		where, args = where+` AND t.part_category_id = ?`, append(args, s.CategoryID)
+	}
+	if s.TagID > 0 {
+		where, args = where+` AND EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id = t.id AND tt.tag_id = ?)`,
+			append(args, s.TagID)
+	}
+	if s.MerchantID > 0 {
+		where, args = where+` AND t.merchant_id = ?`, append(args, s.MerchantID)
+	}
+	return where, args
+}
 
 // MonthStart returns the first instant of t's month in Tbilisi.
 func MonthStart(t time.Time) time.Time {
@@ -39,38 +80,31 @@ type Totals struct {
 func (t Totals) Net() int64 { return t.Income - t.Spending }
 
 func PeriodTotals(ctx context.Context, q Querier, from, to time.Time) (Totals, error) {
-	return PeriodTotalsIn(ctx, q, from, to, 0)
+	return PeriodTotalsIn(ctx, q, from, to, Scope{})
 }
 
-// PeriodTotalsIn is PeriodTotals within one category when categoryID > 0.
-func PeriodTotalsIn(ctx context.Context, q Querier, from, to time.Time, categoryID int64) (Totals, error) {
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = ` AND t.category_id = ?`, append(args, categoryID)
-	}
+// totalsSQL are the Totals columns over parts: transactions are counted
+// once however many parts they have.
+const totalsSQL = `COALESCE(-SUM(CASE WHEN ` + expenseSQL + ` THEN ` + partSQL + ` END), 0),
+	COALESCE(SUM(CASE WHEN ` + incomeSQL + ` THEN ` + partSQL + ` END), 0),
+	COUNT(DISTINCT t.id),
+	COUNT(DISTINCT CASE WHEN ` + expenseSQL + ` THEN t.id END),
+	COUNT(DISTINCT CASE WHEN t.amount_gel_minor IS NULL THEN t.id END)`
+
+// PeriodTotalsIn is PeriodTotals within a scope.
+func PeriodTotalsIn(ctx context.Context, q Querier, from, to time.Time, sc Scope) (Totals, error) {
+	where, args := sc.sql()
 	var t Totals
-	err := q.QueryRowContext(ctx, `SELECT
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
-			COUNT(*),
-			COUNT(*) FILTER (WHERE `+expenseSQL+`),
-			COUNT(*) - COUNT(t.amount_gel_minor)
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+	err := q.QueryRowContext(ctx, `SELECT `+totalsSQL+partsFrom+`
 		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where,
-		args...).Scan(&t.Spending, &t.Income, &t.Count, &t.Payments, &t.Unconverted)
+		append([]any{FormatTime(from), FormatTime(to)}, args...)...).Scan(&t.Spending, &t.Income, &t.Count, &t.Payments, &t.Unconverted)
 	return t, err
 }
 
 // MonthlyTotals is PeriodTotals for each calendar month ("2026-09") that has
 // transactions in [from, to).
 func MonthlyTotals(ctx context.Context, q Querier, from, to time.Time) (map[string]Totals, error) {
-	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7),
-			COALESCE(-SUM(CASE WHEN `+expenseSQL+` THEN `+amountSQL+` END), 0),
-			COALESCE(SUM(CASE WHEN `+incomeSQL+` THEN `+amountSQL+` END), 0),
-			COUNT(*),
-			COUNT(*) FILTER (WHERE `+expenseSQL+`),
-			COUNT(*) - COUNT(t.amount_gel_minor)
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7), `+totalsSQL+partsFrom+`
 		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?
 		GROUP BY 1`, FormatTime(from), FormatTime(to))
 	if err != nil {
@@ -102,15 +136,20 @@ type CategoryTotal struct {
 // CategoryTotals lists expense categories by spending (kind "expense") or
 // income categories by amount (kind "income") for a period.
 func CategoryTotals(ctx context.Context, q Querier, from, to time.Time, kind string) ([]CategoryTotal, error) {
+	return CategoryTotalsIn(ctx, q, from, to, kind, Scope{})
+}
+
+// CategoryTotalsIn is CategoryTotals within a scope (a tag, say).
+func CategoryTotalsIn(ctx context.Context, q Querier, from, to time.Time, kind string, sc Scope) ([]CategoryTotal, error) {
 	cond, sign := expenseSQL, "-"
 	if kind == "income" {
 		cond, sign = incomeSQL, ""
 	}
+	where, args := sc.sql()
 	rows, err := q.QueryContext(ctx, `SELECT COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'), COALESCE(c.icon, ''),
-			COALESCE(c.kind, ?), `+sign+`SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*)
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-		WHERE `+countedSQL+` AND `+cond+` AND t.occurred_at >= ? AND t.occurred_at < ?
-		GROUP BY 1 ORDER BY 5 DESC`, kind, FormatTime(from), FormatTime(to))
+			COALESCE(c.kind, ?), `+sign+`SUM(COALESCE(`+partSQL+`, 0)), COUNT(DISTINCT t.id)`+partsFrom+`
+		WHERE `+countedSQL+` AND `+cond+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
+		GROUP BY 1 ORDER BY 5 DESC`, append([]any{kind, FormatTime(from), FormatTime(to)}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -142,15 +181,15 @@ type CategorySeries struct {
 }
 
 // Monthly returns the last n months (including the current one) of spending
-// by category. categoryID > 0 restricts to one category.
-func Monthly(ctx context.Context, q Querier, now time.Time, n int, categoryID int64) (MonthlySeries, error) {
+// by category, within a scope.
+func Monthly(ctx context.Context, q Querier, now time.Time, n int, sc Scope) (MonthlySeries, error) {
 	start := MonthStart(now).AddDate(0, -(n - 1), 0)
-	return MonthlyRange(ctx, q, start, MonthStart(now).AddDate(0, 1, 0), categoryID)
+	return MonthlyRange(ctx, q, start, MonthStart(now).AddDate(0, 1, 0), sc)
 }
 
 // MonthlyRange is spending by category for each calendar month touched by
 // [from, to); the first and last month count only the days inside it.
-func MonthlyRange(ctx context.Context, q Querier, from, to time.Time, categoryID int64) (MonthlySeries, error) {
+func MonthlyRange(ctx context.Context, q Querier, from, to time.Time, sc Scope) (MonthlySeries, error) {
 	var ms MonthlySeries
 	idx := map[string]int{}
 	for m := MonthStart(from); m.Before(to); m = m.AddDate(0, 1, 0) {
@@ -160,15 +199,11 @@ func MonthlyRange(ctx context.Context, q Querier, from, to time.Time, categoryID
 	n := len(ms.Months)
 	ms.Income = make([]int64, n)
 
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = ` AND t.category_id = ?`, append(args, categoryID)
-	}
+	where, args := sc.sql()
 	rows, err := q.QueryContext(ctx, `SELECT substr(t.occurred_at, 1, 7), COALESCE(c.id, 0), COALESCE(c.name, 'Uncategorized'),
-			COALESCE(c.icon, ''), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(`+amountSQL+`, 0))
-		FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+			COALESCE(c.icon, ''), CASE WHEN `+incomeSQL+` THEN 1 ELSE 0 END, SUM(COALESCE(`+partSQL+`, 0))`+partsFrom+`
 		WHERE `+countedSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
-		GROUP BY 1, 2, 5`, args...)
+		GROUP BY 1, 2, 5`, append([]any{FormatTime(from), FormatTime(to)}, args...)...)
 	if err != nil {
 		return ms, err
 	}
@@ -226,14 +261,12 @@ type MerchantTotal struct {
 	Count      int
 }
 
-func TopMerchants(ctx context.Context, q Querier, from, to time.Time, categoryID int64, limit int) ([]MerchantTotal, error) {
-	where, args := ``, []any{FormatTime(from), FormatTime(to)}
-	if categoryID > 0 {
-		where, args = ` AND t.category_id = ?`, append(args, categoryID)
-	}
-	args = append(args, limit)
-	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+amountSQL+`, 0)), COUNT(*)
-		FROM transactions t JOIN merchants m ON m.id = t.merchant_id LEFT JOIN categories c ON c.id = t.category_id
+// TopMerchants ranks merchants by spending over [from, to) within a scope.
+func TopMerchants(ctx context.Context, q Querier, from, to time.Time, sc Scope, limit int) ([]MerchantTotal, error) {
+	where, args := sc.sql()
+	args = append(append([]any{FormatTime(from), FormatTime(to)}, args...), limit)
+	rows, err := q.QueryContext(ctx, `SELECT m.id, m.normalized_name, -SUM(COALESCE(`+partSQL+`, 0)), COUNT(DISTINCT t.id)`+
+		partsFrom+` JOIN merchants m ON m.id = t.merchant_id
 		WHERE `+countedSQL+` AND `+expenseSQL+` AND t.occurred_at >= ? AND t.occurred_at < ?`+where+`
 		GROUP BY m.id ORDER BY 3 DESC LIMIT ?`, args...)
 	if err != nil {
@@ -292,6 +325,8 @@ type TxView struct {
 	CategoryIcon string
 	CategoryKind string
 	MerchantName string
+	Tags         []Tag
+	SplitCats    []string // the other categories it's split into
 }
 
 // TxFilter selects transactions for the Transactions page.
@@ -301,6 +336,7 @@ type TxFilter struct {
 	AccountID   int64
 	CategoryID  int64   // -1 = uncategorized
 	CategoryIDs []int64 // any of these ("Other" in a chart)
+	TagID       int64
 	MerchantID  int64
 	Status      string
 	Type        string
@@ -314,9 +350,13 @@ type TxFilter struct {
 // Kinds are the TxFilter.Kind values.
 var Kinds = []string{"spending", "income"}
 
-func (f TxFilter) where() (string, []any) {
-	var conds []string
-	var args []any
+// where builds the filter's conditions. Category and kind are about parts: a
+// payment split across categories is in each of them. With parts set the
+// query reads partsFrom and they narrow it to the matching parts (so sums
+// match the charts); otherwise a transaction matches when any part does.
+func (f TxFilter) where(parts bool) (string, []any) {
+	var conds, partConds []string
+	var args, partArgs []any
 	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + q + "%"
 		conds = append(conds, `(t.description LIKE ? OR t.merchant_raw LIKE ? OR t.counterparty LIKE ? OR t.note LIKE ? OR m.normalized_name LIKE ?)`)
@@ -338,23 +378,29 @@ func (f TxFilter) where() (string, []any) {
 	}
 	switch {
 	case f.CategoryID > 0:
-		conds = append(conds, `t.category_id = ?`)
-		args = append(args, f.CategoryID)
+		partConds = append(partConds, `t.part_category_id = ?`)
+		partArgs = append(partArgs, f.CategoryID)
 	case f.CategoryID < 0:
-		conds = append(conds, `t.category_id IS NULL`)
+		partConds = append(partConds, `t.part_category_id IS NULL`)
 	}
 	if len(f.CategoryIDs) > 0 {
 		marks := strings.TrimSuffix(strings.Repeat("?, ", len(f.CategoryIDs)), ", ")
-		conds = append(conds, `t.category_id IN (`+marks+`)`)
+		partConds = append(partConds, `t.part_category_id IN (`+marks+`)`)
 		for _, id := range f.CategoryIDs {
-			args = append(args, id)
+			partArgs = append(partArgs, id)
 		}
 	}
 	switch f.Kind {
 	case "spending":
-		conds = append(conds, countedSQL, expenseSQL)
+		conds = append(conds, countedSQL)
+		partConds = append(partConds, expenseSQL)
 	case "income":
-		conds = append(conds, countedSQL, incomeSQL)
+		conds = append(conds, countedSQL)
+		partConds = append(partConds, incomeSQL)
+	}
+	if f.TagID > 0 {
+		conds = append(conds, `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id = t.id AND tt.tag_id = ?)`)
+		args = append(args, f.TagID)
 	}
 	if f.MerchantID > 0 {
 		conds = append(conds, `t.merchant_id = ?`)
@@ -378,6 +424,16 @@ func (f TxFilter) where() (string, []any) {
 	case "no":
 		conds = append(conds, `t.is_internal_transfer = 0`)
 	}
+	if len(partConds) > 0 {
+		if parts {
+			conds = append(conds, partConds...)
+		} else {
+			// The subquery's own t and c (the part and its category) hide the
+			// outer ones; it doesn't refer to them, so it runs once.
+			conds = append(conds, `t.id IN (SELECT t.id`+partsFrom+` WHERE `+strings.Join(partConds, " AND ")+`)`)
+		}
+		args = append(args, partArgs...)
+	}
 	if len(conds) == 0 {
 		return "", nil
 	}
@@ -389,9 +445,18 @@ const txViewFrom = ` FROM transactions t
 	LEFT JOIN categories c ON c.id = t.category_id
 	LEFT JOIN merchants m ON m.id = t.merchant_id`
 
+// txViewSelect lists TxView's columns (scanTxView reads them). Tags come as
+// "id<US>name" joined by <RS>, split categories' names joined by <RS>.
+var txViewSelect = `SELECT ` + prefixed("t.", txColumns) + `, a.bank, a.name, a.iban_masked, a.currency,
+	COALESCE(c.name, ''), COALESCE(c.icon, ''), COALESCE(c.kind, ''), COALESCE(m.normalized_name, ''),
+	COALESCE((SELECT GROUP_CONCAT(g.id || char(31) || g.name, char(30)) FROM transaction_tags tt
+		JOIN tags g ON g.id = tt.tag_id WHERE tt.transaction_id = t.id), ''),
+	CASE WHEN t.split_minor = 0 THEN '' ELSE COALESCE((SELECT GROUP_CONCAT(sc.name, char(30)) FROM splits s
+		JOIN categories sc ON sc.id = s.category_id WHERE s.transaction_id = t.id), '') END`
+
 // ListTransactions returns matching transactions (newest first) and the total count.
 func ListTransactions(ctx context.Context, q Querier, f TxFilter) ([]TxView, int, error) {
-	where, args := f.where()
+	where, args := f.where(false)
 	var total int
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*)`+txViewFrom+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -400,9 +465,7 @@ func ListTransactions(ctx context.Context, q Querier, f TxFilter) ([]TxView, int
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := q.QueryContext(ctx, `SELECT `+prefixed("t.", txColumns)+`, a.bank, a.name, a.iban_masked, a.currency,
-			COALESCE(c.name, ''), COALESCE(c.icon, ''), COALESCE(c.kind, ''), COALESCE(m.normalized_name, '')`+
-		txViewFrom+where+` ORDER BY t.occurred_at DESC, t.id DESC LIMIT ? OFFSET ?`,
+	rows, err := q.QueryContext(ctx, txViewSelect+txViewFrom+where+` ORDER BY t.occurred_at DESC, t.id DESC LIMIT ? OFFSET ?`,
 		append(args, limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -419,36 +482,46 @@ func ListTransactions(ctx context.Context, q Querier, f TxFilter) ([]TxView, int
 	return out, total, rows.Err()
 }
 
-// TxSum is how many transactions match and their signed sum in GEL.
+// TxSum is how many transactions match and their signed sum in GEL. With a
+// category filter only the parts in it count, as in the charts.
 func TxSum(ctx context.Context, q Querier, f TxFilter) (int, int64, error) {
-	where, args := f.where()
+	where, args := f.where(true)
 	var n int
 	var sum int64
-	err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(`+amountSQL+`), 0)`+txViewFrom+where, args...).Scan(&n, &sum)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(DISTINCT t.id), COALESCE(SUM(`+partSQL+`), 0)`+partsFrom+`
+		LEFT JOIN merchants m ON m.id = t.merchant_id`+where, args...).Scan(&n, &sum)
 	return n, sum, err
 }
 
 // GetTxView loads one transaction with display names.
 func GetTxView(ctx context.Context, q Querier, id int64) (TxView, error) {
-	row := q.QueryRowContext(ctx, `SELECT `+prefixed("t.", txColumns)+`, a.bank, a.name, a.iban_masked, a.currency,
-			COALESCE(c.name, ''), COALESCE(c.icon, ''), COALESCE(c.kind, ''), COALESCE(m.normalized_name, '')`+
-		txViewFrom+` WHERE t.id = ?`, id)
-	return scanTxView(row)
+	return scanTxView(q.QueryRowContext(ctx, txViewSelect+txViewFrom+` WHERE t.id = ?`, id))
 }
 
 func scanTxView(s interface{ Scan(...any) error }) (TxView, error) {
 	var v TxView
 	var acc Account
+	var tags, splits string
 	t := &v.Transaction
 	err := s.Scan(&t.ID, &t.AccountID, &t.OccurredAt, &t.PostedAt, &t.AmountMinor, &t.Currency, &t.AmountGELMinor,
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor,
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor, &t.SplitMinor,
 		&acc.Bank, &acc.Name, &acc.IBANMasked, &acc.Currency,
-		&v.CategoryName, &v.CategoryIcon, &v.CategoryKind, &v.MerchantName)
+		&v.CategoryName, &v.CategoryIcon, &v.CategoryKind, &v.MerchantName, &tags, &splits)
 	v.Bank = acc.Bank
 	v.AccountLabel = acc.Label()
+	for _, item := range strings.Split(tags, "\x1e") {
+		if id, name, ok := strings.Cut(item, "\x1f"); ok {
+			n, _ := strconv.ParseInt(id, 10, 64)
+			v.Tags = append(v.Tags, Tag{ID: n, Name: name})
+		}
+	}
+	sortTags(v.Tags)
+	if splits != "" {
+		v.SplitCats = strings.Split(splits, "\x1e")
+	}
 	return v, err
 }
 

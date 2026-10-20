@@ -19,7 +19,12 @@ type trendsData struct {
 	CategoryID int64
 	Category   string
 	Categories []store.Category
-	CatKeep    []keyVal // the address without the category, for its picker
+	TagID      int64
+	Tag        string
+	Tags       []store.Tag
+	Keep       []keyVal     // the address without the category and tag, for their pickers
+	Filter     template.URL // "category=…&tag=…" for links to the other views, or ""
+	Scope      store.Scope
 
 	// Spending over the summary's own range.
 	SumCtl    rangeCtl
@@ -28,7 +33,7 @@ type trendsData struct {
 	Spent     breakdown             // by category, when no category is picked
 	PrevLabel string                // what the categories compare with
 	InCat     []store.MerchantTotal // by merchant, within the picked category
-	CatQuery  template.URL          // "&category=…" for detail links, or ""
+	CatQuery  template.URL          // "&category=…&tag=…" for detail links, or ""
 
 	// Spending day by day (week by week past a year).
 	DailyCtl   rangeCtl
@@ -101,19 +106,31 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
 	catID, _ := strconv.ParseInt(q.Get("category"), 10, 64)
+	tagID, _ := strconv.ParseInt(q.Get("tag"), 10, 64)
 	cats, err := store.Categories(ctx, s.DB)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	d := trendsData{View: q.Get("view"), CategoryID: catID, Categories: cats, CatKeep: keep(q, "category")}
+	tags, err := store.TagNames(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := trendsData{View: q.Get("view"), Categories: cats, Tags: tags, Keep: keep(q, "category", "tag")}
 	for _, c := range cats {
 		if c.ID == catID {
-			d.Category = c.Name
+			d.CategoryID, d.Category = c.ID, c.Name
 		}
 	}
-	if catID > 0 {
-		d.CatQuery = template.URL("&category=" + store.Itoa(catID))
+	for _, t := range tags {
+		if t.ID == tagID {
+			d.TagID, d.Tag = t.ID, t.Name
+		}
+	}
+	d.Scope = store.Scope{CategoryID: d.CategoryID, TagID: d.TagID}
+	if f := scopeQuery(d.Scope); f != "" {
+		d.Filter, d.CatQuery = template.URL(f), template.URL("&"+f)
 	}
 	rg, err := s.ranges(ctx, r.URL)
 	if err != nil {
@@ -136,31 +153,53 @@ func (s *Server) trends(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "trends", page{Title: "Trends", Active: "trends", D: d})
 }
 
+// scopeQuery is a scope as Trends and detail-panel parameters:
+// "category=3&tag=5".
+func scopeQuery(sc store.Scope) string {
+	var parts []string
+	if sc.CategoryID > 0 {
+		parts = append(parts, "category="+store.Itoa(sc.CategoryID))
+	}
+	if sc.TagID > 0 {
+		parts = append(parts, "tag="+store.Itoa(sc.TagID))
+	}
+	return strings.Join(parts, "&")
+}
+
+// tagQuery is "&tag=5" for a scope with a tag, else "": detail filters per
+// category keep it.
+func tagQuery(sc store.Scope) string {
+	if sc.TagID > 0 {
+		return "&tag=" + store.Itoa(sc.TagID)
+	}
+	return ""
+}
+
 func (s *Server) trendsSpending(ctx context.Context, rg ranges, d *trendsData) error {
-	catID := d.CategoryID
+	sc := d.Scope
 	var err error
 
 	// Summary.
 	sum := rg.get("period", "this-month", false)
 	d.SumCtl = rg.ctl(sum, "t-sum")
-	if d.Sum, err = store.PeriodTotalsIn(ctx, s.DB, sum.From, sum.To, catID); err != nil {
+	if d.Sum, err = store.PeriodTotalsIn(ctx, s.DB, sum.From, sum.To, sc); err != nil {
 		return err
 	}
 	if days := sum.Days(); days > 0 {
 		d.PerDay = d.Sum.Spending / int64(days)
 	}
-	if catID > 0 {
-		if d.InCat, err = store.TopMerchants(ctx, s.DB, sum.From, sum.To, catID, 10); err != nil {
+	if sc.CategoryID > 0 {
+		if d.InCat, err = store.TopMerchants(ctx, s.DB, sum.From, sum.To, sc, 10); err != nil {
 			return err
 		}
-	} else if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, sum); err != nil {
+	} else if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, sum, sc); err != nil {
 		return err
 	}
 
 	// Day by day.
 	daily := rg.get("daily", "3m", false)
 	d.DailyCtl = rg.ctl(daily, "t-daily")
-	days, err := store.DailySpending(ctx, s.DB, daily.From, daily.To, catID, 0)
+	days, err := store.DailySpending(ctx, s.DB, daily.From, daily.To, sc)
 	if err != nil {
 		return err
 	}
@@ -191,7 +230,7 @@ func (s *Server) trendsSpending(ctx context.Context, rg ranges, d *trendsData) e
 	// Top merchants.
 	top := rg.get("top", "12m", false)
 	d.TopCtl = rg.ctl(top, "t-top")
-	if d.Merchants, err = store.TopMerchants(ctx, s.DB, top.From, top.To, catID, topMerchants); err != nil {
+	if d.Merchants, err = store.TopMerchants(ctx, s.DB, top.From, top.To, sc, topMerchants); err != nil {
 		return err
 	}
 	if len(d.Merchants) > 0 {
@@ -202,12 +241,12 @@ func (s *Server) trendsSpending(ctx context.Context, rg ranges, d *trendsData) e
 
 // monthlyChart fills the stacked month-by-category chart for p.
 func (s *Server) monthlyChart(ctx context.Context, p period, d *trendsData) error {
-	ms, err := store.MonthlyRange(ctx, s.DB, p.From, p.To, d.CategoryID)
+	ms, err := store.MonthlyRange(ctx, s.DB, p.From, p.To, d.Scope)
 	if err != nil {
 		return err
 	}
 	d.Series = ms
-	d.Chart.Query = "kind=spending"
+	d.Chart.Query = "kind=spending" + tagQuery(d.Scope)
 	for _, m := range ms.Months {
 		t, _ := time.ParseInLocation("2006-01", m, store.Tbilisi)
 		d.Chart.Labels = append(d.Chart.Labels, t.Format("Jan ’06"))
@@ -258,7 +297,7 @@ func (s *Server) monthlyChart(ctx context.Context, p period, d *trendsData) erro
 func (s *Server) trendsYoY(ctx context.Context, d *trendsData) error {
 	now := s.Now().In(store.Tbilisi)
 	var err error
-	if d.YoY, err = store.YearOverYear(ctx, s.DB, now, d.CategoryID); err != nil {
+	if d.YoY, err = store.YearOverYear(ctx, s.DB, now, d.Scope); err != nil {
 		return err
 	}
 	c := &d.YoYChart
@@ -299,7 +338,7 @@ func (s *Server) trendsMerchants(ctx context.Context, rg ranges, d *trendsData) 
 	d.Search = strings.TrimSpace(rg.q.Get("q"))
 	d.ListKeep = keep(rg.q, "q")
 	var err error
-	if d.List, err = store.MerchantList(ctx, s.DB, p.From, p.To, d.CategoryID, d.Search, merchantLimit); err != nil {
+	if d.List, err = store.MerchantList(ctx, s.DB, p.From, p.To, d.Scope, d.Search, merchantLimit); err != nil {
 		return err
 	}
 	d.ListFull = len(d.List) == merchantLimit
@@ -348,7 +387,7 @@ func (s *Server) merchantPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	days, err := store.DailySpending(ctx, s.DB, p.From, p.To, 0, id)
+	days, err := store.DailySpending(ctx, s.DB, p.From, p.To, store.Scope{MerchantID: id})
 	if err != nil {
 		s.fail(w, err)
 		return

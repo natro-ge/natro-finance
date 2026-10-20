@@ -143,7 +143,7 @@ func (s *Server) detail(w http.ResponseWriter, r *http.Request) {
 	}
 	d := detailData{Title: s.detailTitle(ctx, f), Kind: f.Kind, Rows: rows, Count: total, Sum: sum}
 	link := url.Values{}
-	for _, k := range []string{"from", "to", "category", "cats", "merchant", "kind", "account", "internal"} {
+	for _, k := range []string{"from", "to", "category", "cats", "tag", "merchant", "kind", "account", "internal"} {
 		if v := q.Get(k); v != "" {
 			link.Set(k, v)
 		}
@@ -169,6 +169,11 @@ func (s *Server) detailTitle(ctx context.Context, f store.TxFilter) string {
 		}
 	case len(f.CategoryIDs) > 0:
 		parts = append(parts, "Other categories")
+	}
+	if f.TagID > 0 {
+		if t, err := store.GetTag(ctx, s.DB, f.TagID); err == nil {
+			parts = append(parts, t.Name)
+		}
 	}
 	if len(parts) == 0 {
 		switch f.Kind {

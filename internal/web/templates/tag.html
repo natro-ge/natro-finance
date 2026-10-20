@@ -1,0 +1,118 @@
+{{define "content"}}
+<div class="stack" id="tag-body">
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><a class="quiet back-link" href="/tags">{{icon "chevron-left"}}Tags</a></p>
+    <h1 class="with-ico tag-head">{{icon "hash"}}{{.T.Name}}</h1>
+  </div>
+  {{template "range" .Ctl}}
+</div>
+
+<section class="tiles">
+  <div class="tile tile-hero">
+    <div class="tile-label">Spent</div>
+    <div class="tile-value">{{gel .Sum.Spending}}</div>
+    <div class="tile-delta muted">{{.P.Label}} · {{plural .Sum.Payments "payment"}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Per day</div>
+    <div class="tile-value">{{gel (perDay .Sum.Spending .Days)}}</div>
+    <div class="tile-delta muted">over {{plural .Days "day"}}</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Money in</div>
+    <div class="tile-value">{{gel .Sum.Income}}</div>
+    <div class="tile-delta muted">refunds and income with this tag</div>
+  </div>
+  <div class="tile">
+    <div class="tile-label">Transactions</div>
+    <div class="tile-value">{{.Sum.Count}}</div>
+    <div class="tile-delta muted">{{if .Sum.Unconverted}}{{.Sum.Unconverted}} not in GEL yet{{else}}own transfers left out{{end}}</div>
+  </div>
+</section>
+
+{{$b := .Spent}}{{$p := .P}}
+<section class="card" id="tag-cats">
+  <div class="card-head"><h2>By category</h2><small class="muted">click one for its payments</small></div>
+  {{if $b.Rows}}
+  <div class="donut-wrap">
+    <div class="donut">
+      <canvas id="tag-donut" data-chart="donut" data-source="tag-donut-data" data-detail="tag-cats-detail" role="img" aria-label="{{.T.Name}}: spending by category"></canvas>
+      <div class="donut-center"><small>Spent</small><strong>{{gel $b.Total}}</strong></div>
+    </div>
+    <script type="application/json" id="tag-donut-data">{{$b.Donut}}</script>
+    <ul class="legend">
+      {{range $b.Rows}}
+      <li><a href="/transactions?{{$p.Query}}&amp;{{.Query}}&amp;kind=spending" hx-get="/detail?{{$p.Query}}&amp;{{.Query}}&amp;kind=spending" hx-target="#tag-cats-detail" hx-swap="innerHTML">
+        {{catIcon .Icon}}
+        <span class="legend-name">{{.Name}}<small>{{plural .Count "payment"}}</small></span>
+        <span class="legend-val">{{gel .Amount}}<small>{{pct .Amount $b.Total}}%</small></span>
+      </a></li>
+      {{end}}
+    </ul>
+  </div>
+  {{else}}<p class="muted">No spending with this tag in this period.</p>{{end}}
+  <div class="detail" id="tag-cats-detail" hidden aria-live="polite"></div>
+</section>
+
+{{if .Sum.Payments}}
+<section class="card">
+  <div class="card-head"><h2>Spending {{if eq .Chart.Unit "day"}}day by day{{else if eq .Chart.Unit "week"}}week by week{{else}}month by month{{end}}</h2><small class="muted">GEL · click a bar for its payments</small></div>
+  <div class="chart-box short"><canvas id="tag-chart" data-chart="bars" data-source="tag-data" data-detail="tag-detail" role="img" aria-label="{{.T.Name}}: spending per {{.Chart.Unit}}"></canvas></div>
+  <script type="application/json" id="tag-data">{{.Chart}}</script>
+  <div class="detail" id="tag-detail" hidden aria-live="polite"></div>
+</section>
+{{end}}
+
+{{if .Merchants}}
+<section class="card">
+  <div class="card-head"><h2>Top merchants</h2></div>
+  <ol class="rank">
+    {{range $i, $m := .Merchants}}
+    <li><a href="/merchants/{{.MerchantID}}?{{$p.As "range"}}">
+      <span class="rank-n">{{add $i 1}}</span>
+      <span class="row-main">{{.Name}}<small>{{plural .Count "payment"}}</small><span class="share" aria-hidden="true"><span style="width: {{widthPct .Amount $.TopMax}}"></span></span></span>
+      <span class="row-val">{{gel .Amount}}</span>
+    </a></li>
+    {{end}}
+  </ol>
+</section>
+{{end}}
+
+<div class="result-bar">
+  <p class="muted result-count">{{plural .Total "transaction"}}{{if gt .Total (len .Rows)}} · the latest {{len .Rows}} shown{{end}} · <a href="{{.TxLink}}">open in Transactions</a> · <a href="{{.Trends}}">in Trends</a></p>
+</div>
+{{if .Rows}}
+<div class="card table-card">
+<div class="table-wrap">
+<table class="tx no-select">
+  <tbody>
+  {{$prev := ""}}
+  {{range .Rows}}{{$day := dayLabel .T.OccurredAt}}
+    {{if ne $day $prev}}<tr class="day"><td colspan="7">{{$day}}</td></tr>{{end}}{{$prev = $day}}
+    {{template "txrow" .}}
+  {{end}}
+  </tbody>
+</table>
+</div>
+</div>
+{{end}}
+
+<section class="card">
+  <details class="tag-manage">
+    <summary class="with-ico">{{icon "pencil"}}Rename or remove this tag</summary>
+    <div class="cat-forms">
+      <form class="stack" method="post" action="/tags/{{.T.ID}}">
+        <label>Name <input type="text" name="name" value="{{.T.Name}}" required maxlength="40"></label>
+        <button type="submit" class="primary">{{icon "check"}}Rename</button>
+        <p class="muted small">Renaming it to another tag's name merges the two.</p>
+      </form>
+      <form class="stack" method="post" action="/tags/{{.T.ID}}/delete">
+        <button type="submit" class="ghost danger">{{icon "trash"}}Remove the tag</button>
+        <p class="muted small">Takes it off every transaction that has it. The transactions stay as they are.</p>
+      </form>
+    </div>
+  </details>
+</section>
+</div>
+{{end}}

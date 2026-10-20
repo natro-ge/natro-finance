@@ -89,16 +89,16 @@ type monthNet struct {
 
 const maxSlices = 8 // the rest fold into "Other"
 
-// spendBreakdown is spending by category over p, compared with the stretch
-// before it.
-func (s *Server) spendBreakdown(ctx context.Context, p period) (breakdown, string, error) {
+// spendBreakdown is spending by category over p within a scope (a tag),
+// compared with the stretch before it.
+func (s *Server) spendBreakdown(ctx context.Context, p period, sc store.Scope) (breakdown, string, error) {
 	b := breakdown{P: p}
-	cats, err := store.CategoryTotals(ctx, s.DB, p.From, p.To, "expense")
+	cats, err := store.CategoryTotalsIn(ctx, s.DB, p.From, p.To, "expense", sc)
 	if err != nil {
 		return b, "", err
 	}
 	pf, pt, label := previous(p)
-	prevCats, err := store.CategoryTotals(ctx, s.DB, pf, pt, "expense")
+	prevCats, err := store.CategoryTotalsIn(ctx, s.DB, pf, pt, "expense", sc)
 	if err != nil {
 		return b, "", err
 	}
@@ -111,9 +111,9 @@ func (s *Server) spendBreakdown(ctx context.Context, p period) (breakdown, strin
 	var restIDs []int64
 	for i, c := range cats {
 		b.Total += c.Amount
-		q := "category=" + store.Itoa(c.CategoryID)
+		q := "category=" + store.Itoa(c.CategoryID) + tagQuery(sc)
 		if c.CategoryID == 0 {
-			q = "category=none"
+			q = "category=none" + tagQuery(sc)
 		}
 		if i >= maxSlices {
 			rest += c.Amount
@@ -132,7 +132,7 @@ func (s *Server) spendBreakdown(ctx context.Context, p period) (breakdown, strin
 		b.Donut.Labels = append(b.Donut.Labels, "Other")
 		b.Donut.Values = append(b.Donut.Values, float64(rest)/100)
 		b.Donut.Colors = append(b.Donut.Colors, "")
-		b.Donut.Queries = append(b.Donut.Queries, "cats="+joinIDs(restIDs))
+		b.Donut.Queries = append(b.Donut.Queries, "cats="+joinIDs(restIDs)+tagQuery(sc))
 	}
 	return b, label, nil
 }
@@ -172,7 +172,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	} else if !first.IsZero() && !yearAgo.Before(first) {
-		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.Add(now.Sub(thisStart)), 0); err != nil {
+		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.Add(now.Sub(thisStart)), store.Scope{}); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -180,7 +180,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	spent := rg.get("spent", "this-month", false)
 	d.SpentCtl = rg.ctl(spent, "spent-card")
-	if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, spent); err != nil {
+	if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, spent, store.Scope{}); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -264,6 +264,7 @@ type txListData struct {
 	Page, Last  int
 	Accounts    []store.Account
 	Categories  []store.Category
+	Tags        []store.Tag
 	Types       []string
 	Statuses    []string
 	QueryNoPage template.URL
@@ -280,11 +281,19 @@ type quickLink struct {
 type txRowData struct {
 	T          store.TxView
 	Categories []store.Category
-	Shares     []store.Share // the editor: who owes part of it
+	// The editor only:
+	Shares     []store.Share // who owes part of it
 	People     []string      // names used before, for the share form
+	HalfLeft   string        // half of what isn't shared yet: the share form's hint
+	Splits     []store.Split // parts booked to other categories
+	AllTags    []store.Tag   // for the tag field's suggestions
 	ShareError string
-	HalfLeft   string // half of what isn't shared yet: the share form's hint
+	SplitError string
+	TagError   string
 }
+
+// editErrors are messages for the editor's parts.
+type editErrors struct{ Share, Split, Tag string }
 
 func parseFilter(q url.Values) store.TxFilter {
 	f := store.TxFilter{
@@ -306,6 +315,7 @@ func parseFilter(q url.Values) store.TxFilter {
 		f.CategoryID, _ = strconv.ParseInt(c, 10, 64)
 	}
 	f.MerchantID, _ = strconv.ParseInt(q.Get("merchant"), 10, 64)
+	f.TagID, _ = strconv.ParseInt(q.Get("tag"), 10, 64)
 	f.Source, _ = strconv.Atoi(q.Get("source"))
 	return f
 }
@@ -337,8 +347,13 @@ func (s *Server) transactions(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	tags, err := store.TagNames(ctx, s.DB)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	d := txListData{F: f, Total: total, Page: pg, Last: (total + pageSize - 1) / pageSize,
-		Accounts: accs, Categories: cats, Types: store.Types, Statuses: store.Statuses, Cats: joinIDs(f.CategoryIDs)}
+		Accounts: accs, Categories: cats, Tags: tags, Types: store.Types, Statuses: store.Statuses, Cats: joinIDs(f.CategoryIDs)}
 	for _, t := range rows {
 		d.Rows = append(d.Rows, txRowData{T: t, Categories: cats})
 	}
@@ -389,11 +404,11 @@ func (s *Server) txEdit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.renderEdit(w, r, id, "")
+	s.renderEdit(w, r, id, editErrors{})
 }
 
-// renderEdit shows a transaction's editor, with its shares.
-func (s *Server) renderEdit(w http.ResponseWriter, r *http.Request, id int64, shareErr string) {
+// renderEdit shows a transaction's editor, with its shares, splits and tags.
+func (s *Server) renderEdit(w http.ResponseWriter, r *http.Request, id int64, errs editErrors) {
 	ctx := r.Context()
 	d, err := s.loadRow(ctx, id)
 	if err != nil {
@@ -408,7 +423,15 @@ func (s *Server) renderEdit(w http.ResponseWriter, r *http.Request, id int64, sh
 		s.fail(w, err)
 		return
 	}
-	d.ShareError = shareErr
+	if d.Splits, err = store.SplitsOf(ctx, s.DB, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.AllTags, err = store.TagNames(ctx, s.DB); err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.ShareError, d.SplitError, d.TagError = errs.Share, errs.Split, errs.Tag
 	d.HalfLeft = money.Decimal((-d.T.AmountMinor - d.T.SharedMinor) / 2)
 	s.renderPartial(w, "txedit", d)
 }
@@ -428,6 +451,13 @@ func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	internal := r.FormValue("internal") == "on"
+	// Tags: the ones left ticked, plus any typed (when the form shows them).
+	tagsShown := r.Form["tags_shown"] != nil
+	tags := append(r.Form["tag"], store.SplitTagList(r.FormValue("new_tags"))...)
+	if err := store.CheckTags(tags); tagsShown && err != nil {
+		s.renderEdit(w, r, id, editErrors{Tag: upperFirst(err.Error()) + "."})
+		return
+	}
 	if internal != t.IsInternalTransfer {
 		if err := ledger.SetInternal(ctx, s.DB, id, internal); err != nil {
 			s.fail(w, err)
@@ -440,6 +470,12 @@ func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 	}
 	if note := strings.TrimSpace(r.FormValue("note")); note != t.Note {
 		if _, err := s.DB.ExecContext(ctx, `UPDATE transactions SET note = ? WHERE id = ?`, note, id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	if tagsShown {
+		if err := store.SetTags(ctx, s.DB, id, tags); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -488,16 +524,7 @@ func (s *Server) txBulk(w http.ResponseWriter, r *http.Request) {
 		}
 		n++
 	}
-	back := r.FormValue("back")
-	if !strings.HasPrefix(back, "/transactions") {
-		back = "/transactions"
-	}
-	sep := "?"
-	if strings.Contains(back, "?") {
-		sep = "&"
-	}
-	w.Header().Set("HX-Redirect", back+sep+"flash="+url.QueryEscape(fmt.Sprintf("Recategorized %d transactions", n)))
-	w.WriteHeader(http.StatusNoContent)
+	bulkDone(w, r, fmt.Sprintf("Recategorized %d transactions", n))
 }
 
 // ---------- Import ----------

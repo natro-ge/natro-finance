@@ -179,11 +179,16 @@ type Transaction struct {
 	MCC                 string
 	Note                string
 	SharedMinor         int64 // others' part of a payment (open and paid shares), positive
+	SplitMinor          int64 // parts booked to other categories (signed like AmountMinor)
 }
 
 // OwnAmount is what the transaction counts as for you: a shared payment
 // without the other people's part.
 func (t Transaction) OwnAmount() int64 { return t.AmountMinor + t.SharedMinor }
+
+// MainPart is what the transaction's own category keeps of it: the amount
+// without the parts split into other categories.
+func (t Transaction) MainPart() int64 { return t.AmountMinor - t.SplitMinor }
 
 // EnsureAccount returns the id of the account (bank, iban, currency), creating it if needed.
 func EnsureAccount(ctx context.Context, q Querier, bank, ibanMasked, currency string) (int64, bool, error) {
@@ -326,7 +331,8 @@ func SetMerchantCategory(ctx context.Context, q Querier, merchantID, categoryID 
 const txColumns = `id, account_id, occurred_at, posted_at, amount_minor, currency, amount_gel_minor, fx_rate,
 	original_amount_minor, original_currency, type, description, merchant_raw, merchant_id, counterparty,
 	counterparty_account, category_id, category_origin, status, is_internal_transfer, internal_origin,
-	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc, shared_minor`
+	transfer_pair_id, sources, statement_ref, import_key, balance_after_minor, card_last4, note, mcc, shared_minor,
+	split_minor`
 
 func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 	var t Transaction
@@ -334,7 +340,7 @@ func scanTx(s interface{ Scan(...any) error }) (Transaction, error) {
 		&t.FXRate, &t.OriginalAmountMinor, &t.OriginalCurrency, &t.Type, &t.Description, &t.MerchantRaw,
 		&t.MerchantID, &t.Counterparty, &t.CounterpartyAccount, &t.CategoryID, &t.CategoryOrigin, &t.Status,
 		&t.IsInternalTransfer, &t.InternalOrigin, &t.TransferPairID, &t.Sources, &t.StatementRef, &t.ImportKey,
-		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor)
+		&t.BalanceAfterMinor, &t.CardLast4, &t.Note, &t.MCC, &t.SharedMinor, &t.SplitMinor)
 	return t, err
 }
 
