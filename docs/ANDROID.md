@@ -84,4 +84,6 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb emu sms send 4444 "Payment: GEL 1.00"
 ```
 
-Debug builds (`ge.tuxa.finance.debug`) may use `http://localhost:8080`; release builds may not.
+Debug builds (`ge.tuxa.finance.debug`) may use `http://localhost:8080`; release builds may not. Release builds are optimized with R8; `./gradlew assembleDebug -PminifyDebug` checks the optimized code on the emulator. The fingerprint login can't open the dashboard over plain http (Chromium refuses the `__Host-` session cookie there), so test that against fin.tuxa.ge, or run the demo server with `-no-auth`.
+
+The dashboard inside the app is drawn edge to edge: the app passes the status and gesture bar heights to the page as `--safe-top` and `--safe-bottom`, and turns off the WebView's scrollbar and overscroll stretch.
