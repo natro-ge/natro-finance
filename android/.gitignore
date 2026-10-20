@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+# Release signing: back these up with finance-backup.key, never commit them.
+keystore/
+keystore.properties

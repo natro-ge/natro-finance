@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dashboard's app icon: three rising bars, inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M32.4,54h10.8v21.6h-10.8z M48.6,43.2h10.8v32.4h-10.8z M64.8,32.4h10.8v43.2h-10.8z" />
+</vector>

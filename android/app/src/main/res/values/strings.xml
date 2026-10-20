@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Finance</string>
+    <string name="listener_label">Finance: bank notifications</string>
+    <string name="tile_label">Log cash</string>
+    <string name="widget_label">Finance this month</string>
+    <string name="widget_description">Spending, budgets and when the phone last sent a payment</string>
+</resources>
