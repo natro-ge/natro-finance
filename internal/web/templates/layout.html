@@ -50,6 +50,8 @@
     <a href="/tags" {{if eq .Active "tags"}}aria-current="page"{{end}}>{{icon "hash"}}<span>Tags</span></a>
     <p class="nav-label">System</p>
     <a href="/health" {{if eq .Active "health"}}aria-current="page"{{end}}>{{icon "pulse"}}<span>Health</span></a>
+    <a href="/devices" {{if eq .Active "devices"}}aria-current="page"{{end}}>{{icon "phone"}}<span>Devices</span></a>
+    {{if .InApp}}<a href="ge.tuxa.finance://settings" hx-boost="false">{{icon "sliders"}}<span>App settings</span></a>{{end}}
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>{{icon "settings"}}<span>Settings</span></a>
   </nav>
   {{if .ShowLogout}}

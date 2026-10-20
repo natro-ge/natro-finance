@@ -224,14 +224,16 @@ func serve(ctx context.Context, args []string) error {
 	}
 	srv.LastBackup = lastBackup
 
-	// Phone capture: /ingest is enabled when FINANCE_INGEST_TOKEN is set.
+	// Phone capture: /ingest takes messages from paired phones (the app signs
+	// them) and, when FINANCE_INGEST_TOKEN is set, from MacroDroid.
 	proc := ingest.NewProcessor(db)
-	if tok := os.Getenv("FINANCE_INGEST_TOKEN"); tok != "" {
-		if len(tok) < 24 {
-			return errors.New("FINANCE_INGEST_TOKEN must be at least 24 characters (finance gen-token makes one)")
-		}
-		srv.Ingest = &ingest.Handler{DB: db, Token: tok, ClientIP: srv.ClientIP, Notify: proc.Notify}
+	tok := os.Getenv("FINANCE_INGEST_TOKEN")
+	if tok != "" && len(tok) < 24 {
+		return errors.New("FINANCE_INGEST_TOKEN must be at least 24 characters (finance gen-token makes one)")
 	}
+	srv.Ingest = &ingest.Handler{DB: db, Token: tok, Devices: srv.Devices, ClientIP: srv.ClientIP, Notify: proc.Notify}
+	srv.IngestTokenOn = tok != ""
+	srv.PublicURL = strings.TrimSuffix(*publicURL, "/")
 
 	// AI category suggestions: enabled when ANTHROPIC_API_KEY is set.
 	var aiWorker *ai.Worker
@@ -324,10 +326,10 @@ func serve(ctx context.Context, args []string) error {
 		log.Printf("login isn't set up yet. Open this one-time link to set it up:")
 		log.Printf("    %s/setup?token=%s", base, srv.Auth.SetupToken())
 	}
-	if srv.Ingest != nil {
-		log.Printf("phone capture on %s/ingest", base)
+	if srv.IngestTokenOn {
+		log.Printf("phone capture on %s/ingest (MacroDroid's token and paired phones)", base)
 	} else {
-		log.Printf("phone capture off (set FINANCE_INGEST_TOKEN to enable /ingest)")
+		log.Printf("phone capture on %s/ingest for paired phones (set FINANCE_INGEST_TOKEN for MacroDroid)", base)
 	}
 
 	if *tlsCert != "" {

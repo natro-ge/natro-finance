@@ -26,6 +26,7 @@ import (
 
 const (
 	SessionTTL     = 30 * 24 * time.Hour
+	AppSessionTTL  = 12 * time.Hour
 	maxFails       = 5                // per client IP …
 	lockoutFor     = 15 * time.Minute // … then locked for this long
 	globalMaxFails = 20               // across all IPs within lockoutFor
@@ -196,7 +197,7 @@ func (m *Manager) Login(ctx context.Context, ip, userAgent, password, code strin
 	m.mu.Lock()
 	delete(m.fails, ip)
 	m.mu.Unlock()
-	return m.newSession(ctx, ip, userAgent)
+	return m.newSession(ctx, ip, userAgent, SessionTTL)
 }
 
 func (m *Manager) verify(ctx context.Context, password, code string) (bool, error) {
@@ -380,14 +381,20 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m *Manager) newSession(ctx context.Context, ip, userAgent string) (string, error) {
+// AppSession opens a session for the phone app after its fingerprint login
+// (the phone is the second factor there). It's shorter than a browser's.
+func (m *Manager) AppSession(ctx context.Context, ip, userAgent string) (string, error) {
+	return m.newSession(ctx, ip, userAgent, AppSessionTTL)
+}
+
+func (m *Manager) newSession(ctx context.Context, ip, userAgent string, ttl time.Duration) (string, error) {
 	token := randomToken(32)
 	now := m.Now()
 	if len(userAgent) > 200 {
 		userAgent = userAgent[:200]
 	}
 	_, err := m.DB.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at, last_seen, ip, user_agent)
-		VALUES (?, ?, ?, ?, ?, ?)`, hashToken(token), store.FormatTime(now), store.FormatTime(now.Add(SessionTTL)),
+		VALUES (?, ?, ?, ?, ?, ?)`, hashToken(token), store.FormatTime(now), store.FormatTime(now.Add(ttl)),
 		store.FormatTime(now), ip, userAgent)
 	if err != nil {
 		return "", err

@@ -168,6 +168,7 @@ var uiIcons = map[string]string{
 	"merge":    line("M6 3v4.5a4.5 4.5 0 0 0 4.5 4.5H18M6 21v-4.5A4.5 4.5 0 0 1 10.5 12M14.5 8l4 4-4 4"),
 	"palette": solid("M12 2C6.5 2 2 6.2 2 11.5S6.5 21 12 21c1.2 0 2-.8 2-1.9 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-1.9 2-1.9h2.3c2.6 0 4.7-2.1 4.7-4.7C22 5.6 17.5 2 12 2z" +
 		ring(7, 11.5, 1.6) + ring(9.6, 7.2, 1.6) + ring(14.6, 7.2, 1.6) + ring(17.4, 11, 1.6)),
+	"phone": solid("M8 1.5h8a2.5 2.5 0 0 1 2.5 2.5v16a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 20V4A2.5 2.5 0 0 1 8 1.5zM10 18.4v1.4h4v-1.4z"),
 }
 
 // iconChoices lists category icons for the picker, alphabetically by label.

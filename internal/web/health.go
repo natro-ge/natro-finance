@@ -11,6 +11,7 @@ import (
 
 type healthData struct {
 	IngestOn    bool
+	TokenOn     bool // MacroDroid's shared token is set
 	BotOn       bool
 	Sources     []store.SourceHealth
 	Failed      []store.FailedEvent
@@ -20,12 +21,16 @@ type healthData struct {
 	BackupOn    bool   // the nightly backup has run at least once
 	LastBackup  string // stored time format
 	BackupLate  bool
+	// Compare counts who captured each bank message while the phone app and
+	// MacroDroid run side by side (only once a phone is paired).
+	Compare      []store.CaptureCompare
+	CompareSince string
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := s.Now()
-	d := healthData{IngestOn: s.Ingest != nil, BotOn: s.BotOn}
+	d := healthData{IngestOn: s.Ingest != nil, TokenOn: s.IngestTokenOn, BotOn: s.BotOn}
 	var err error
 	if d.Sources, err = store.CaptureHealth(ctx, s.DB, now); err != nil {
 		s.fail(w, err)
@@ -47,6 +52,21 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if d.LastImports, err = store.LastImports(ctx, s.DB); err != nil {
 		s.fail(w, err)
 		return
+	}
+	if s.Devices != nil {
+		devs, err := s.Devices.List(ctx)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if len(devs) > 0 {
+			since := now.AddDate(0, 0, -14)
+			d.CompareSince = store.FormatTime(since)
+			if d.Compare, err = store.CompareCapturers(ctx, s.DB, since); err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
 	}
 	if s.LastBackup != nil {
 		if at, ok := s.LastBackup(); ok {
@@ -71,52 +91,11 @@ func (s *Server) healthRetry(w http.ResponseWriter, r *http.Request) {
 // apiSummary is small JSON for the phone widget (Phase 4): month spending,
 // income and when each source last sent something.
 func (s *Server) apiSummary(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	now := s.Now().In(store.Tbilisi)
-	start := store.MonthStart(now)
-	tot, err := store.PeriodTotals(ctx, s.DB, start, start.AddDate(0, 1, 0))
+	sum, err := s.summary(r.Context())
 	if err != nil {
 		http.Error(w, "error", http.StatusInternalServerError)
 		return
-	}
-	sources, err := store.CaptureHealth(ctx, s.DB, now)
-	if err != nil {
-		http.Error(w, "error", http.StatusInternalServerError)
-		return
-	}
-	bm, err := store.Budgets(ctx, s.DB, now)
-	if err != nil {
-		http.Error(w, "error", http.StatusInternalServerError)
-		return
-	}
-	type budget struct {
-		Category string `json:"category"`
-		Limit    int64  `json:"limit_minor"`
-		Spent    int64  `json:"spent_minor"`
-	}
-	budgets := []budget{}
-	for _, l := range bm.Budgeted() {
-		budgets = append(budgets, budget{l.Name, l.Limit, l.Spent})
-	}
-	last := map[string]string{}
-	for _, src := range sources {
-		if src.Last != "" && src.Source != "unknown" {
-			if t, err := store.ParseTime(src.Last); err == nil {
-				last[src.Source] = t.Format(time.RFC3339)
-			}
-		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"month":        start.Format("2006-01"),
-		"currency":     "GEL",
-		"spent_minor":  tot.Spending,
-		"income_minor": tot.Income,
-		"transactions": tot.Count,
-		"unconverted":  tot.Unconverted,
-		"budgets":      budgets,
-		"days_left":    bm.DaysLeft,
-		"last_capture": last,
-		"generated_at": now.Format(time.RFC3339),
-	})
+	json.NewEncoder(w).Encode(sum)
 }

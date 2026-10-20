@@ -1,0 +1,52 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">System</p>
+    <h1>Devices</h1>
+  </div>
+  {{if not .Pairing}}<form method="post" action="/devices/pair" hx-push-url="false"><button type="submit" class="primary">{{icon "plus"}}Pair a phone</button></form>{{end}}
+</div>
+
+{{with .Pairing}}
+<section class="card">
+  <div class="card-head"><h2>Pair the Finance app</h2><small class="muted">this code works once, until {{.Expires}}</small></div>
+  <ol class="steps">
+    <li>Open the Finance app on the phone and tap <strong>Scan pairing code</strong>, or scan this with the phone's camera:
+      <div class="qr"><img src="{{.QR}}" alt="QR code that pairs the Finance app" width="260" height="260"></div>
+    </li>
+    <li>Can't scan? Choose <strong>Type the code</strong> in the app and enter<br>
+      server <code>{{.Server}}</code><br>code <code class="secret">{{.Code}}</code></li>
+  </ol>
+  <p class="muted small">The app makes two keys that never leave the phone: one signs every message it sends, the other opens this dashboard after a fingerprint. Remove the phone here if you lose it, and both stop working.</p>
+  <a class="button ghost" href="/devices">Done</a>
+</section>
+{{end}}
+
+{{if .Devices}}
+<section class="card">
+  <div class="card-head"><h2>Paired phones</h2></div>
+  <ul class="rows">
+    {{range .Devices}}
+    <li>
+      <span class="row-ico">{{icon "phone"}}</span>
+      <span class="row-main"><strong>{{.Name}}</strong>
+        <small class="muted">paired {{dateLong .CreatedAt}} · {{if .RevokedAt}}removed {{dateLong .RevokedAt}}{{else if .LastSeen}}last seen {{date .LastSeen}} {{clock .LastSeen}}{{else}}hasn't sent anything yet{{end}}</small></span>
+      {{if not .RevokedAt}}
+      <form class="inline" method="post" action="/devices/{{.ID}}/revoke" hx-confirm="Remove {{.Name}}? It won't be able to send messages or open the dashboard until it's paired again.">
+        <button type="submit" class="ghost danger">{{icon "trash"}}Remove</button>
+      </form>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+  <p class="muted small">While the app and MacroDroid both run, each message is booked once: the copy that arrives second is kept aside. The Health page compares what each one caught.</p>
+</section>
+{{else if not .Pairing}}
+<section class="card empty">
+  <span class="empty-ico">{{icon "phone"}}</span>
+  <h2>No phone paired yet</h2>
+  <p>The Finance app sends bank SMS and notifications from your phone, keeps them while you're offline, and opens this dashboard with your fingerprint. Install it on the phone, then pair it here.</p>
+  <form method="post" action="/devices/pair" hx-push-url="false"><button type="submit" class="primary">{{icon "plus"}}Pair a phone</button></form>
+</section>
+{{end}}
+{{end}}

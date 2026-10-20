@@ -31,13 +31,50 @@ func CaptureHealth(ctx context.Context, q Querier, now time.Time) ([]SourceHealt
 				COUNT(*) FILTER (WHERE parse_status = 'parsed' AND received_at >= ?),
 				COUNT(*) FILTER (WHERE parse_status = 'failed' AND received_at >= ?),
 				COUNT(*) FILTER (WHERE parse_status = 'pending'),
-				COUNT(*) FILTER (WHERE parse_status = 'ignored' AND received_at >= ?)
+				COUNT(*) FILTER (WHERE parse_status = 'ignored' AND duplicate_of IS NULL AND received_at >= ?)
 			FROM raw_events WHERE source = ?`, since, since, since, s.Source).
 			Scan(&h.Last, &h.Parsed, &h.Failed, &h.Pending, &h.Ignored)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, h)
+	}
+	return out, nil
+}
+
+// CaptureCompare counts one source's bank messages by who sent them: the
+// phone app, MacroDroid (the shared token) or both, while the two run side
+// by side (PLAN.md Phase 4).
+type CaptureCompare struct {
+	Source, Name string
+	Both         int
+	TokenOnly    int // MacroDroid only
+	AppOnly      int
+}
+
+// CompareCapturers counts messages that became (or failed to become)
+// transactions since a time. Copies the other capturer sent are matched to
+// their first message by raw_events.duplicate_of.
+func CompareCapturers(ctx context.Context, q Querier, since time.Time) ([]CaptureCompare, error) {
+	var out []CaptureCompare
+	for _, s := range sourceNames {
+		if s.Source == "unknown" {
+			continue
+		}
+		c := CaptureCompare{Source: s.Source, Name: s.Name}
+		err := q.QueryRowContext(ctx, `SELECT
+				COUNT(*) FILTER (WHERE copied),
+				COUNT(*) FILTER (WHERE NOT copied AND device_id IS NULL),
+				COUNT(*) FILTER (WHERE NOT copied AND device_id IS NOT NULL)
+			FROM (SELECT r.device_id, EXISTS (SELECT 1 FROM raw_events d WHERE d.duplicate_of = r.id) AS copied
+				FROM raw_events r
+				WHERE r.source = ? AND r.received_at >= ? AND r.duplicate_of IS NULL
+				  AND r.parse_status IN ('parsed', 'failed', 'pending'))`, s.Source, FormatTime(since)).
+			Scan(&c.Both, &c.TokenOnly, &c.AppOnly)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }

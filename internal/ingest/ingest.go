@@ -4,6 +4,7 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"tuxa.ge/finance/internal/device"
 	"tuxa.ge/finance/internal/mask"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
@@ -53,11 +55,12 @@ type Result struct {
 }
 
 // Handler serves POST /ingest and POST /ingest/batch. Anything without the
-// right token (or not a POST) gets a plain 404, so the endpoint can't be
-// discovered by probing.
+// right token or a paired phone's signature (or not a POST) gets a plain
+// 404, so the endpoint can't be discovered by probing.
 type Handler struct {
 	DB       *store.DB
-	Token    string // shared secret in the X-Token header
+	Token    string // shared secret in the X-Token header (MacroDroid); "" = off
+	Devices  *device.Registry
 	ClientIP func(*http.Request) string
 	Now      func() time.Time
 	// Notify is called after new events were stored (wakes the processor).
@@ -67,21 +70,49 @@ type Handler struct {
 	rates map[string][]time.Time
 }
 
+func (h *Handler) tokenOn() bool { return len(h.Token) >= 24 }
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || h.Token == "" || len(h.Token) < 24 {
+	if r.Method != http.MethodPost {
 		http.NotFound(w, r)
 		return
 	}
-	// Spaces sneak in when the token is pasted into MacroDroid.
-	got := strings.TrimSpace(r.Header.Get("X-Token"))
-	if subtle.ConstantTimeCompare([]byte(got), []byte(h.Token)) != 1 {
-		if got != "" {
-			// A mistyped token in MacroDroid would otherwise fail silently.
-			// Never log the value: a near miss would reveal most of the real one.
-			log.Printf("ingest: rejected a POST with a wrong X-Token (%d characters, expected %d)", len(got), len(h.Token))
+	var deviceID int64
+	if h.Devices != nil && device.Signed(r) {
+		// The signature covers the body, so it's read before anything else.
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBatch))
+		if err != nil {
+			http.NotFound(w, r)
+			return
 		}
-		http.NotFound(w, r)
-		return
+		d, err := h.Devices.Verify(r.Context(), r, body)
+		switch {
+		case errors.Is(err, device.ErrRevoked):
+			device.WriteRevoked(w)
+			return
+		case err != nil:
+			log.Printf("ingest: rejected a signed POST: %v", err)
+			http.NotFound(w, r)
+			return
+		}
+		deviceID = d.ID
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	} else {
+		if !h.tokenOn() {
+			http.NotFound(w, r)
+			return
+		}
+		// Spaces sneak in when the token is pasted into MacroDroid.
+		got := strings.TrimSpace(r.Header.Get("X-Token"))
+		if subtle.ConstantTimeCompare([]byte(got), []byte(h.Token)) != 1 {
+			if got != "" {
+				// A mistyped token in MacroDroid would otherwise fail silently.
+				// Never log the value: a near miss would reveal most of the real one.
+				log.Printf("ingest: rejected a POST with a wrong X-Token (%d characters, expected %d)", len(got), len(h.Token))
+			}
+			http.NotFound(w, r)
+			return
+		}
 	}
 	ip := r.RemoteAddr
 	if h.ClientIP != nil {
@@ -133,7 +164,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	results := make([]Result, len(payloads))
 	stored := false
 	for i, p := range payloads {
-		res, err := h.Store(r.Context(), p)
+		res, err := h.store(r.Context(), p, deviceID)
 		if err != nil {
 			log.Printf("ingest: %v", err)
 			res = Result{ClientEventID: p.ClientEventID, Status: "error", Error: "internal error"}
@@ -375,6 +406,18 @@ func messageBody(p Payload) string {
 // Store writes one message to raw_events (masked) and reports what happened.
 // Messages from unknown senders and one-time codes are recorded without text.
 func (h *Handler) Store(ctx context.Context, p Payload) (Result, error) {
+	return h.store(ctx, p, 0)
+}
+
+// copyWindow is how far apart two capturers' copies of one message can be.
+const copyWindow = 5 * time.Minute
+
+// store records a message from a phone (deviceID) or the shared token (0).
+func (h *Handler) store(ctx context.Context, p Payload, deviceID int64) (Result, error) {
+	if strings.EqualFold(strings.TrimSpace(p.Type), "test") {
+		// The app's test capture: it proves the phone gets through, nothing is stored.
+		return Result{ClientEventID: p.ClientEventID, Status: "test"}, nil
+	}
 	now := h.now()
 	at := ParseReceivedAt(p.ReceivedAt, now)
 	source := DetectSource(p)
@@ -397,9 +440,27 @@ func (h *Handler) Store(ctx context.Context, p Payload) (Result, error) {
 		cid = "auto:" + hex.EncodeToString(sum[:12])
 	}
 	res := Result{ClientEventID: cid}
+	var exists int
+	if err := h.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM raw_events WHERE client_event_id = ?`, cid).Scan(&exists); err != nil {
+		return res, err
+	}
+	if exists > 0 {
+		res.Status = "duplicate" // a retry of something already received
+		return res, nil
+	}
+	var copyOf int64
+	if status == "pending" {
+		var err error
+		if copyOf, err = h.findCopy(ctx, source, body, at, deviceID); err != nil {
+			return res, err
+		}
+		if copyOf != 0 {
+			status, errText = "ignored", "a copy: another capturer sent it first"
+		}
+	}
 	r, err := h.DB.ExecContext(ctx, `INSERT INTO raw_events (client_event_id, received_at, source, sender_or_package, body,
-		parse_status, error) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_event_id) DO NOTHING`,
-		cid, store.FormatTime(at), source, mask.Text(sender), body, status, errText)
+		parse_status, error, device_id, duplicate_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (client_event_id) DO NOTHING`,
+		cid, store.FormatTime(at), source, mask.Text(sender), body, status, errText, nullID(deviceID), nullID(copyOf))
 	if err != nil {
 		return res, err
 	}
@@ -408,11 +469,75 @@ func (h *Handler) Store(ctx context.Context, p Payload) (Result, error) {
 		return res, nil
 	}
 	res.ID, _ = r.LastInsertId()
-	res.Status = "stored"
-	if status == "ignored" {
+	switch {
+	case copyOf != 0:
+		res.Status = "copy"
+	case status == "ignored":
 		res.Status = "ignored"
+	default:
+		res.Status = "stored"
 	}
 	return res, nil
+}
+
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+// findCopy looks for the same message from another capturer (MacroDroid and
+// the app running side by side), so it isn't booked twice. Each message is
+// matched to at most one copy per capturer: two identical payments a minute
+// apart stay two payments.
+func (h *Handler) findCopy(ctx context.Context, source, body string, at time.Time, deviceID int64) (int64, error) {
+	rows, err := h.DB.QueryContext(ctx, `SELECT r.id, r.body FROM raw_events r
+		WHERE r.source = ? AND r.received_at BETWEEN ? AND ?
+		  AND r.duplicate_of IS NULL AND COALESCE(r.device_id, 0) != ?
+		  AND NOT EXISTS (SELECT 1 FROM raw_events d WHERE d.duplicate_of = r.id AND COALESCE(d.device_id, 0) = ?)
+		ORDER BY ABS(julianday(r.received_at) - julianday(?)), r.id`,
+		source, store.FormatTime(at.Add(-copyWindow)), store.FormatTime(at.Add(copyWindow)), deviceID, deviceID, store.FormatTime(at))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	notification := source == "bog_push" || source == "gwallet"
+	for rows.Next() {
+		var id int64
+		var other string
+		if err := rows.Scan(&id, &other); err != nil {
+			return 0, err
+		}
+		if sameMessage(body, other, notification) {
+			return id, nil
+		}
+	}
+	return 0, rows.Err()
+}
+
+// sameMessage compares two capturers' texts of a message. Line breaks and
+// spacing may differ, and one may hold a notification's shortened text
+// ("…") where the other has the expanded one.
+func sameMessage(a, b string, notification bool) bool {
+	a, b = squash(a), squash(b)
+	if a == b {
+		return a != ""
+	}
+	if !notification {
+		return false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(a) >= 20 && strings.HasPrefix(b, a)
+}
+
+func squash(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.TrimSuffix(s, "…")
+	s = strings.TrimSuffix(s, "...")
+	return strings.TrimSpace(s)
 }
 
 func firstNonEmpty(vals ...string) string {

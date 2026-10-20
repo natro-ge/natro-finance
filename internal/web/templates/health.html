@@ -9,7 +9,7 @@
 
 <section class="tiles">
   <div class="tile"><div class="tile-label">Phone capture</div><div class="tile-value"><span class="status {{if .IngestOn}}on{{else}}off{{end}}"></span>{{if .IngestOn}}On{{else}}Off{{end}}</div>
-    <div class="tile-delta muted">{{if .IngestOn}}/ingest accepts messages{{else}}set FINANCE_INGEST_TOKEN{{end}}</div></div>
+    <div class="tile-delta muted">{{if .IngestOn}}{{if .TokenOn}}MacroDroid and paired phones{{else}}paired phones only{{end}}{{else}}set FINANCE_INGEST_TOKEN or pair a phone{{end}}</div></div>
   <div class="tile"><div class="tile-label">Telegram bot</div><div class="tile-value"><span class="status {{if .BotOn}}on{{else}}off{{end}}"></span>{{if .BotOn}}On{{else}}Off{{end}}</div>
     <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}sends every payment{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last TBC import</div><div class="tile-value small-value">{{with index .LastImports "TBC"}}{{dateLong .}}{{else}}never{{end}}</div></div>
@@ -40,6 +40,28 @@
   </div>
   <p class="muted small">“Ignored” are one-time codes, notices and messages from senders that aren't your banks: their text is never stored.</p>
 </section>
+
+{{if .Compare}}
+<section class="card">
+  <div class="card-head"><h2>Phone app and MacroDroid</h2><small class="muted">bank messages since {{dateLong .CompareSince}}</small></div>
+  <div class="table-wrap">
+  <table class="simple">
+    <thead><tr><th>Source</th><th class="num">Both</th><th class="num">App only</th><th class="num">MacroDroid only</th></tr></thead>
+    <tbody>
+    {{range .Compare}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td class="num">{{.Both}}</td>
+        <td class="num">{{.AppOnly}}</td>
+        <td class="num">{{if .TokenOnly}}<strong class="worse">{{.TokenOnly}}</strong>{{else}}0{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">Counts messages that are payments. A message both sent is booked once. “MacroDroid only” is what the app missed: once that stays at 0 for two weeks, the app can replace MacroDroid{{if .TokenOn}} (then remove FINANCE_INGEST_TOKEN from the server's env file){{end}}.</p>
+</section>
+{{end}}
 
 {{if .Failed}}
 <section class="card">

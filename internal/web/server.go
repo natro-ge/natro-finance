@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"tuxa.ge/finance/internal/auth"
+	"tuxa.ge/finance/internal/device"
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/parse"
@@ -46,8 +47,15 @@ type Server struct {
 	Auth            *auth.Manager
 	NoAuth          bool
 	TrustCloudflare bool
-	// Ingest, when set, serves the phone-capture endpoints.
-	Ingest http.Handler
+	// Ingest, when set, serves the phone-capture endpoints. IngestTokenOn says
+	// whether MacroDroid's shared token is accepted there.
+	Ingest        http.Handler
+	IngestTokenOn bool
+	// Devices pairs and checks the own Android app.
+	Devices *device.Registry
+	// PublicURL is the dashboard's address as phones reach it ("" = the
+	// address a page was opened on).
+	PublicURL string
 	// BotOn is shown on the Health page; OnRetry wakes the message processor.
 	BotOn   bool
 	OnRetry func()
@@ -67,7 +75,7 @@ type pendingImport struct {
 
 // New parses templates and returns a ready server.
 func New(db *store.DB, fxc *fx.Client) (*Server, error) {
-	s := &Server{DB: db, FX: fxc, Now: time.Now, Auth: auth.New(db), previews: map[string]*pendingImport{}}
+	s := &Server{DB: db, FX: fxc, Now: time.Now, Auth: auth.New(db), Devices: device.New(db), previews: map[string]*pendingImport{}}
 	if err := s.parseTemplates(); err != nil {
 		return nil, err
 	}
@@ -271,6 +279,7 @@ type page struct {
 	Flash      string
 	Bare       bool // login/setup: no navigation
 	ShowLogout bool
+	InApp      bool // opened in the Android app's WebView: link to the app's own settings
 	D          any
 }
 
@@ -284,6 +293,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p p
 		p.Flash = r.URL.Query().Get("flash")
 	}
 	p.ShowLogout = !p.Bare && !s.NoAuth
+	p.InApp = strings.Contains(r.UserAgent(), AppUserAgent)
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.fail(w, err)
@@ -324,6 +334,11 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root.HandleFunc("POST /login", s.loginPost)
 	root.HandleFunc("GET /setup", s.setupPage)
 	root.HandleFunc("POST /setup", s.setupPost)
+	root.HandleFunc("POST /api/app/pair", s.appPair)
+	root.HandleFunc("POST /api/app/challenge", s.appSigned(s.appChallenge))
+	root.HandleFunc("POST /api/app/login", s.appSigned(s.appLogin))
+	root.HandleFunc("POST /api/app/summary", s.appSigned(s.appSummary))
+	root.HandleFunc("POST /api/app/cash", s.appSigned(s.appCash))
 	if s.Ingest != nil {
 		root.Handle("/ingest", s.Ingest)
 		root.Handle("/ingest/", s.Ingest)
@@ -339,6 +354,9 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("POST /health/retry", s.healthRetry)
 	mux.HandleFunc("GET /api/summary", s.apiSummary)
+	mux.HandleFunc("GET /devices", s.devicesPage)
+	mux.HandleFunc("POST /devices/pair", s.devicePair)
+	mux.HandleFunc("POST /devices/{id}/revoke", s.deviceRevoke)
 	mux.HandleFunc("GET /transactions", s.transactions)
 	mux.HandleFunc("GET /transactions/{id}/row", s.txRow)
 	mux.HandleFunc("GET /transactions/{id}/edit", s.txEdit)
