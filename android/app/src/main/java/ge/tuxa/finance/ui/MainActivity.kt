@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
@@ -16,6 +17,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,8 +29,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,8 +41,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import ge.tuxa.finance.BuildConfig
 import ge.tuxa.finance.R
 import ge.tuxa.finance.data.Prefs
@@ -54,6 +59,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
+import kotlin.math.roundToInt
 
 /** Where the main screen is: pairing, the checklist after it, or the dashboard. */
 enum class Screen { Setup, Checklist, Dashboard }
@@ -85,7 +91,8 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Always dark, so the system bar icons are always light.
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), promptCallback)
@@ -170,7 +177,7 @@ class MainActivity : FragmentActivity() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { webView().also { (it.parent as? ViewGroup)?.removeView(it) } },
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime)),
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime),
             )
             if (lock != Lock.Open) {
                 LockScreen(
@@ -279,6 +286,18 @@ class MainActivity : FragmentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun webView(): WebView = web ?: WebView(this).also { w ->
         w.setBackgroundColor(android.graphics.Color.BLACK)
+        // Native, not web: no stretch at the ends, no WebView scrollbar over the
+        // dashboard's own bars, and pages kept rendered for smooth scrolling.
+        w.overScrollMode = View.OVER_SCROLL_NEVER
+        w.isVerticalScrollBarEnabled = false
+        w.isHorizontalScrollBarEnabled = false
+        w.settings.offscreenPreRaster = true
+        ViewCompat.setOnApplyWindowInsetsListener(w) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val density = v.resources.displayMetrics.density
+            pageInsets((bars.top / density).roundToInt(), (bars.bottom / density).roundToInt())
+            ViewCompat.onApplyWindowInsets(v, insets)
+        }
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.allowFileAccess = false
@@ -287,6 +306,11 @@ class MainActivity : FragmentActivity() {
         w.settings.userAgentString = w.settings.userAgentString + " " + Api.userAgent.substringBefore(" (")
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = route(request.url)
+
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                // Without document-start scripts, the bar heights come right after the page.
+                if (insetScript == null && insetJs.isNotEmpty()) view.evaluateJavascript(insetJs, null)
+            }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 if (BuildConfig.DEBUG) Log.d("Finance", "page $url, cookie: ${CookieManager.getInstance().getCookie(prefs.server) != null}")
@@ -308,6 +332,30 @@ class MainActivity : FragmentActivity() {
             }
         }
         web = w
+    }
+
+    private var insetJs = ""
+    private var insetScript: ScriptHandler? = null
+
+    /**
+     * Tells the dashboard how tall the status bar and the gesture bar are
+     * (CSS --safe-top and --safe-bottom, in CSS pixels), before each page draws.
+     * Then its app bar and tab bar sit right whatever the WebView reports itself.
+     */
+    private fun pageInsets(top: Int, bottom: Int) {
+        val js = "(function(){var e=document.documentElement;e.classList.add('in-app');" +
+            "e.style.setProperty('--safe-top','max(env(safe-area-inset-top,0px),${top}px)');" +
+            "e.style.setProperty('--safe-bottom','max(env(safe-area-inset-bottom,0px),${bottom}px)');})();"
+        if (js == insetJs) return
+        insetJs = js
+        val w = web ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val server = Uri.parse(prefs.server)
+            val origin = server.scheme + "://" + server.host + (if (server.port != -1) ":" + server.port else "")
+            insetScript?.remove()
+            insetScript = WebViewCompat.addDocumentStartJavaScript(w, js, setOf(origin))
+        }
+        w.evaluateJavascript(js, null)
     }
 
     /** Pages of the server stay in the app; the app's own links open its screens; the rest go to the browser. */

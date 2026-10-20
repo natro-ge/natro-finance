@@ -39,12 +39,20 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: Compose is much smoother optimized, and the APK smaller.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // `./gradlew assembleDebug -PminifyDebug` checks the R8 build against a local server.
+            if (project.hasProperty("minifyDebug")) {
+                isMinifyEnabled = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            }
         }
     }
 
@@ -74,6 +82,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
+    implementation("androidx.webkit:webkit:1.17.1")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
