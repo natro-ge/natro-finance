@@ -200,6 +200,9 @@ class MainActivity : FragmentActivity() {
             } catch (e: ApiException) {
                 lock = Lock.Failed(e.message.orEmpty(), repair = e.kind == ApiException.Kind.REVOKED)
                 return@launch
+            } catch (e: Exception) {
+                lock = Lock.Failed("Unexpected answer from the server: ${e.message}")
+                return@launch
             }
             val signature = try {
                 Keys.loginSignature()
@@ -239,6 +242,8 @@ class MainActivity : FragmentActivity() {
                     openSession(ticket)
                 } catch (e: ApiException) {
                     lock = Lock.Failed(e.message.orEmpty(), repair = e.kind == ApiException.Kind.REVOKED)
+                } catch (e: Exception) {
+                    lock = Lock.Failed("Unexpected answer from the server: ${e.message}")
                 }
             }
         }
