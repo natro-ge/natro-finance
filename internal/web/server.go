@@ -66,6 +66,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	previews map[string]*pendingImport
+	tickets  map[string]ticket // app logins waiting for the WebView (devices.go)
 }
 
 type pendingImport struct {
@@ -337,6 +338,7 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root.HandleFunc("POST /api/app/pair", s.appPair)
 	root.HandleFunc("POST /api/app/challenge", s.appSigned(s.appChallenge))
 	root.HandleFunc("POST /api/app/login", s.appSigned(s.appLogin))
+	root.HandleFunc("POST /api/app/session", s.appSession)
 	root.HandleFunc("POST /api/app/summary", s.appSigned(s.appSummary))
 	root.HandleFunc("POST /api/app/cash", s.appSigned(s.appCash))
 	if s.Ingest != nil {
