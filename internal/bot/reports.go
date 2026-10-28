@@ -143,18 +143,20 @@ func (c *Core) WeeklyReport(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// todo lists what waits for the owner: categories, gap answers, amounts.
+// todo lists what waits for the owner on the dashboard: categories to pick
+// or confirm, gap answers, amounts.
 func (c *Core) todo(ctx context.Context) (string, error) {
 	cov, err := store.GetCoverage(ctx, c.DB)
 	if err != nil {
 		return "", err
 	}
-	var gaps, amounts, pending int
+	var suggested, gaps, amounts, pending int
 	err = c.DB.QueryRowContext(ctx, `SELECT
+			COUNT(*) FILTER (WHERE category_origin = 'ai' AND status IN `+store.CountedStatusSQL+`),
 			COUNT(*) FILTER (WHERE status = 'missing' AND amount_minor != 0),
 			COUNT(*) FILTER (WHERE status = 'missing' AND amount_minor = 0),
 			COUNT(*) FILTER (WHERE status = 'pending')
-		FROM transactions WHERE is_internal_transfer = 0`).Scan(&gaps, &amounts, &pending)
+		FROM transactions WHERE is_internal_transfer = 0`).Scan(&suggested, &gaps, &amounts, &pending)
 	if err != nil {
 		return "", err
 	}
@@ -162,11 +164,14 @@ func (c *Core) todo(ctx context.Context) (string, error) {
 	if cov.Uncategorized > 0 {
 		parts = append(parts, "• "+textutil.Plural(cov.Uncategorized, "payment")+" without a category")
 	}
+	if suggested > 0 {
+		parts = append(parts, "• "+textutil.Plural(suggested, "suggested category")+" to confirm on the Rules page")
+	}
 	if gaps > 0 {
 		parts = append(parts, "• "+textutil.Plural(gaps, "balance gap")+" to explain")
 	}
 	if amounts > 0 {
-		parts = append(parts, "• "+textutil.Plural(amounts, "payment")+" without an amount")
+		parts = append(parts, "• "+textutil.Plural(amounts, "payment")+" without an amount: fill it in on the Transactions page")
 	}
 	if pending > 0 {
 		parts = append(parts, "• "+textutil.Plural(pending, "capture")+" waiting for a statement")

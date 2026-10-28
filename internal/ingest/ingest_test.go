@@ -188,37 +188,7 @@ func fakeParser(m parse.Message) (*parse.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	ev := &parse.Event{Amount: -amt, Currency: f[1], Merchant: f[2], CardLast4: f[4], Type: store.TypePurchase}
-	if len(f) == 7 && f[5] == "bal" { // "... bal 12.34"
-		bal, err := money.Parse(f[6])
-		if err != nil {
-			return nil, err
-		}
-		ev.Balance, ev.BalanceCcy = &bal, f[1]
-	}
-	return ev, nil
-}
-
-func TestProcessReportsGaps(t *testing.T) {
-	ctx := context.Background()
-	_, h, p := setup(t)
-	prev := parse.RegisterMessageParser("tbc_sms", fakeParser)
-	t.Cleanup(func() { parse.RegisterMessageParser("tbc_sms", prev) })
-	var told []int64
-	p.OnTransaction = func(ctx context.Context, id int64, isNew bool) {
-		if isNew {
-			told = append(told, id)
-		}
-	}
-	post(h, "/ingest", token, `{"type":"sms","sender":"TBC","body":"10.00 GEL SPAR card 1234 bal 100.00","received_at":"2026-10-13 12:00:00"}`)
-	post(h, "/ingest", token, `{"type":"sms","sender":"TBC","body":"5.00 GEL WOLT card 1234 bal 80.00","received_at":"2026-10-13 15:00:00"}`)
-	if _, err := p.ProcessPending(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// Both payments, then the 15.00 nobody texted about.
-	if len(told) != 3 {
-		t.Fatalf("notified %v", told)
-	}
+	return &parse.Event{Amount: -amt, Currency: f[1], Merchant: f[2], CardLast4: f[4], Type: store.TypePurchase}, nil
 }
 
 func TestProcessMergeAndConfirm(t *testing.T) {
@@ -235,12 +205,6 @@ func TestProcessMergeAndConfirm(t *testing.T) {
 		parse.RegisterMessageParser("bog_sms", prevBOG)
 		parse.RegisterMessageParser("gwallet", prevWallet)
 	})
-	var created []int64
-	p.OnTransaction = func(ctx context.Context, id int64, isNew bool) {
-		if isNew {
-			created = append(created, id)
-		}
-	}
 	var failures int
 	p.OnFailure = func(ctx context.Context, rawID int64, source string, err error) { failures++ }
 
@@ -256,10 +220,14 @@ func TestProcessMergeAndConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	created, err := store.QueryTransactions(ctx, db, `(sources & ?) != 0`, store.SourceGWallet|store.SourceTBCSMS|store.SourceBOGSMS)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if n != 4 || len(created) != 1 || failures != 2 {
 		t.Fatalf("handled %d, created %v, failures %d", n, created, failures)
 	}
-	tx, _ := store.GetTransaction(ctx, db, created[0])
+	tx := created[0]
 	if tx.Status != store.StatusPending || tx.AmountMinor != -2390 || tx.Sources != store.SourceGWallet|store.SourceTBCSMS {
 		t.Errorf("merged wallet + SMS = %+v", tx)
 	}

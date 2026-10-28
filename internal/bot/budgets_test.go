@@ -9,7 +9,7 @@ import (
 	"tuxa.ge/finance/internal/store"
 )
 
-func TestBudgetsAndAlerts(t *testing.T) {
+func TestBudgets(t *testing.T) {
 	ctx := context.Background()
 	c, db := setup(t, time.Date(2026, 9, 30, 12, 0, 0, 0, store.Tbilisi))
 	if text, _ := c.Budget(ctx); !strings.Contains(text, "No budgets yet") {
@@ -17,25 +17,8 @@ func TestBudgetsAndAlerts(t *testing.T) {
 	}
 	groceries, _ := store.CategoryIDByName(ctx, db, "Groceries")
 	taxi, _ := store.CategoryIDByName(ctx, db, "Taxi")
-	store.SetBudget(ctx, db, groceries, 4000) // 34.50 spent: 86%
+	store.SetBudget(ctx, db, groceries, 3500) // 34.50 spent: 98%
 	store.SetBudget(ctx, db, taxi, 1000)      // 12.00 spent: 120%
-
-	alerts, err := c.BudgetAlerts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(alerts) != 2 || !strings.Contains(alerts[0], "Taxi</b> is over budget") || !strings.Contains(alerts[0], "120%") ||
-		!strings.Contains(alerts[1], "Groceries</b>: 86%") {
-		t.Fatalf("alerts = %q", alerts)
-	}
-	if again, _ := c.BudgetAlerts(ctx); len(again) != 0 {
-		t.Errorf("repeated: %q", again)
-	}
-	// A new limit re-arms the alerts: 34.50 of 35 crosses 80% again.
-	store.SetBudget(ctx, db, groceries, 3500)
-	if again, _ := c.BudgetAlerts(ctx); len(again) != 1 || !strings.Contains(again[0], "98%") {
-		t.Errorf("after a limit change: %q", again)
-	}
 
 	text, err := c.Budget(ctx)
 	if err != nil {
@@ -50,15 +33,21 @@ func TestBudgetsAndAlerts(t *testing.T) {
 		t.Errorf("not fullest first:\n%s", text)
 	}
 
-	// The scheduler sends them too.
-	store.SetBudget(ctx, db, groceries, 3000)
+	// Crossing a budget sends nothing of its own: the weekly report has it.
 	var sent []string
 	s := &Scheduler{Core: c, Send: func(ctx context.Context, text string) { sent = append(sent, text) }}
 	if err := s.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 1 || !strings.Contains(sent[0], "Groceries</b> is over budget") {
+	if len(sent) != 0 {
 		t.Errorf("scheduler sent %q", sent)
+	}
+	week, err := c.WeeklyReport(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(week, "Taxi 120%, over budget") || !strings.Contains(week, "Groceries 98%") {
+		t.Errorf("weekly budgets:\n%s", week)
 	}
 }
 

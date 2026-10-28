@@ -27,8 +27,6 @@ type suggester interface {
 type Worker struct {
 	DB *store.DB
 	S  suggester
-	// OnSuggested is told which transactions just got an AI category.
-	OnSuggested func(ctx context.Context, txIDs []int64)
 }
 
 func NewWorker(db *store.DB, s suggester) *Worker {
@@ -141,7 +139,6 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err // merchants stay unchecked and are retried next run
 	}
-	var updated []int64
 	for _, r := range results {
 		c, ok := byName[textutil.Fold(strings.TrimSpace(r.Merchant))]
 		catID := catByName[r.Category]
@@ -159,14 +156,10 @@ func (w *Worker) RunOnce(ctx context.Context) (int, error) {
 			if _, err := w.DB.ExecContext(ctx, `UPDATE transactions SET category_id = ?, category_origin = 'ai' WHERE id = ?`, catID, t.ID); err != nil {
 				return 0, err
 			}
-			updated = append(updated, t.ID)
 		}
 	}
 	if err := checked(cands); err != nil {
 		return 0, err
-	}
-	if len(updated) > 0 && w.OnSuggested != nil {
-		w.OnSuggested(ctx, updated)
 	}
 	return len(cands), nil
 }

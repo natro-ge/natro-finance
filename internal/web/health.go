@@ -15,7 +15,7 @@ type healthData struct {
 	BotOn       bool
 	Sources     []store.SourceHealth
 	Failed      []store.FailedEvent
-	Missing     []store.TxView // Wallet taps / gaps waiting for an amount
+	Missing     []store.TxView // Wallet taps waiting for an amount, old balance gaps
 	OldPending  []store.TxView // real-time captures no statement has confirmed yet
 	LastImports map[string]string
 	BackupOn    bool   // the nightly backup has run at least once
@@ -25,6 +25,17 @@ type healthData struct {
 	// MacroDroid run side by side (only once a phone is paired).
 	Compare      []store.CaptureCompare
 	CompareSince string
+}
+
+// MissingGaps reports whether balance-check placeholders, booked before
+// that check was turned off, are still waiting.
+func (d healthData) MissingGaps() bool {
+	for _, t := range d.Missing {
+		if t.AmountMinor != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {

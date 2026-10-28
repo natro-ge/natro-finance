@@ -282,18 +282,19 @@ type txRowData struct {
 	T          store.TxView
 	Categories []store.Category
 	// The editor only:
-	Shares     []store.Share // who owes part of it
-	People     []string      // names used before, for the share form
-	HalfLeft   string        // half of what isn't shared yet: the share form's hint
-	Splits     []store.Split // parts booked to other categories
-	AllTags    []store.Tag   // for the tag field's suggestions
-	ShareError string
-	SplitError string
-	TagError   string
+	Shares      []store.Share // who owes part of it
+	People      []string      // names used before, for the share form
+	HalfLeft    string        // half of what isn't shared yet: the share form's hint
+	Splits      []store.Split // parts booked to other categories
+	AllTags     []store.Tag   // for the tag field's suggestions
+	ShareError  string
+	SplitError  string
+	TagError    string
+	AmountError string
 }
 
 // editErrors are messages for the editor's parts.
-type editErrors struct{ Share, Split, Tag string }
+type editErrors struct{ Share, Split, Tag, Amount string }
 
 func parseFilter(q url.Values) store.TxFilter {
 	f := store.TxFilter{
@@ -431,13 +432,14 @@ func (s *Server) renderEdit(w http.ResponseWriter, r *http.Request, id int64, er
 		s.fail(w, err)
 		return
 	}
-	d.ShareError, d.SplitError, d.TagError = errs.Share, errs.Split, errs.Tag
+	d.ShareError, d.SplitError, d.TagError, d.AmountError = errs.Share, errs.Split, errs.Tag, errs.Amount
 	d.HalfLeft = money.Decimal((-d.T.AmountMinor - d.T.SharedMinor) / 2)
 	s.renderPartial(w, "txedit", d)
 }
 
-// txSave handles the inline edit form: category, note, internal flag, and
-// "apply to all from this merchant" (which creates a user rule).
+// txSave handles the inline edit form: category, note, internal flag,
+// "apply to all from this merchant" (which creates a user rule), and the
+// amount of a payment seen without one.
 func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id, err := pathID(r)
@@ -457,6 +459,17 @@ func (s *Server) txSave(w http.ResponseWriter, r *http.Request) {
 	if err := store.CheckTags(tags); tagsShown && err != nil {
 		s.renderEdit(w, r, id, editErrors{Tag: upperFirst(err.Error()) + "."})
 		return
+	}
+	if v := strings.TrimSpace(r.FormValue("amount")); v != "" && t.Status == store.StatusMissing && t.AmountMinor == 0 {
+		amount, err := money.Parse(v)
+		if err != nil || amount <= 0 {
+			s.renderEdit(w, r, id, editErrors{Amount: "Type the amount paid, e.g. 3.50."})
+			return
+		}
+		if err := ledger.FillAmount(ctx, s.DB, id, amount); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	if internal != t.IsInternalTransfer {
 		if err := ledger.SetInternal(ctx, s.DB, id, internal); err != nil {

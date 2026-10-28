@@ -250,6 +250,44 @@ func TestEditCreatesRule(t *testing.T) {
 	}
 }
 
+func TestEditFillsAmount(t *testing.T) {
+	db, h := setup(t)
+	ctx := context.Background()
+	var acc int64
+	db.QueryRow(`SELECT id FROM accounts WHERE bank = 'BOG' AND currency = 'GEL'`).Scan(&acc)
+	tap := store.Transaction{AccountID: acc, OccurredAt: "2026-09-28T19:05:00", Currency: "GEL", Type: store.TypePurchase,
+		Status: store.StatusMissing, Sources: store.SourceGWallet, MerchantRaw: "WOLT"}
+	if err := store.InsertTransaction(ctx, db, &tap); err != nil {
+		t.Fatal(err)
+	}
+	id := store.Itoa(tap.ID)
+	if body := do(t, h, "GET", "/transactions/"+id+"/edit", nil, "").Body.String(); !strings.Contains(body, "Amount paid, GEL") || !strings.Contains(body, "amount?") {
+		t.Fatalf("editor lacks the amount field:\n%s", body)
+	}
+	save := func(amount string) string {
+		form := url.Values{"amount": {amount}, "note": {"dinner"}}
+		return do(t, h, "POST", "/transactions/"+id, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded").Body.String()
+	}
+	if body := save("abc"); !strings.Contains(body, "Type the amount paid") {
+		t.Errorf("bad amount accepted:\n%s", body)
+	}
+	if got, _ := store.GetTransaction(ctx, db, tap.ID); got.Note != "" || got.AmountMinor != 0 {
+		t.Errorf("saved despite the error: %+v", got)
+	}
+	if body := save("23.90"); !strings.Contains(body, "23.90") {
+		t.Errorf("row after saving:\n%s", body)
+	}
+	got, _ := store.GetTransaction(ctx, db, tap.ID)
+	if got.AmountMinor != -2390 || got.AmountGELMinor.Int64 != -2390 || got.Status != store.StatusPending ||
+		got.Sources != store.SourceGWallet|store.SourceManual || got.Note != "dinner" {
+		t.Errorf("filled = %+v", got)
+	}
+	// It has an amount now: the field is gone.
+	if body := do(t, h, "GET", "/transactions/"+id+"/edit", nil, "").Body.String(); strings.Contains(body, "Amount paid") {
+		t.Error("amount field on a payment that has one")
+	}
+}
+
 func TestImportUploadFlow(t *testing.T) {
 	db, h := setup(t)
 

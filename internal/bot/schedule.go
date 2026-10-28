@@ -9,11 +9,8 @@ import (
 	"tuxa.ge/finance/internal/store"
 )
 
-// silenceAfter is how long without an SMS from a bank counts as "capture
-// stopped working" (PLAN.md section 8).
-const silenceAfter = 72 * time.Hour
-
-// Scheduler sends the weekly and monthly reports and capture alerts.
+// Scheduler sends the weekly and monthly reports, and the few alerts that
+// need an answer (subscriptions, repayments) or mean something broke.
 type Scheduler struct {
 	Core *Core
 	Send func(ctx context.Context, text string)
@@ -115,16 +112,6 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		}
 	}
 
-	// Budgets that crossed 80% / 100% (statement imports and dashboard edits
-	// land here; captured payments also check right away).
-	alerts, err := s.Core.BudgetAlerts(ctx)
-	if err != nil {
-		return err
-	}
-	for _, a := range alerts {
-		s.Send(ctx, a)
-	}
-
 	// Once a day: look for new subscriptions and bills.
 	if now.Hour() >= 8 {
 		if ok, err := once(ctx, db, "recurring", now.Format("2006-01-02"), now); err != nil {
@@ -179,36 +166,14 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 			}
 		}
 	}
-
-	// Source silence: a bank that used to send SMS has gone quiet.
-	for _, src := range []struct{ source, name string }{{"tbc_sms", "TBC SMS"}, {"bog_sms", "BoG SMS"}} {
-		var last string
-		err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(received_at), '') FROM raw_events WHERE source = ?`, src.source).Scan(&last)
-		if err != nil {
-			return err
-		}
-		if last == "" {
-			continue // never captured: nothing to compare against
-		}
-		at, err := store.ParseTime(last)
-		if err != nil || now.Sub(at) < silenceAfter {
-			continue
-		}
-		if ok, err := once(ctx, db, "silence", src.source+"|"+now.Format("2006-01-02"), now); err != nil {
-			return err
-		} else if ok {
-			s.Send(ctx, fmt.Sprintf("<b>Capture check</b>\nNo %s for %d days. Is capture working? Check that MacroDroid is running and excluded from battery optimization.",
-				src.name, int(now.Sub(at).Hours()/24)))
-		}
-	}
 	return nil
 }
 
 // ParseFailure alerts about a message no parser understood, at most once
-// per source per hour ("TBC SMS format changed?").
+// per source per day ("BoG SMS format changed?").
 func (s *Scheduler) ParseFailure(ctx context.Context, rawID int64, source string, err error) {
 	now := s.Core.now()
-	ok, e := once(ctx, s.Core.DB, "parse_failure", source+"|"+now.Format("2006-01-02T15"), now)
+	ok, e := once(ctx, s.Core.DB, "parse_failure", source+"|"+now.Format("2006-01-02"), now)
 	if e != nil || !ok {
 		return
 	}

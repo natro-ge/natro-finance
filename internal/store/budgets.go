@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -14,7 +12,6 @@ type BudgetLine struct {
 	Name       string
 	Icon       string
 	Limit      int64 // GEL minor; 0 = no budget
-	AlertAt    []int // percentages, ascending
 	Spent      int64 // this month so far
 	LastMonth  int64
 	Average    int64 // average over up to 3 full months before this one
@@ -87,18 +84,16 @@ func Budgets(ctx context.Context, q Querier, now time.Time) (BudgetMonth, error)
 		return m, err
 	}
 	limits := map[int64]BudgetLine{}
-	rows, err := q.QueryContext(ctx, `SELECT category_id, monthly_limit_gel_minor, alert_at FROM budgets`)
+	rows, err := q.QueryContext(ctx, `SELECT category_id, monthly_limit_gel_minor FROM budgets`)
 	if err != nil {
 		return m, err
 	}
 	for rows.Next() {
 		var l BudgetLine
-		var alertAt string
-		if err := rows.Scan(&l.CategoryID, &l.Limit, &alertAt); err != nil {
+		if err := rows.Scan(&l.CategoryID, &l.Limit); err != nil {
 			rows.Close()
 			return m, err
 		}
-		l.AlertAt = parsePercents(alertAt)
 		limits[l.CategoryID] = l
 	}
 	rows.Close()
@@ -139,9 +134,6 @@ func Budgets(ctx context.Context, q Querier, now time.Time) (BudgetMonth, error)
 		}
 		l := limits[c.ID]
 		l.CategoryID, l.Name, l.Icon = c.ID, c.Name, c.Icon
-		if l.AlertAt == nil {
-			l.AlertAt = []int{80, 100}
-		}
 		l.Spent, l.LastMonth = spent[c.ID], last[c.ID]
 		if m.Months > 0 {
 			l.Average = avg[c.ID] / int64(m.Months)
@@ -161,21 +153,6 @@ func categorySpend(ctx context.Context, q Querier, from, to time.Time) (map[int6
 		out[t.CategoryID] = t.Amount
 	}
 	return out, nil
-}
-
-func parsePercents(s string) []int {
-	var out []int
-	for _, p := range strings.Split(s, ",") {
-		if v, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && v > 0 {
-			out = append(out, v)
-		}
-	}
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j] < out[j-1]; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
-	}
-	return out
 }
 
 // SetBudget sets a category's monthly limit; 0 removes the budget.

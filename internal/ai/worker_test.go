@@ -58,8 +58,6 @@ func TestWorker(t *testing.T) {
 		return out
 	}}
 	w := NewWorker(db, f)
-	var notified []int64
-	w.OnSuggested = func(ctx context.Context, ids []int64) { notified = append(notified, ids...) }
 
 	if _, err := w.RunOnce(ctx); err != nil {
 		t.Fatal(err)
@@ -76,8 +74,8 @@ func TestWorker(t *testing.T) {
 	var origin string
 	db.QueryRow(`SELECT c.name, t.category_origin FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
 		WHERE t.merchant_raw LIKE 'DEDA%'`).Scan(&cat, &origin)
-	if cat.String != "Education" || origin != "ai" || len(notified) != 1 {
-		t.Errorf("suggestion applied = %q %q, notified %v", cat.String, origin, notified)
+	if cat.String != "Education" || origin != "ai" {
+		t.Errorf("suggestion applied = %q %q", cat.String, origin)
 	}
 
 	// Each merchant is asked about once.

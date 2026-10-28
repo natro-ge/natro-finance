@@ -96,7 +96,7 @@
   </td>
   <td class="acct hide-sm"><small>{{.AccountLabel}}</small><small class="muted">{{typeLabel .Type}}{{with .CardLast4}} · card •{{.}}{{end}}{{if ne .Status "confirmed"}} · {{.Status}}{{end}}</small></td>
   <td class="cat hide-sm">{{template "catbadge" $.T}}{{template "splitnote" .}}{{if .IsInternalTransfer}}<small class="muted">internal{{if .TransferPairID.Valid}} · paired{{end}}</small>{{end}}</td>
-  <td class="num">{{template "amount" .}}<small class="muted when">{{with clock .OccurredAt}}{{.}}{{else}}{{date .OccurredAt}}{{end}}</small></td>
+  <td class="num">{{if and (eq .Status "missing") (not .AmountMinor)}}<span class="amt muted">amount?</span>{{else}}{{template "amount" .}}{{end}}<small class="muted when">{{with clock .OccurredAt}}{{.}}{{else}}{{date .OccurredAt}}{{end}}</small></td>
   <td class="act hide-sm"><button class="icon-btn" type="button" hx-get="/transactions/{{.ID}}/edit" hx-target="#tx-{{.ID}}" hx-swap="outerHTML" aria-label="Edit" title="Edit">{{icon "pencil"}}</button></td>
 </tr>{{end}}{{end}}
 
@@ -112,9 +112,15 @@
           <small class="muted">{{dateLong .OccurredAt}} {{clock .OccurredAt}} · {{.AccountLabel}}{{with .CardLast4}} · card •{{.}}{{end}} · {{sources .Sources}}</small>
           {{if .MerchantID.Valid}}<a class="small" href="/merchants/{{nullInt .MerchantID}}">Everything at {{.MerchantName}}{{icon "chevron-right"}}</a>{{end}}
         </div>
-        <span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>
+        {{if and (eq .Status "missing") (not .AmountMinor)}}<span class="amt muted">amount?</span>{{else}}<span class="amt {{amountClass .AmountMinor}}">{{money .AmountMinor .Currency}}</span>{{end}}
       </div>
       {{with .Description}}<p class="muted desc-full">{{.}}</p>{{end}}
+      {{if and (eq .Status "missing") (not .AmountMinor)}}
+      <div class="amount-field">
+        <label>Amount paid, {{.Currency}} <input type="text" name="amount" inputmode="decimal" size="9" placeholder="e.g. 3.50" autofocus></label>
+        {{with $.AmountError}}<p class="notice">{{icon "alert"}}<span>{{.}}</span></p>{{else}}<small class="muted">The bank sent no amount for this payment. The statement import confirms it later.</small>{{end}}
+      </div>
+      {{end}}
       <div class="edit-grid">
         <label>Category
           <select name="category">

@@ -33,12 +33,7 @@ type Bot struct {
 
 	api     *tg.Bot
 	mu      sync.Mutex
-	replies map[int]pendingReply // bot message id → what a reply to it means
-}
-
-type pendingReply struct {
-	kind string // "note", "amount" or "cash"
-	txID int64
+	replies map[int]string // bot message id → what a reply to it means ("cash")
 }
 
 // New creates the bot; Start runs it.
@@ -46,7 +41,7 @@ func New(token string, userID int64, core *Core) (*Bot, error) {
 	if userID == 0 {
 		return nil, fmt.Errorf("TELEGRAM_USER_ID is required: the bot only talks to you")
 	}
-	b := &Bot{Core: core, UserID: userID, replies: map[int]pendingReply{}}
+	b := &Bot{Core: core, UserID: userID, replies: map[int]string{}}
 	api, err := tg.New(token,
 		tg.WithSkipGetMe(), // don't fail startup when Telegram is briefly unreachable
 		tg.WithDefaultHandler(b.handle),
@@ -151,38 +146,10 @@ func (b *Bot) Ask(ctx context.Context, r Reply, kind string) {
 		log.Printf("telegram: send: %v", err)
 		return
 	}
-	b.expectReply(id, kind, 0)
+	b.expectReply(id, kind)
 }
 
-// NotifyTransaction is the ingest processor's hook: a message for every new
-// captured payment.
-func (b *Bot) NotifyTransaction(ctx context.Context, txID int64, created bool) {
-	if !created {
-		return
-	}
-	r, err := b.Core.TxMessage(ctx, txID)
-	if err != nil {
-		log.Printf("telegram: tx %d: %v", txID, err)
-		return
-	}
-	id, err := b.Send(ctx, r)
-	if err != nil {
-		log.Printf("telegram: send: %v", err)
-		return
-	}
-	if r.ForceText {
-		b.expectReply(id, "amount", txID)
-	}
-	alerts, err := b.Core.BudgetAlerts(ctx)
-	if err != nil {
-		log.Printf("telegram: budgets: %v", err)
-	}
-	for _, a := range alerts {
-		b.SendText(ctx, a)
-	}
-}
-
-func (b *Bot) expectReply(msgID int, kind string, txID int64) {
+func (b *Bot) expectReply(msgID int, kind string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.replies) > 200 { // forget the oldest prompts
@@ -191,15 +158,15 @@ func (b *Bot) expectReply(msgID int, kind string, txID int64) {
 			break
 		}
 	}
-	b.replies[msgID] = pendingReply{kind, txID}
+	b.replies[msgID] = kind
 }
 
-func (b *Bot) takeReply(msgID int) (pendingReply, bool) {
+func (b *Bot) takeReply(msgID int) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	p, ok := b.replies[msgID]
+	kind, ok := b.replies[msgID]
 	delete(b.replies, msgID)
-	return p, ok
+	return kind, ok
 }
 
 func (b *Bot) handle(ctx context.Context, api *tg.Bot, u *models.Update) {
@@ -228,25 +195,12 @@ func (b *Bot) callback(ctx context.Context, q *models.CallbackQuery) {
 	var r Reply
 	var err error
 	switch parts[0] {
-	case "c":
-		r, err = b.Core.CategoryPicker(ctx, txID)
-	case "b":
-		r, err = b.Core.TxMessage(ctx, txID)
-	case "s":
-		if len(parts) != 3 {
-			return
-		}
-		catID, _ := strconv.ParseInt(parts[2], 10, 64)
-		r, answer, err = b.Core.SetCategory(ctx, txID, catID)
 	case "rc", "rd": // subscription candidate: confirm / dismiss
 		status := store.RecurringConfirmed
 		if parts[0] == "rd" {
 			status = store.RecurringDismissed
 		}
 		r, answer, err = b.Core.SetSubStatus(ctx, txID, status)
-	case "i":
-		r, err = b.Core.Ignore(ctx, txID)
-		answer = "Left out of totals. /undo to revert."
 	case "py": // "Paid back?" yes: py:<transaction>:<share ids>
 		if len(parts) != 3 {
 			return
@@ -254,12 +208,6 @@ func (b *Bot) callback(ctx context.Context, q *models.CallbackQuery) {
 		r, err = b.Core.ConfirmRepayment(ctx, txID, parts[2])
 	case "pn":
 		r = Reply{Text: "<b>Not a repayment</b>\nLeft as it was. Its shares stay open on the dashboard's Owed page."}
-	case "n":
-		id, err := b.Send(ctx, Reply{Text: "Reply to this message with the note.", ForceText: true})
-		if err == nil {
-			b.expectReply(id, "note", txID)
-		}
-		return
 	default:
 		return
 	}
@@ -276,23 +224,14 @@ func (b *Bot) message(ctx context.Context, m *models.Message) {
 		return
 	}
 	if m.ReplyToMessage != nil {
-		if p, ok := b.takeReply(m.ReplyToMessage.ID); ok {
-			var r Reply
-			var err error
-			switch p.kind {
-			case "note":
-				r, err = b.Core.SetNote(ctx, p.txID, m.Text)
-			case "cash":
-				r.Text, err = b.Core.Cash(ctx, m.Text)
-			default:
-				r, err = b.Core.SetAmount(ctx, p.txID, m.Text)
-			}
+		if kind, ok := b.takeReply(m.ReplyToMessage.ID); ok && kind == "cash" {
+			text, err := b.Core.Cash(ctx, m.Text)
 			if err != nil {
 				b.SendText(ctx, esc(err.Error()))
-				b.expectReply(m.ReplyToMessage.ID, p.kind, p.txID)
+				b.expectReply(m.ReplyToMessage.ID, kind)
 				return
 			}
-			b.Send(ctx, r)
+			b.SendText(ctx, text)
 			return
 		}
 	}

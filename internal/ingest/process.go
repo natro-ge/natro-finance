@@ -16,8 +16,6 @@ import (
 // failures are retried when the parser version changes.
 type Processor struct {
 	DB *store.DB
-	// OnTransaction is called for every event that created or updated a transaction.
-	OnTransaction func(ctx context.Context, txID int64, created bool)
 	// OnFailure is called when a message couldn't be parsed ("format changed?").
 	OnFailure func(ctx context.Context, rawID int64, source string, err error)
 
@@ -105,12 +103,6 @@ func (p *Processor) ProcessPending(ctx context.Context) (int, error) {
 				break
 			}
 			p.mark(ctx, e.id, "parsed", "", res.TxID)
-			if p.OnTransaction != nil {
-				p.OnTransaction(ctx, res.TxID, res.Created)
-				if res.GapTxID != 0 {
-					p.OnTransaction(ctx, res.GapTxID, true) // "what was this?"
-				}
-			}
 		}
 		handled++
 	}

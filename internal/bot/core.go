@@ -1,20 +1,18 @@
-// Package bot is the Telegram bot (PLAN.md section 8): a message for every
-// captured payment with category buttons, summaries and quick cash entry,
-// scheduled reports and capture alerts. It answers only the owner.
+// Package bot is the Telegram bot (PLAN.md section 8): summaries and quick
+// cash entry on command, weekly and monthly reports, and the few alerts that
+// need an answer or mean something broke. Captured payments themselves send
+// nothing. It answers only the owner.
 package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"html"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/store"
@@ -32,7 +30,7 @@ type Button struct {
 type Reply struct {
 	Text      string // Telegram HTML
 	Keyboard  [][]Button
-	ForceText bool // ask for a typed reply (note, amount)
+	ForceText bool // ask for a typed reply (a cash count)
 }
 
 // Core holds the bot's logic, independent of Telegram.
@@ -54,212 +52,10 @@ func (c *Core) now() time.Time {
 	return time.Now().In(store.Tbilisi)
 }
 
-// typeLabel names the transaction types that aren't plain card payments.
-var typeLabel = map[string]string{
-	store.TypeATM: "ATM", store.TypeTransferIn: "Transfer in", store.TypeTransferOut: "Transfer out",
-	store.TypeFX: "Exchange", store.TypeFee: "Fee", store.TypeInterest: "Interest", store.TypeRefund: "Refund",
-	store.TypeSalary: "Salary",
-}
-
 func esc(s string) string { return html.EscapeString(s) }
 
 // errText reports an error to the owner.
 func errText(err error) string { return "<b>Error:</b> " + esc(err.Error()) }
-
-func shortAccount(v store.TxView) string {
-	if v.CardLast4 != "" {
-		return v.Bank + " •" + v.CardLast4
-	}
-	return v.AccountLabel
-}
-
-// TxMessage renders a captured transaction with its buttons.
-func (c *Core) TxMessage(ctx context.Context, txID int64) (Reply, error) {
-	v, err := store.GetTxView(ctx, c.DB, txID)
-	if err != nil {
-		return Reply{}, err
-	}
-	who := v.MerchantName
-	if who == "" {
-		who = v.Counterparty
-	}
-	amount := money.FormatSigned(v.AmountMinor) + " " + money.Symbol(v.Currency)
-	if v.Status == store.StatusMissing && v.AmountMinor == 0 {
-		amount = "amount?"
-	}
-	// <b>−12.50 ₾</b> · NIKORA
-	// <i>Groceries</i> · TBC •1234
-	var b strings.Builder
-	isGap := v.Status == store.StatusMissing && v.AmountMinor != 0 && v.Sources&store.SourceGap != 0
-	switch {
-	case v.Status == store.StatusDeclined:
-		b.WriteString("<b>Declined</b>\n")
-	case isGap:
-		b.WriteString("<b>Balance gap</b>\n")
-	}
-	b.WriteString("<b>" + esc(amount) + "</b>")
-	if c.Detail != "minimal" && who != "" {
-		b.WriteString(" · " + esc(who))
-	}
-	var cat string
-	switch {
-	case v.IsInternalTransfer:
-		cat = "Own transfer, not counted"
-	case v.CategoryName == "":
-		cat = "Uncategorized"
-	case v.CategoryOrigin == "ai":
-		cat = esc(v.CategoryName) + "? (suggested)"
-	default:
-		cat = esc(v.CategoryName)
-	}
-	b.WriteString("\n<i>" + cat + "</i>")
-	if t := typeLabel[v.Type]; t != "" {
-		b.WriteString(" · " + t)
-	}
-	b.WriteString(" · " + esc(shortAccount(v)))
-	if v.Note != "" {
-		b.WriteString("\nNote: " + esc(v.Note))
-	}
-	if isGap {
-		b.WriteString("\n" + esc(v.Description))
-		if v.CategoryName == "" && v.Note == "" && !v.IsInternalTransfer {
-			b.WriteString("\nWhat was it? Choose a category or add a note; Ignore leaves it out of your totals. The statement import replaces it with the real payment.")
-		}
-	}
-	if v.Status == store.StatusMissing && v.AmountMinor == 0 {
-		at, _ := store.ParseTime(v.OccurredAt)
-		b.WriteString(fmt.Sprintf("\nYou paid at %s. How much? Reply to this message with the amount, e.g. 3.5", at.Format("15:04")))
-		return Reply{Text: b.String(), ForceText: true}, nil
-	}
-	id := strconv.FormatInt(txID, 10)
-	if v.CategoryOrigin == "ai" && v.CategoryID.Valid {
-		return Reply{Text: b.String(), Keyboard: [][]Button{
-			{{"Confirm", "s:" + id + ":" + strconv.FormatInt(v.CategoryID.Int64, 10)}, {"Change", "c:" + id}},
-			{{"Add note", "n:" + id}, {"Ignore", "i:" + id}},
-		}}, nil
-	}
-	label := "Change category"
-	if v.CategoryName == "" {
-		label = "Choose category"
-	}
-	return Reply{Text: b.String(), Keyboard: [][]Button{{
-		{label, "c:" + id}, {"Add note", "n:" + id}, {"Ignore", "i:" + id},
-	}}}, nil
-}
-
-// CategoryPicker lists categories for a transaction (expense or income ones).
-func (c *Core) CategoryPicker(ctx context.Context, txID int64) (Reply, error) {
-	t, err := store.GetTransaction(ctx, c.DB, txID)
-	if err != nil {
-		return Reply{}, err
-	}
-	cats, err := store.Categories(ctx, c.DB)
-	if err != nil {
-		return Reply{}, err
-	}
-	want := "expense"
-	if t.AmountMinor > 0 {
-		want = "income"
-	}
-	id := strconv.FormatInt(txID, 10)
-	var rows [][]Button
-	var row []Button
-	for _, cat := range cats {
-		if cat.Kind != want {
-			continue
-		}
-		row = append(row, Button{cat.Name, "s:" + id + ":" + strconv.FormatInt(cat.ID, 10)})
-		if len(row) == 2 {
-			rows, row = append(rows, row), nil
-		}
-	}
-	if row != nil {
-		rows = append(rows, row)
-	}
-	rows = append(rows, []Button{{"Back", "b:" + id}})
-	msg, err := c.TxMessage(ctx, txID)
-	if err != nil {
-		return Reply{}, err
-	}
-	msg.Text += "\n\nPick a category (it also becomes a rule for this merchant):"
-	msg.Keyboard = rows
-	return msg, nil
-}
-
-// SetCategory applies the user's choice and learns a rule from it.
-func (c *Core) SetCategory(ctx context.Context, txID, catID int64) (Reply, string, error) {
-	before, err := store.GetTransaction(ctx, c.DB, txID)
-	if err != nil {
-		return Reply{}, "", err
-	}
-	others, err := ledger.SetUserCategory(ctx, c.DB, txID, catID, true)
-	if err != nil {
-		return Reply{}, "", err
-	}
-	c.setUndo(func(ctx context.Context) (string, error) {
-		return "Category change undone (the rule stays: delete it on the Rules page if needed).",
-			store.SetCategory(ctx, c.DB, txID, before.CategoryID, before.CategoryOrigin)
-	})
-	note := "Saved."
-	if others > 0 {
-		note = fmt.Sprintf("Saved, and %d other transactions updated by the new rule.", others)
-	}
-	msg, err := c.TxMessage(ctx, txID)
-	return msg, note, err
-}
-
-// Ignore excludes a transaction from totals (treated as an own transfer).
-func (c *Core) Ignore(ctx context.Context, txID int64) (Reply, error) {
-	if err := ledger.SetInternal(ctx, c.DB, txID, true); err != nil {
-		return Reply{}, err
-	}
-	c.setUndo(func(ctx context.Context) (string, error) {
-		return "Ignore undone.", ledger.SetInternal(ctx, c.DB, txID, false)
-	})
-	return c.TxMessage(ctx, txID)
-}
-
-// SetNote stores a note typed in reply to a transaction message.
-func (c *Core) SetNote(ctx context.Context, txID int64, note string) (Reply, error) {
-	t, err := store.GetTransaction(ctx, c.DB, txID)
-	if err != nil {
-		return Reply{}, err
-	}
-	note = strings.TrimSpace(note)
-	if len([]rune(note)) > 200 {
-		note = string([]rune(note)[:200])
-	}
-	if _, err := c.DB.ExecContext(ctx, `UPDATE transactions SET note = ? WHERE id = ?`, note, txID); err != nil {
-		return Reply{}, err
-	}
-	old := t.Note
-	c.setUndo(func(ctx context.Context) (string, error) {
-		_, err := c.DB.ExecContext(ctx, `UPDATE transactions SET note = ? WHERE id = ?`, old, txID)
-		return "Note undone.", err
-	})
-	return c.TxMessage(ctx, txID)
-}
-
-// SetAmount fills in the amount of a placeholder (Google Wallet without amount).
-func (c *Core) SetAmount(ctx context.Context, txID int64, text string) (Reply, error) {
-	amt, err := money.Parse(text)
-	if err != nil || amt <= 0 {
-		return Reply{}, errors.New("send just the amount, e.g. 3.5")
-	}
-	t, err := store.GetTransaction(ctx, c.DB, txID)
-	if err != nil {
-		return Reply{}, err
-	}
-	var gel any
-	if t.Currency == "GEL" {
-		gel = -amt
-	}
-	if _, err := c.DB.ExecContext(ctx, `UPDATE transactions SET amount_minor = ?, amount_gel_minor = ?, status = 'pending',
-		sources = sources | ? WHERE id = ?`, -amt, gel, store.SourceManual, txID); err != nil {
-		return Reply{}, err
-	}
-	return c.TxMessage(ctx, txID)
-}
 
 func (c *Core) setUndo(f func(ctx context.Context) (string, error)) {
 	c.mu.Lock()

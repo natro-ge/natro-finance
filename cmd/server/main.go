@@ -257,13 +257,7 @@ func serve(ctx context.Context, args []string) error {
 			}
 		}}
 		sched.Ask = b.Ask
-		proc.OnTransaction = b.NotifyTransaction
 		proc.OnFailure = sched.ParseFailure
-		if aiWorker != nil {
-			aiWorker.OnSuggested = func(ctx context.Context, ids []int64) {
-				b.SendText(ctx, fmt.Sprintf("Suggested a category for %d transactions. Confirm or change them on the dashboard's Rules page.", len(ids)))
-			}
-		}
 		srv.BotOn = true
 		go b.Start(ctx)
 		go sched.Run(ctx)

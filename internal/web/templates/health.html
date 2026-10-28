@@ -11,7 +11,7 @@
   <div class="tile"><div class="tile-label">Phone capture</div><div class="tile-value"><span class="status {{if .IngestOn}}on{{else}}off{{end}}"></span>{{if .IngestOn}}On{{else}}Off{{end}}</div>
     <div class="tile-delta muted">{{if .IngestOn}}{{if .TokenOn}}MacroDroid and paired phones{{else}}paired phones only{{end}}{{else}}set FINANCE_INGEST_TOKEN or pair a phone{{end}}</div></div>
   <div class="tile"><div class="tile-label">Telegram bot</div><div class="tile-value"><span class="status {{if .BotOn}}on{{else}}off{{end}}"></span>{{if .BotOn}}On{{else}}Off{{end}}</div>
-    <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}sends every payment{{end}}</div></div>
+    <div class="tile-delta muted">{{if not .BotOn}}set TELEGRAM_BOT_TOKEN{{else}}weekly and monthly reports{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last TBC import</div><div class="tile-value small-value">{{with index .LastImports "TBC"}}{{dateLong .}}{{else}}never{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last BoG import</div><div class="tile-value small-value">{{with index .LastImports "BOG"}}{{dateLong .}}{{else}}never{{end}}</div></div>
   <div class="tile"><div class="tile-label">Last backup</div>
@@ -79,14 +79,14 @@
 
 {{if .Missing}}
 <section class="card">
-  <div class="card-head"><h2>Waiting for an answer</h2><small class="muted">payments seen without an amount, and money a balance check found missing</small></div>
+  <div class="card-head"><h2>Waiting for an answer</h2><small class="muted">payments seen without an amount{{if .MissingGaps}}, and money a balance check found missing{{end}}</small></div>
   <table class="tx"><tbody>{{range .Missing}}<tr>
     <td class="when">{{date .OccurredAt}}<small class="muted">{{clock .OccurredAt}}</small></td>
     <td class="what"><strong>{{if .MerchantName}}{{.MerchantName}}{{else}}Not in any message{{end}}</strong><small class="muted desc">{{if .Description}}{{.Description}}{{else}}{{.AccountLabel}}{{end}}</small></td>
     <td class="num">{{if .AmountMinor}}{{template "amount" .}}{{else}}<span class="muted">amount?</span>{{end}}</td>
     <td class="act"><a class="icon-btn" href="/transactions?status=missing" aria-label="Edit" title="Edit">{{icon "pencil"}}</a></td>
   </tr>{{end}}</tbody></table>
-  <p class="muted small">Balance checks compare the balance in each TBC SMS with the previous one plus everything captured in between. The next statement import replaces these with the real payments.</p>
+  <p class="muted small">Fill in a missing amount with the pencil. The next statement import replaces these with the real payments.{{if .MissingGaps}} Balance checks (TBC SMS balances that didn't add up) are no longer made; these are from before.{{end}}</p>
 </section>
 {{end}}
 

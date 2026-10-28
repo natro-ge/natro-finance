@@ -431,6 +431,8 @@ form.edit { display: flex; flex-direction: column; gap: 14px; padding: 6px 2px; 
 .desc-full { margin: 0; font-size: 0.85rem; word-break: break-word; }
 .edit-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
 .edit-grid .dd, .edit-grid input { width: 100%; }
+.amount-field { display: flex; flex-direction: column; gap: 6px; max-width: 260px; }
+.amount-field input { width: 100%; }
 .edit-checks { display: flex; flex-direction: column; gap: 10px; }
 .edit-actions { display: flex; gap: 8px; }
 
