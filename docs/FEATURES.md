@@ -10,7 +10,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 1.3 Import by sending the .xlsx file to the Telegram bot.
 - 1.4 Re-importing an overlapping period is safe: duplicates are skipped.
 - 1.5 BoG statements' daily closing balances (the "ნაშთი" lines) are kept for net worth history.
-- 1.6 Phone capture: the Finance Android app (section 12) sends bank SMS and banking-app notifications to the server, signed by the phone. MacroDroid still works next to it with its token; a message both send is booked once.
+- 1.6 Phone capture: the Finance Android app (section 12) sends bank SMS and banking-app notifications to the server, signed by the phone. MacroDroid, used before the app, can still send with its token; a message both send is booked once.
 - 1.7 SMS readers for TBC (Georgian) and BoG (English): purchases, foreign-currency payments, ATM, transfers in and out, refunds, declined payments.
 - 1.8 One payment seen by several sources (SMS, notification, statement) becomes a single transaction.
 - 1.9 Captured payments stay "pending" until a statement confirms them. Card holds that never post are flagged and left out of totals.
@@ -44,7 +44,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 3.1 Detects money moved between your own accounts (TBC to BoG, currency exchanges, BoG auto-conversion) and leaves it out of spending and income.
 - 3.2 Your names as the banks print them (Settings) help recognize transfers to yourself.
 - 3.3 Salary paid into an account you don't import counts as income.
-- 3.4 Mark or unmark a transaction as an own transfer by hand, or with "Ignore" in Telegram.
+- 3.4 Mark or unmark a transaction as an own transfer by hand.
 
 ## 4. Currencies
 
@@ -93,7 +93,7 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
   - status of phone capture and the bot, the last import per bank, and the last backup;
   - messages per source over 7 days;
   - unreadable messages, with a retry button;
-  - unanswered gaps and missing amounts, and captures older than a week that no statement has confirmed.
+  - payments waiting for an amount (and older balance gaps), and captures older than a week that no statement has confirmed.
 - 5.11 **Settings:**
   - your names, account names and types, and salary accounts;
   - recovery codes and "log out everywhere";
@@ -113,8 +113,8 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 ## 6. Behind the numbers
 
 - 6.1 Net worth comes from balances the banks state (statement closing balances, TBC SMS) plus everything since. The history is checked against the statements.
-- 6.2 Balance gap check (TBC only, because BoG SMS carry no balance): money that left without a message becomes a "What was it?" item.
-- 6.3 Payments seen without an amount: the bot asks how much.
+- 6.2 Balance gap check: off since 28 Oct 2026 (it only worked for TBC, which is rarely used). Gaps it found before stay until a statement replaces them.
+- 6.3 Payments seen without an amount (a Google Wallet tap no SMS followed): type the amount in the transaction's editor. The statement import confirms it later.
 - 6.4 Subscription detection:
   - weekly, monthly, quarterly and yearly rhythms;
   - follows price changes;
@@ -125,21 +125,21 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 
 ## 7. Telegram bot
 
-- 7.1 A message for every captured payment: amount, merchant, category, account. Buttons: Change category, Add note, Ignore, and Confirm for AI suggestions.
-- 7.2 Reply with the amount to fill in a payment that came without one.
+- 7.1 Quiet: captured payments send no message. Besides the reports, only what needs an answer (7.7, 7.11, 7.12), a goal reached (7.13) and what broke (7.8) does.
+- 7.2 What's waiting (categories, AI suggestions, missing amounts) is listed in the weekly report and handled on the dashboard.
 - 7.3 Commands: `/today`, `/week`, `/month [category]`, `/balance`, `/budget`, `/subs`, `/report`, `/add` (any currency: `/add 20 usd dinner`), `/cash`, `/owed`, `/goals`, `/undo`, `/help`.
 - 7.4 Weekly report (Sunday evening):
   - spending and top categories;
-  - budgets at risk and charges coming up;
-  - net worth, a to-do list, and a reminder to import statements.
+  - budgets at 80% or more, and charges coming up;
+  - net worth, a to-do list (categories to pick or confirm, amounts to fill in), and a reminder to import statements.
 - 7.5 Monthly report (1st of the month):
   - income, spending and the share saved;
   - comparisons with last month, a year ago and the 3-month average;
   - top categories, budgets kept, subscriptions, what's owed to you, goals and net worth;
   - a link to the full report page (5.17).
-- 7.6 Budget alerts at 80% and 100%.
+- 7.6 Budgets at 80% and over 100% are in the weekly report, not messages of their own.
 - 7.7 Subscription reminders 2 days before each charge. New subscription candidates arrive daily with Yes / No buttons.
-- 7.8 Alerts: a bank message the app couldn't read, bank SMS silent for days, a backup overdue.
+- 7.8 Alerts: a bank message the app couldn't read (at most once a day per source), a backup overdue.
 - 7.9 Detail level: full (with merchant) or minimal (category only).
 - 7.10 Answers only you.
 - 7.11 Sunday cash count: after the weekly report it asks how much cash you have (reply with the amount). Before the wallet exists it asks once, as an invitation.

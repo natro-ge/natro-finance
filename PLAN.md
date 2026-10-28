@@ -161,6 +161,8 @@ Caveat: SMS balance is usually the *available* balance (it includes holds), so c
 - only money **going out, at least 1.00**, becomes a placeholder (source "Balance check", status `missing`); money coming in is left to the statement;
 - a late SMS for that amount fills the placeholder in; the statement import confirms it with the matching row (its time, merchant, category), or retires it as `not_in_statement` once the statement covers that day without one.
 
+**Turned off 28 Oct 2026.** TBC is rarely used now, and every placeholder was a question to answer. SMS balances still feed net worth; placeholders booked before stay until a statement confirms or retires them.
+
 ### 7.5 Own-transfer detection
 Mark both sides as `is_internal_transfer` (excluded from income/expense) when:
 - an outgoing transfer from your account A matches an incoming transfer to your account B,
@@ -173,7 +175,7 @@ Currency exchanges between your own sub-accounts (GEL ↔ USD) count as internal
 1. **Normalize merchant**: uppercase, strip terminal IDs, digits, city/country suffixes, and legal prefixes (`LTD`, `შპს`). Example: `NIKORA 123 TBILISI GE` becomes `NIKORA`.
 2. **User rules** (highest priority), then **seed rules**.
 3. **Merchant cache** (already known merchant).
-4. **AI suggestion** (Claude Haiku 5.5): send only the normalized merchant name and the category list, get back `{category, confidence}`. It's stored as a *suggestion*, and the bot asks you to confirm. Confirming creates a rule.
+4. **AI suggestion** (Claude Haiku 5.5): send only the normalized merchant name and the category list, get back `{category, confidence}`. It's stored as a *suggestion* that you confirm on the Rules page (the weekly report counts what's waiting). Confirming creates a rule.
 5. Fallback: `Uncategorized`.
 
 **Seed categories:** Groceries, Restaurants & Cafés, Food delivery, Taxi, Fuel, Public transport, Utilities, Mobile & Internet, Rent, Health & Pharmacy, Shopping, Entertainment, Subscriptions, Travel, Education, Gifts, Fees & Interest, Cash withdrawals, Transfers (internal), Income: Salary, Income: Other.
@@ -211,18 +213,10 @@ You confirm or dismiss each candidate. Confirmed ones get a "next expected" date
 
 **Security:** the bot replies only to your Telegram user ID. Amount/merchant detail level is configurable, since Telegram chats are not end-to-end encrypted.
 
-**Real-time messages**
+**Quiet by design (28 Oct 2026).** Captured payments send no message: until then every payment got one with category buttons, and it was too much. Categories, notes and AI suggestions are handled on the dashboard, and a payment that came without an amount gets it from the transaction's editor. The weekly report lists what's waiting. Budget alerts moved into the weekly report too, and the "no SMS for days" capture check is gone (the phone app warns on the phone itself when it loses SMS permission or notification access).
 
-```
-−34.50 ₾ · NIKORA            (bold amount)
-Groceries · TBC •1234         (category in italics)
-[Change category] [Add note] [Ignore]
-```
-- AI-suggested category: `Groceries? (suggested)` with buttons `[Confirm] [Change]`.
 - No emojis: messages use bold titles, italics and bullets (Telegram HTML).
-- Missing amount (Google Wallet without amount / balance gap): "You paid at 14:32 — how much?" Reply `3.5` to log it.
-- Budget alerts: "Food delivery: 82% of 300 ₾ used, 11 days left."
-- Parser failure / source silence: "No BoG SMS for 3 days — is capture working?"
+- Parser failure, at most once a day per source: "Couldn't read a bog_sms message… did the bank change its format?"
 
 **Commands**
 
@@ -244,13 +238,13 @@ Groceries · TBC •1234         (category in italics)
 
 | When | Message |
 |---|---|
-| Sunday 20:00 | Weekly summary + reminder to import statements |
+| Sunday 20:00 | Weekly summary: spending, budgets at 80% or more, charges coming up, net worth, a to-do list (categories to pick or confirm, amounts to fill in), reminder to import statements |
 | 1st of the month | Monthly report |
 | 2 days before renewal | Subscription reminder |
 | Daily | New subscription/bill candidates (with Yes / No buttons) |
-| When a budget reaches 80% / 100% | Budget alert (once per level and month) |
 | Sunday, after the weekly summary | "How much cash do you have?" (reply with the amount) |
 | Hourly | "Paid back?" when a transfer from someone matches their share exactly; a goal that reached its target |
+| When it happens | A bank message no parser could read; the nightly backup more than 2 days old |
 
 ## 9. Dashboard (HTTPS + password + 2FA)
 
@@ -275,7 +269,7 @@ Works from any browser, on PC or phone, at `https://fin.tuxa.ge`.
 | **Subscriptions** | Detected recurring charges, next dates, monthly total, confirm/dismiss |
 | **Import** | Upload .xlsx, preview, result (matched / new / conflicts) |
 | **Rules & merchants** | Manage rules, review AI suggestions |
-| **Health** | Failed parses, last message per source, gap placeholders awaiting answers |
+| **Health** | Failed parses, last message per source, payments waiting for an amount |
 | **Goals** | Savings goals: progress, monthly amount needed, pace, chart |
 | **Owed to you** | Shares of payments people owe, repayment suggestions, settle or forgive |
 | **Reports** | A month's report to read, print or save as PDF |
@@ -393,11 +387,11 @@ finance/
     store/        schema, migrations, queries
     ingest/       /ingest webhook, raw_events
     parse/        tbc_sms.go, bog_sms.go, bog_push.go, gwallet.go, tbc_xlsx.go, bog_xlsx.go
-    ledger/       merge, reconciliation, own-transfer & gap detection
+    ledger/       merge, reconciliation, own-transfer detection
     categorize/   normalization, rules engine, AI suggestions
     recurring/    subscription detection
     fx/           NBG rates
-    bot/          commands, notifications, inline buttons, scheduler
+    bot/          commands, reports and alerts, scheduler
     web/          handlers, templates/, static/ (embedded)
   testdata/       masked SMS / notification / statement samples
   deploy/         systemd unit, backup script, deploy.ps1
@@ -461,8 +455,8 @@ finance/
 ### Phase 3: Insights
 - [x] NBG FX rates, GEL conversion everywhere (done early, in Phase 1)
 - [x] Balance snapshots, net worth page, `/balance` (accounts from statement and SMS anchors, assets and debts by hand, daily history)
-- [x] Gap detection + missing-amount prompts (TBC only: BoG SMS state no balance)
-- [x] Budgets + 80/100% alerts, `/budget`
+- [x] Gap detection + missing-amount prompts (TBC only: BoG SMS state no balance). Gap detection turned off 28 Oct 2026; amounts are filled in on the dashboard
+- [x] Budgets + 80/100% alerts, `/budget` (alerts in the weekly report since 28 Oct 2026)
 - [x] Subscription detection, reminders, page, `/subs`
 - [x] Weekly and monthly summaries (+ `/report`)
 
@@ -481,7 +475,7 @@ finance/
 - [x] Dashboard WebView with fingerprint login
 - [x] Home-screen widget + cash quick-add tile
 - [ ] One-time history import from the SMS inbox
-- [ ] Run alongside MacroDroid for 2 weeks and compare captures on the Health page
+- [x] Run alongside MacroDroid and compare captures on the Health page (20–28 Oct 2026; MacroDroid uninstalled on 28 Oct when its free weeks ran out, the app captures alone since)
 
 **Done when:**
 - for two weeks, every card payment in the statement was already captured in real time,
@@ -503,10 +497,10 @@ finance/
 | Risk | Mitigation |
 |---|---|
 | Bank changes SMS/notification wording | Raw log + golden tests + failure alert. Fix the parser and reprocess history |
-| Small BoG payments not covered by SMS | Verify in Phase 0. Google Wallet notifications + gap detection + weekly import |
+| Small BoG payments not covered by SMS | Verify in Phase 0. Google Wallet notifications + weekly import |
 | Android kills MacroDroid in background | Battery exclusions + "source silence" alert |
 | Foreign-currency purchases: hold ≠ final amount | Statement reconciliation updates to the final GEL amount |
-| SMS shows *available* balance (holds included) | Gap detection only between consecutive SMS, treated as a hint |
+| SMS shows *available* balance (holds included) | Used for net worth between statements only; the statement's booked balance takes over |
 | Reversed holds never posted | `not_in_statement` status after 10 days, excluded from totals |
 | VPS loss | Encrypted nightly off-site backups + restore tests |
 | Public endpoints get probed or attacked | VPS IP hidden behind Cloudflare, firewall admits Cloudflare only, token-protected `/ingest` that answers 404 otherwise, 2FA dashboard, rate limits |

@@ -6,12 +6,12 @@ binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 
 **Status:** live at fin.tuxa.ge with two years of TBC and BoG history.
 Payments arrive in real time from bank SMS and notifications (via the own
-Android app in `android/`, with MacroDroid alongside for now) and are confirmed
+Android app in `android/`) and are confirmed
 by the weekly statement import. Categorization is automatic (rules, MCC codes,
 AI suggestions), and there's net worth, budgets, subscriptions, trends,
 year-over-year comparisons, a cash wallet, payments shared with other people,
-savings goals, printable monthly reports, a Telegram bot with reports and
-alerts, 2FA login and nightly encrypted backups. The full list is in
+savings goals, printable monthly reports, a quiet Telegram bot (weekly and
+monthly reports, commands, a few alerts), 2FA login and nightly encrypted backups. The full list is in
 [docs/FEATURES.md](docs/FEATURES.md); setup steps are in
 [docs/GO-LIVE.md](docs/GO-LIVE.md).
 
@@ -81,7 +81,7 @@ internal/categorize  merchant normalization and the rules engine
 internal/ai       AI category suggestions for unknown merchants
 internal/networth balances and net worth from statement / SMS anchors
 internal/recurring   subscription and bill detection
-internal/bot      Telegram bot: payment messages, commands, reports, alerts
+internal/bot      Telegram bot: commands, reports, alerts
 internal/fx       National Bank of Georgia rates
 internal/money    amounts in minor units: parsing and formatting
 internal/textutil Georgian-aware string helpers
