@@ -1,13 +1,37 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"tuxa.ge/finance/internal/store"
 )
+
+// TestAndroidIconsCurrent checks the app's copies of the icons match
+// icons.go: after changing it, run go generate ./internal/web.
+func TestAndroidIconsCurrent(t *testing.T) {
+	files, kotlin, err := AndroidIcons()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(categoryIcons)+len(uiIcons)+1 {
+		t.Errorf("%d drawables", len(files))
+	}
+	stale := func(path string, want []byte) {
+		if got, err := os.ReadFile(filepath.Join("..", "..", path)); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s isn't current: run go generate ./internal/web", path)
+		}
+	}
+	for name, body := range files {
+		stale(filepath.Join(AndroidDrawableDir, name), body)
+	}
+	stale(AndroidGlyphsFile, kotlin)
+}
 
 func TestCategoryIcons(t *testing.T) {
 	db, h := setup(t)
