@@ -10,10 +10,11 @@ The Android app in `android/` replaces MacroDroid (PLAN.md section 10.1). It sen
 | Notifications | The Bank of Georgia app and Google Wallet (editable) |
 | Outbox | Every capture is saved on the phone first and retried until the server answers |
 | Catch-up | After a restart, an update, or hourly, the app checks the SMS inbox for bank SMS it missed (up to 3 days back) |
-| Dashboard | The real dashboard in a full-screen view, unlocked with a fingerprint. It locks again 2 minutes after you leave the app |
+| Dashboard | Every page of the dashboard as native screens (PLAN.md section 10.2), unlocked with a fingerprint. It locks again 2 minutes after you leave the app. Nothing financial is stored on the phone |
+| Import | Share a bank statement (.xlsx) to Finance from the browser or Files, or pick one in More → Import |
 | Widget | This month's spending, the 3 fullest budgets, when the last payment was captured |
 | Log cash | Quick Settings tile and app shortcut (long-press the icon). Works offline |
-| Capture settings | From the dashboard's menu (**App settings**, only inside the app), the lock screen, or the app shortcut |
+| Capture settings | From the dashboard's More, the lock screen, or the app shortcut |
 
 ## Security
 
@@ -84,6 +85,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb emu sms send 4444 "Payment: GEL 1.00"
 ```
 
-Debug builds (`ge.tuxa.finance.debug`) may use `http://localhost:8080`; release builds may not. Release builds are optimized with R8; `./gradlew assembleDebug -PminifyDebug` checks the optimized code on the emulator. The fingerprint login can't open the dashboard over plain http (Chromium refuses the `__Host-` session cookie there), so test that against fin.tuxa.ge, or run the demo server with `-no-auth`.
+Debug builds (`ge.tuxa.finance.debug`) may use `http://localhost:8080`; release builds may not. Release builds are optimized with R8; `./gradlew assembleDebug -PminifyDebug` checks the optimized code on the emulator. The dashboard's token works over plain http too, so the whole dashboard can be tried against a local demo server.
 
-The dashboard inside the app is drawn edge to edge: the app passes the status and gesture bar heights to the page as `--safe-top` and `--safe-bottom`, and turns off the WebView's scrollbar and overscroll stretch.
+The emulator `finance` has a screen lock (for the fingerprint), and after a cold boot Android starts no app until it's unlocked. Without its PIN, try builds on the phone instead.
+
+The dashboard's screens read `/api/v1` (internal/web/api.go, apiweb.go). Its icons are generated from internal/web/icons.go: after changing an icon, run `go generate ./internal/web`.

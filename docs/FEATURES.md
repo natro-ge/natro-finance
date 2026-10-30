@@ -186,7 +186,7 @@ How to build, install and pair it: [ANDROID.md](ANDROID.md).
 - 12.2 Two keys made in the phone's hardware keystore: one signs every upload (with a timestamp and a one-time nonce, so nothing can be replayed), one works only after a fingerprint. Removing the phone on the dashboard stops both and ends the dashboard session it opened.
 - 12.3 Bank SMS and notifications from chosen senders and apps; personal SMS and one-time codes never leave the phone.
 - 12.4 Nothing is lost offline: every capture waits on the phone until the server confirms it. After a restart or an update, and hourly, it checks the SMS inbox for bank SMS it missed.
-- 12.5 The dashboard inside the app, opened with a fingerprint (no password or code there); it locks again 2 minutes after leaving the app. The dashboard menu gets an **App settings** link there.
+- 12.5 The whole dashboard as native screens in the app, opened with a fingerprint (no password or code there); it locks again 2 minutes after leaving the app, and nothing financial stays on the phone. Every page and form of the web is there: Overview, Activity (filters, selecting several), a transaction's editor, Trends, merchants, Budgets, Net worth and cash, Goals, Subscriptions, Owed to you, Reports, Import (a statement shared to the app), Rules, Categories, Tags, Health, Devices, Settings.
 - 12.6 Capture settings: a permission checklist, senders and apps to capture, a test capture, the latest uploads with what the server answered, unpair.
 - 12.7 Home-screen widget: this month's spending, the three fullest budgets, when the last payment was captured.
 - 12.8 Log cash from a Quick Settings tile or the app icon's shortcut, offline too.

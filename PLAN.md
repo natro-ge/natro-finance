@@ -86,7 +86,7 @@ Core principles:
 | AI | Anthropic Go SDK, Claude Haiku 5.5 | Batched, cached per merchant |
 | FX rates | National Bank of Georgia official daily rates | Fetched once a day, stored locally |
 | Phone capture | MacroDroid (Phase 2), own Android app (Phase 4) | See section 10.1 |
-| Android app (Phase 4) | Kotlin, Compose, SQLite outbox, WorkManager, WebView, BiometricPrompt, Jetpack Glance, ML Kit code scanner | Native only for capture and settings; the dashboard UI is reused in a WebView. Built with Gradle in `android/` |
+| Android app (Phase 4, 6) | Kotlin, Compose, kotlinx.serialization, SQLite outbox, WorkManager, BiometricPrompt, Jetpack Glance, ML Kit code scanner | Capture, settings and the whole dashboard as native screens on `/api/v1` (section 10.2). Built with Gradle in `android/` |
 | HTTPS | Cloudflare Tunnel (`cloudflared`), HTTPS at Cloudflare's edge | No certificate to manage and no inbound port, so the VPS firewall and its other services stay untouched. No Caddy/Nginx process |
 | 2FA | `github.com/pquerna/otp` (TOTP) + `golang.org/x/crypto/argon2` (password hash) | Works with any authenticator app |
 | Backups | Nightly `VACUUM INTO` snapshot, age-encrypted, uploaded to object storage (Cloudflare R2 / Backblaze B2) | Keep 30 days, test restores |
@@ -310,7 +310,7 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 | Outbox | Every captured message is saved to a local SQLite database first. A background job (WorkManager) uploads it and retries until the server confirms. Nothing is lost while offline |
 | Inbox catch-up | After a reboot or an app update, and hourly, it scans the SMS inbox (up to 3 days back) for bank messages it hasn't sent. This recovers anything missed while the app was killed (SMS only; missed notifications can't be recovered) |
 | Settings | The app's own configuration instead of MacroDroid macros: server address and pairing, which SMS senders and apps to capture, battery-optimisation and permission checks, a test capture, and the latest uploads with their result |
-| Dashboard | Full-screen WebView of `fin.tuxa.ge`, unlocked with a fingerprint and locked again 2 minutes after leaving the app. The dashboard isn't rebuilt natively, so there's one UI to maintain; inside the app its menu links to the native capture settings |
+| Dashboard | Native screens for every page of the dashboard (section 10.2; until 30 Oct 2026 a full-screen WebView of `fin.tuxa.ge`), unlocked with a fingerprint and locked again 2 minutes after leaving the app. More links to the capture settings |
 | Widget | Home-screen widget (Jetpack Glance): month spend, the three fullest budgets, "Last capture 2 hours ago" |
 | Quick add | Quick Settings tile / shortcut to log a cash expense |
 | History import | One-time upload of past bank SMS from the inbox. Adds balance history; the transactions themselves already come from statements |
@@ -319,7 +319,7 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 - Pair once: the dashboard shows a QR code, and the app scans it to register itself.
 - The app creates two key pairs in the Android Keystore (hardware-backed; private keys never leave the phone):
   - an **upload key**, usable in the background, that signs every upload with a timestamp + nonce, so a captured request can't be replayed,
-  - a **login key**, usable only after a fingerprint check (BiometricPrompt), that signs a server challenge. The server answers with a one-minute ticket; the WebView posts it to `/api/app/session`, which sets the normal session cookie (12 hours). The phone is the second factor, so there's no TOTP typing in the app. TOTP stays for browsers.
+  - a **login key**, usable only after a fingerprint check (BiometricPrompt), that signs a server challenge. The server answers with a session token (12 hours) that the app's dashboard sends to `/api/v1`. The phone is the second factor, so there's no TOTP typing in the app. TOTP stays for browsers.
 - Lost phone: revoke it on the dashboard's Devices page, and both keys stop working. A dashboard session it opened ends at once too (sessions record their phone since 30 Oct 2026).
 
 **Distribution**
@@ -332,7 +332,8 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 **Server side**
 - `POST /ingest/batch`: many events per request, each with a `client_event_id`, so retries never create duplicates. It takes the app's signed requests next to MacroDroid's token, and keeps working for paired phones with the token unset.
 - Devices page: pairing QR codes, paired phones with last seen, remove.
-- `/api/app/`: `pair` (with a code), and signed `challenge`, `login`, `summary` (the widget's data and the categories for a cash expense), `cash`; `session` trades a login ticket for the cookie.
+- `/api/app/`: `pair` (with a code), and signed `challenge`, `login` (the dashboard's session token), `summary` (the widget's data and the categories for a cash expense), `cash`.
+- `/api/v1/`: the dashboard for the app, with that token (section 10.2).
 - Signed requests: `X-Device`, `X-Timestamp` (within 5 minutes), `X-Nonce` (single use) and `X-Signature` (ECDSA P-256 over method, path, timestamp, nonce and the body's SHA-256; `internal/device`).
 - Running next to MacroDroid: a message another capturer already sent within 5 minutes (same source and text) is stored as a copy and not parsed; Health compares the two.
 - Using it: [docs/ANDROID.md](docs/ANDROID.md).
@@ -341,82 +342,68 @@ A small Kotlin app that replaces MacroDroid **and** opens the dashboard with a f
 
 **Decided 30 Oct 2026.** The app's dashboard becomes native Compose screens instead of a WebView of `fin.tuxa.ge`. The WebView needs a workaround for each way it differs from a browser or an app: bar heights injected into every page, overscroll and its scrollbar turned off, the session cookie handed over through a one-time ticket, login pages watched so the app can lock again, the file picker bridged. It still doesn't feel like an app. The web dashboard stays as it is for browsers (htmx, one Go binary); only the app stops showing it.
 
-This drops the "one UI to maintain" choice of section 10.1 for the pages used on the phone. They get their own UI, on a JSON API that runs the same code as the web pages.
+This drops the "one UI to maintain" choice of section 10.1: the app has its own UI, on a JSON API that runs the same code as the web pages, so the numbers and the rules behind every form stay in one place.
 
 **Screens**
 
-The bottom bar is the web's phone tab bar: Overview, Activity, Trends, Budgets, More.
+The bottom bar is the web's phone tab bar: Overview, Activity, Trends, Budgets, More. Every page of the web dashboard is a native screen (30 Oct 2026: the WebView is gone, so nothing is left to it).
 
 | Screen | Shows | You can |
 |---|---|---|
 | Overview | This month against last month at the same day and a year ago, net worth and its change this month, bank cards, the fullest budgets, where it went (donut + list), income and spending per month, latest transactions | Change each card's range; tap a category, month or payment to open it |
-| Activity | Transactions, paged, newest first; search; filters for dates, account, category, tag and status; pending and missing-amount marks | Change the category (teaches a rule, as on the web), note, tags, own-transfer flag; fill in a missing amount; split across categories; share with someone; select several to recategorize or tag |
-| Trends | Spending by category over a range, by day, top merchants, year over year; a category, tag or merchant on its own | Change the range, category, tag |
-| Budgets | This month per category, pace, the last 6 months | Change limits |
-| More → Net worth | Accounts and hand-added items, GEL total, history, cash wallet | Count cash, log cash spending, update an item's value |
-| More → Subscriptions | Confirmed and detected charges, the next one, monthly total | Confirm, dismiss |
-| More → Owed to you | People, what each owes, payments that look like repayments | Settle, forgive, reopen |
-| More → Goals | Progress, monthly amount needed, pace | Add, change, archive, restore, delete |
-| More → Reports | A month's report | Pick the month |
-| More → Import | A statement's preview: matched, new, conflicts | Import a bank .xlsx shared to the app or picked from files; confirm |
-| More → Health | Capture per source, failed parses, payments waiting for an amount | Retry failed parses |
-| More → App settings | The capture settings screen of today | |
-
-Web only, opened in the browser from More (with the browser's own password + TOTP login): Rules, Categories, Tags, Devices, Settings. They're desk work or rarely touched.
+| Activity | Transactions, paged, newest first, by day; search; quick filters and every filter of the web (dates, account, category, tag, status, kind, own transfers) | Long-press to select several: recategorize (and learn it), tag or untag |
+| A transaction | Its details, foreign amounts, where it was seen | Change the category (and learn it for the merchant), note, tags, own-transfer flag; fill in a missing amount; split across categories; share with someone |
+| Trends | Spending: summary, by category, day by day, month by month by category, top merchants. Year over year. Every merchant, searchable | Each card's range; a category or tag on its own; tap a bar or month for its payments |
+| A merchant | What it took, payments, biggest, refunds, over time, its payments | Change its category (a rule) |
+| Budgets | This month per category, pace, spending without a budget, the last 6 months | Change limits |
+| More → Net worth | Accounts with where each balance came from, hand-added items, GEL total, history, month ends, cash wallet | Card colour; count cash, log cash spending; add, update, remove an item |
+| More → Goals | Progress, monthly amount needed, pace, chart | Add, change, archive, restore, delete |
+| More → Subscriptions | Confirmed, suggested and dismissed charges, the next one, monthly total | Confirm, dismiss, back to suggestions |
+| More → Owed to you | People, what each owes, payments that look like repayments, settled shares | Settle with a repayment or in cash, forgive, reopen, remove |
+| More → Reports | A month's report | Previous and next month |
+| More → Import | A statement's preview: new, confirmed, already in | Import a bank .xlsx picked from files or shared to the app; confirm |
+| More → Rules | Coverage, AI suggestions, merchants to categorize, every rule | Accept or change a suggestion, categorize a merchant, add or delete a rule, run them again |
+| More → Categories | By kind, with what uses each | Add, rename, icon and colour, remove or merge |
+| More → Tags | Each tag's count and spending; a tag's page like a merchant's | Rename (merging), remove |
+| More → Health | Capture per source, failed messages, payments waiting for an amount, old pending ones, backups | Read failed messages again |
+| More → Devices | Paired phones | Pair another (QR and code), remove |
+| More → Settings | Your names, accounts, salary accounts, recovery codes | Save them; detect own transfers, fetch NBG rates, categorize again; new recovery codes; log out everywhere |
+| More → Capture settings | The app's own: SMS senders, apps, permissions, uploads | |
 
 **Choices (30 Oct 2026)**
 
 - Look: the web dashboard's black-and-white glass, as `Theme.kt` already draws setup and settings, so app and site look like one product. Not Material You.
 - Nothing financial is kept on the phone: screens load after the fingerprint, and offline the app shows nothing.
-- First build to try: Overview and Activity, read only, behind a switch in App settings next to the WebView. Editing comes in the next build.
-- Goals, Reports, Import and Health come to the app too (the first draft left them on the web).
+- First build: Overview and Activity, read only, behind a switch next to the WebView. The same day: every page native, the WebView removed.
 
 **Server: `/api/v1`**
 
-- Each page handler today queries `store`, `networth` and `ledger` and fills a template struct (`overviewData`, `budgetsData`, …) that mixes the data with template-only parts (`template.URL`, range controls). The data part moves into functions both sides call: the HTML handler renders it, the API handler encodes it. Web and app then show the same numbers from the same code.
-- Responses are their own structs with `json` tags (snake_case), not the `store` types. Amounts are integer minor units with a currency (principle 5); dates `YYYY-MM-DD`, times RFC 3339. The app formats amounts itself (`Money.kt`).
-- Ranges take the web's presets (`this-month`, `6m`, … in `periods.go`), so the pickers offer the same choices.
-- Errors look like `/api/app`'s today: `{"error": kind, "message": …}`. A missing or expired session gets 401 `{"error":"session"}`, and the app locks.
-
-| Endpoint | For |
-|---|---|
-| `GET /api/v1/meta` | Accounts, categories (icon key, colour), tags, currencies, people named before: what the pickers need. Kept in memory while unlocked |
-| `GET /api/v1/overview` | Overview, with its `spent` and `flow` ranges |
-| `GET /api/v1/transactions` | Activity: the web's filters, plus `page` (50 a page) |
-| `GET /api/v1/transactions/{id}` | One payment with its splits, shares and tags |
-| `PATCH /api/v1/transactions/{id}` | Category, note, tags, own-transfer flag, a missing amount |
-| `POST /api/v1/transactions/{id}/splits`, `DELETE …/splits/{sid}` | Splits |
-| `POST /api/v1/transactions/{id}/shares`, `DELETE …/shares/{sid}` | Shares |
-| `POST /api/v1/transactions/bulk` | Category or tag for several |
-| `GET /api/v1/trends`, `GET /api/v1/merchants/{id}` | Trends and a merchant on its own |
-| `GET /api/v1/budgets`, `PUT /api/v1/budgets` | Budgets |
-| `GET /api/v1/networth`, `POST /api/v1/cash/count`, `POST /api/v1/cash/expense`, `POST /api/v1/networth/items/{id}/value` | Net worth and the cash wallet |
-| `GET /api/v1/subscriptions`, `POST /api/v1/subscriptions/{id}` | Subscriptions |
-| `GET /api/v1/owed`, `POST /api/v1/owed/settle`, `POST /api/v1/shares/{id}/forgive`, `…/reopen` | Owed to you |
-| `GET /api/v1/goals`, `POST /api/v1/goals`, `PUT /api/v1/goals/{id}`, `POST /api/v1/goals/{id}/{archive,restore,delete}` | Goals |
-| `GET /api/v1/reports`, `GET /api/v1/reports/{month}` | Months with a report, and one month's |
-| `POST /api/v1/import/preview`, `POST /api/v1/import/{id}/confirm` | Statement import: the file goes up, its preview comes back, then confirm |
-| `GET /api/v1/health`, `POST /api/v1/health/retry` | Health |
-| `POST /api/v1/logout` | Ends the app's session when it locks |
+- Every page and form of the web dashboard is also `/api/v1` + its path (`GET /api/v1/budgets`, `POST /api/v1/goals/{id}/archive`, …), served by the same handler (`apiweb.go`). The app sends the same form fields as the web's forms. The handler writes into an `apiWriter`, and what a browser would have got becomes JSON:
+  - a page (`render`): its data, through the page's converter (`apipages.go`)
+  - a redirect with a flash message: `{"message": …}`, news or a problem alike, as the browser shows either
+  - the transaction editor's forms: the transaction, or 400 with the editor's message
+  - an error: `{"error": kind, "message": …}` with the same status
+- Overview, Activity and a transaction have their own handlers (`api.go`): `GET /api/v1/meta` (what the pickers need), `/overview`, `/transactions` (the web's filters, plus `page`, 50 a page), `/transactions/{id}`; and `POST /api/v1/logout`.
+- Responses are their own structs with `json` tags (snake_case), not the `store` types. Amounts are integer minor units (principle 5); dates `YYYY-MM-DD`, times RFC 3339. Ranges take the web's presets (`this-month`, `6m`, … in `periods.go`).
+- Tests (`api_test.go`, `apiweb_test.go`) check every page answers JSON, the forms answer with their message, and Overview's totals match the HTML page's.
 
 **Login: a token instead of a cookie**
 
-- The fingerprint step stays: the login key signs the server's challenge, and `/api/app/login` checks it.
-- `/api/app/login` returns the session token itself instead of a ticket when the app asks for one (`"session": "token"`); the WebView keeps getting tickets until it's removed. The app keeps the token in memory only (never on disk) and sends `Authorization: Bearer <token>`. It's an ordinary 12-hour app session, so Settings → Log out everywhere ends it too.
+- The fingerprint step stays: the login key signs the server's challenge, and `/api/app/login` checks it and returns a session token. The app keeps it in memory only (never on disk) and sends `Authorization: Bearer <token>`. It's an ordinary 12-hour app session, so Settings → Log out everywhere ends it too.
 - A request to `/api/v1/` without a bearer token gets a plain 404, like every other path the visitor can't use. One with a token that's wrong or expired gets the 401, so the app knows to lock.
-- `/api/v1/` takes the bearer token and nothing else, and nothing else takes it: no cookies there, so no cross-site requests to guard against, and the HTML pages never accept a token.
+- `/api/v1/` reads the bearer token and no cookie, so there are no cross-site requests to guard against.
 - Not signed with the upload key as well: the token already comes from a fingerprint and travels over HTTPS only, like the browser's cookie.
-- Locking (2 minutes in the background, as today) drops the token and calls `/api/v1/logout`. A killed app loses it anyway.
-- App sessions already record their phone, so removing it on Devices ends the token too, like today's cookie.
+- Locking (2 minutes in the background) drops the token and calls `/api/v1/logout`. A killed app loses it anyway.
+- App sessions record their phone, so removing it on Devices ends the token at once.
 
 **App**
 
-- The web's tab bar (Overview, Activity, … More) and a small back stack of the dashboard's own (no navigation library); pull to refresh. What the screens loaded lives in one object per unlock, dropped on lock.
-- Financial data isn't stored on the phone, like the web's `no-store` rule: screens load from the API while unlocked, and locking clears what they hold. The widget keeps the little it shows today.
-- Requests: the existing `HttpURLConnection` client, with `kotlinx.serialization` for the response types (about 20, too many to read by hand with `org.json`).
-- Charts drawn on a `Canvas` (the donut, income and spending bars), styled like the web's; no chart library.
-- Look: `Theme.kt` already matches the dashboard's black-and-white glass. Category icons: a `go generate` step turns the glyphs in `internal/web/icons.go` into Android vector drawables, so they have one source.
-- Removed once the native screens are in daily use: the WebView and `androidx.webkit`, the bar-height script, `/api/app/session` and its tickets, the dashboard's `in-app` styles and the `ge.tuxa.finance://settings` link in its menu.
+- The web's tab bar and a small back stack of the dashboard's own (no navigation library); pull to refresh; a form's message shows at the bottom. What the screens loaded lives in one object per unlock, dropped on lock.
+- Financial data isn't stored on the phone, like the web's `no-store` rule. The widget keeps the little it shows.
+- Requests: `HttpURLConnection`, with `kotlinx.serialization` for the answers (`Dashboard.kt`, `Pages.kt`).
+- Charts drawn on a `Canvas` (donut, bars, stacked bars, lines), styled like the web's; no chart library.
+- Category and interface icons: `go generate ./internal/web` turns the glyphs in `internal/web/icons.go` into Android vector drawables and `Glyphs.kt`, so they have one source; a test fails when the app's copies are stale.
+- Removed with the WebView (30 Oct 2026): `androidx.webkit`, the bar-height script, the file-picker bridge, `/api/app/session` and its tickets, the dashboard's `in-app` styles and its link to the app's settings.
 - Later, not in this phase: links to `fin.tuxa.ge` (from the bot, say) opening the native screen through Android App Links.
 
 ## 11. Security & privacy
@@ -554,7 +541,7 @@ finance/
 - [x] Outbox (SQLite) + upload worker (WorkManager, retry with backoff)
 - [x] SMS inbox catch-up after reboots, app updates and hourly
 - [x] QR pairing, Keystore keys, signed uploads
-- [x] Dashboard WebView with fingerprint login
+- [x] Dashboard WebView with fingerprint login (replaced by native screens in Phase 6)
 - [x] Home-screen widget + cash quick-add tile
 - [ ] One-time history import from the SMS inbox
 - [x] Run alongside MacroDroid and compare captures on the Health page (20–28 Oct 2026; MacroDroid uninstalled on 28 Oct when its free weeks ran out, the app captures alone since)
@@ -576,7 +563,7 @@ finance/
 
 ### Phase 6: Native dashboard
 
-**Decided 30 Oct 2026:** the app's dashboard as native screens instead of a WebView (section 10.2). Built on the `native-dashboard` branch.
+**Decided 30 Oct 2026:** the app's dashboard as native screens instead of a WebView (section 10.2).
 
 First build (Overview and Activity, read only):
 - [x] Bearer sessions from the fingerprint login; `/api/v1` behind them
@@ -584,17 +571,18 @@ First build (Overview and Activity, read only):
 - [x] `/api/v1/meta`, `/overview`, `/transactions`, `/transactions/{id}`, `/logout`; tests that the API's totals match the HTML page's
 - [x] Category icons generated from `icons.go` (`go generate ./internal/web`; a test fails when they're stale)
 - [x] App: API client and response types, tab bar (Overview, Activity, More), transaction details, behind a switch in Capture settings; the WebView stays the default
+
+Then, the same day (every page native, decided 30 Oct 2026):
+- [x] Every page and form of the web also `/api/v1` + its path, from the same handlers (`apiweb.go`), with tests
+- [x] Activity: every filter; selecting several to recategorize or tag. A transaction: category (and learning it), note, tags, own-transfer flag, missing amount, splits, shares
+- [x] Trends, a merchant, Budgets
+- [x] More: Net worth and cash, Goals, Subscriptions, Owed to you, Reports, Import (a picked or shared .xlsx), Rules, Categories, Tags, Health, Devices, Settings
+- [x] The WebView removed from the app (and `androidx.webkit`), the login tickets and `in-app` styles from the server
 - [ ] Tried on the phone against the updated server
 
-Then:
-- [ ] Activity edits: category, note, tags, own-transfer flag, missing amount; then splits, shares, several at once
-- [ ] Trends, Budgets
-- [ ] More: Net worth and cash, Subscriptions, Owed to you, Goals (with editing), Reports, Import (share an .xlsx to the app), Health; browser links for the rest
-- [ ] Native by default; WebView, login tickets and `in-app` styles removed
-
 **Done when:**
-- a week of daily use without needing the WebView,
-- the WebView code is gone from the app and the server.
+- a week of daily use on the phone without missing anything from the web,
+- the WebView code is gone from the app and the server (done 30 Oct 2026).
 
 ## 15. Risks & mitigations
 

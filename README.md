@@ -87,9 +87,9 @@ internal/money    amounts in minor units: parsing and formatting
 internal/textutil Georgian-aware string helpers
 internal/auth     password + TOTP login, sessions, recovery codes
 internal/mask     masking of IBANs, cards, IDs, phones, names
-internal/web      dashboard (html/template + htmx + Chart.js, embedded)
+internal/web      dashboard (html/template + htmx + Chart.js, embedded) and the app's /api/v1
 deploy/           systemd unit, server setup, deploy and backup scripts
-android/          the phone app (Kotlin, Compose): capture, outbox, widget
+android/          the phone app (Kotlin, Compose): capture, outbox, widget, the dashboard
 docs/ANDROID.md      building, installing and pairing the phone app
 docs/STATEMENTS.md   exporting statements, teaching the parser a new format
 docs/FEATURES.md     every feature, numbered
