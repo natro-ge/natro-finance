@@ -69,10 +69,11 @@ type donutData struct {
 }
 
 type flowData struct {
-	Labels   []string    `json:"labels"`
-	Income   []float64   `json:"income"`
-	Spending []float64   `json:"spending"`
-	Ranges   [][2]string `json:"ranges"`
+	Labels   []string       `json:"labels"`
+	Income   []float64      `json:"income"`
+	Spending []float64      `json:"spending"`
+	Ranges   [][2]string    `json:"ranges"`
+	Totals   []store.Totals `json:"-"` // the same in minor units, for the app's API
 }
 
 type catRow struct {
@@ -138,7 +139,17 @@ func (s *Server) spendBreakdown(ctx context.Context, p period, sc store.Scope) (
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	d, err := s.overviewPage(r.Context(), r.URL)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})
+}
+
+// overviewPage is the Overview's data, for the page and the app's API alike.
+// The address carries each card's range (spent, flow).
+func (s *Server) overviewPage(ctx context.Context, u *url.URL) (overviewData, error) {
 	now := s.Now().In(store.Tbilisi)
 	thisStart := store.MonthStart(now)
 	prevStart := thisStart.AddDate(0, -1, 0)
@@ -146,43 +157,36 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 
 	d := overviewData{Month: thisStart.Format("January 2006"), PrevMonth: prevStart.Format("January"),
 		MonthFrom: thisStart.Format(store.DateLayout)}
-	rg, err := s.ranges(ctx, r.URL)
+	rg, err := s.ranges(ctx, u)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	if d.This, err = store.PeriodTotals(ctx, s.DB, thisStart, nextStart); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	if d.Prev, err = store.PeriodTotals(ctx, s.DB, prevStart, thisStart); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	samePoint := prevStart.Add(now.Sub(thisStart))
 	if samePoint.After(thisStart) {
 		samePoint = thisStart
 	}
 	if d.PrevSamePoint, err = store.PeriodTotals(ctx, s.DB, prevStart, samePoint); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	yearAgo := thisStart.AddDate(-1, 0, 0)
 	if first, err := store.FirstTransaction(ctx, s.DB); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	} else if !first.IsZero() && !yearAgo.Before(first) {
 		if d.YearAgo, err = store.Spending(ctx, s.DB, yearAgo, yearAgo.Add(now.Sub(thisStart)), store.Scope{}); err != nil {
-			s.fail(w, err)
-			return
+			return d, err
 		}
 		d.YearAgoLabel = yearAgo.Format("Jan 2006")
 	}
 	spent := rg.get("spent", "this-month", false)
 	d.SpentCtl = rg.ctl(spent, "spent-card")
 	if d.Spent, d.PrevLabel, err = s.spendBreakdown(ctx, spent, store.Scope{}); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 
 	// Income and spending: the chart's months, plus a gain-or-loss row for
@@ -192,16 +196,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	listFrom := maxTime(thisStart.AddDate(0, -23, 0), store.MonthStart(rg.first))
 	byMonth, err := store.MonthlyTotals(ctx, s.DB, minTime(flow.From, listFrom), maxTime(flow.To, nextStart))
 	if err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	if flow.Days() > 31 {
 		for _, b := range buckets(flow.From, flow.To, "month") {
 			t := byMonth[b.From.Format("2006-01")]
 			if b.From.Day() != 1 || b.To.Day() != 1 { // a partial month counts only its days
 				if t, err = store.PeriodTotals(ctx, s.DB, b.From, b.To); err != nil {
-					s.fail(w, err)
-					return
+					return d, err
 				}
 			}
 			d.Flow.add(b, t, b.From.Format("Jan ’06"))
@@ -210,8 +212,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		for _, b := range buckets(flow.From, flow.To, "day") {
 			t, err := store.PeriodTotals(ctx, s.DB, b.From, b.To)
 			if err != nil {
-				s.fail(w, err)
-				return
+				return d, err
 			}
 			d.Flow.add(b, t, b.From.Format("2 Jan"))
 		}
@@ -221,23 +222,19 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if d.Latest, _, err = store.ListTransactions(ctx, s.DB, store.TxFilter{Limit: 10}); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	if d.Coverage, err = store.GetCoverage(ctx, s.DB); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	book, err := networth.Load(ctx, s.DB)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	d.NetWorth = book.Now(now)
-	d.Cards = bankCards(d.NetWorth, r.URL.RequestURI(), false)
+	d.Cards = bankCards(d.NetWorth, u.RequestURI(), false)
 	if d.Budgets, err = store.Budgets(ctx, s.DB, now); err != nil {
-		s.fail(w, err)
-		return
+		return d, err
 	}
 	d.BudgetTop = d.Budgets.Budgeted()
 	if n := len(d.BudgetTop); n > 6 {
@@ -245,7 +242,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	d.NetWorthPrev = book.TotalAt(thisStart.AddDate(0, 0, -1).Format(store.DateLayout))
 	d.HasData = d.Coverage.Total+d.Coverage.Internal > 0
-	s.render(w, r, "overview", page{Title: "Overview", Active: "overview", D: d})
+	return d, nil
 }
 
 func (f *flowData) add(b bucket, t store.Totals, label string) {
@@ -253,6 +250,7 @@ func (f *flowData) add(b bucket, t store.Totals, label string) {
 	f.Income = append(f.Income, float64(t.Income)/100)
 	f.Spending = append(f.Spending, float64(t.Spending)/100)
 	f.Ranges = append(f.Ranges, [2]string{b.From.Format(store.DateLayout), b.To.AddDate(0, 0, -1).Format(store.DateLayout)})
+	f.Totals = append(f.Totals, t)
 }
 
 // ---------- Transactions ----------

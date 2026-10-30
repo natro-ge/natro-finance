@@ -341,6 +341,7 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root.HandleFunc("POST /api/app/session", s.appSession)
 	root.HandleFunc("POST /api/app/summary", s.appSigned(s.appSummary))
 	root.HandleFunc("POST /api/app/cash", s.appSigned(s.appCash))
+	root.Handle("/api/v1/", s.apiV1())
 	if s.Ingest != nil {
 		root.Handle("/ingest", s.Ingest)
 		root.Handle("/ingest/", s.Ingest)

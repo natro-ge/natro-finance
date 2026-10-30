@@ -135,6 +135,25 @@ func TestAppAPI(t *testing.T) {
 		t.Errorf("dashboard with the app's session = %d", rec.Code)
 	}
 
+	// The native screens ask for the token itself and use it on /api/v1.
+	json.Unmarshal(signed("/api/app/challenge", "{}").Body.Bytes(), &ch)
+	tokenLogin, _ := json.Marshal(map[string]string{"challenge": ch.Challenge, "signature": sign(login, device.LoginText(paired.DeviceID, ch.Challenge)), "session": "token"})
+	var appToken struct {
+		Token     string
+		ExpiresIn int `json:"expires_in"`
+	}
+	if rec := signed("/api/app/login", string(tokenLogin)); json.Unmarshal(rec.Body.Bytes(), &appToken) != nil || appToken.Token == "" || appToken.ExpiresIn != 12*3600 {
+		t.Fatalf("token login = %d %s", rec.Code, rec.Body.String())
+	}
+	api := func() int {
+		r := httptest.NewRequest("GET", "/api/v1/meta", nil)
+		r.Header.Set("Authorization", "Bearer "+appToken.Token)
+		return do(r).Code
+	}
+	if code := api(); code != 200 {
+		t.Errorf("api with the app's token = %d", code)
+	}
+
 	// Widget data.
 	rec = signed("/api/app/summary", "{}")
 	var sum struct {
@@ -175,5 +194,8 @@ func TestAppAPI(t *testing.T) {
 	page.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
 	if rec := do(page); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
 		t.Errorf("dashboard after the phone was removed = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if code := api(); code != http.StatusUnauthorized {
+		t.Errorf("api after the phone was removed = %d", code)
 	}
 }

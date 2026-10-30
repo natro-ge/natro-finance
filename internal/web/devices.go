@@ -205,6 +205,9 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request, d device.Devic
 	var req struct {
 		Challenge string `json:"challenge"`
 		Signature string `json:"signature"`
+		// "token": the session token itself, for the native screens'
+		// /api/v1 (api.go). Otherwise a ticket for the WebView.
+		Session string `json:"session"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		appError(w, http.StatusBadRequest, "bad_request", "body must be JSON")
@@ -218,6 +221,10 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request, d device.Devic
 	token, err := s.Auth.AppSession(r.Context(), d.ID, s.ClientIP(r), "Finance app · "+d.Name)
 	if err != nil {
 		s.fail(w, err)
+		return
+	}
+	if req.Session == "token" {
+		writeJSON(w, http.StatusOK, map[string]any{"token": token, "expires_in": int(auth.AppSessionTTL.Seconds())})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": s.putTicket(token), "expires_in": int(ticketTTL.Seconds())})
