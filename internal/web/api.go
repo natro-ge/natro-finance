@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -33,6 +34,7 @@ func (s *Server) apiV1() http.Handler {
 	mux.HandleFunc("GET /api/v1/transactions", s.apiTransactions)
 	mux.HandleFunc("GET /api/v1/transactions/{id}", s.apiTransaction)
 	mux.HandleFunc("POST /api/v1/logout", s.apiLogout)
+	s.apiRoutes(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r)
 		if _, pattern := mux.Handler(r); pattern == "" || (!ok && !s.NoAuth) {
@@ -207,6 +209,7 @@ type apiNetWorth struct {
 }
 
 type apiCard struct {
+	ID       int64         `json:"id"` // its first account: the colour form's
 	Bank     string        `json:"bank"`
 	Name     string        `json:"name"`
 	Number   string        `json:"number"`
@@ -220,6 +223,22 @@ type apiCardLine struct {
 	Known        bool   `json:"known"`
 	BalanceMinor int64  `json:"balance_minor"`
 	GELMinor     int64  `json:"gel_minor"`
+	HasRate      bool   `json:"has_rate"`
+	AnchorAt     string `json:"anchor_at"` // when the bank last stated the balance
+	Source       string `json:"source"`    // where that came from
+	After        int    `json:"after"`     // captures since, not yet in a statement
+}
+
+func apiCards(cards []bankCard) []apiCard {
+	out := []apiCard{}
+	for _, c := range cards {
+		ac := apiCard{ID: c.ID, Bank: c.Bank, Name: c.Name, Number: c.Number, Color: c.Color, GELMinor: c.GEL, Lines: []apiCardLine{}}
+		for _, l := range c.Lines {
+			ac.Lines = append(ac.Lines, apiCardLine{l.Currency, l.Known, l.Balance, l.GEL, l.HasRate, apiTime(l.AnchorAt), l.Source, l.After})
+		}
+		out = append(out, ac)
+	}
+	return out
 }
 
 type apiBudget struct {
@@ -247,6 +266,18 @@ type apiSpent struct {
 	TotalMinor   int64              `json:"total_minor"`
 	ComparedWith string             `json:"compared_with"` // "the month before"
 	Categories   []apiCategoryTotal `json:"categories"`
+}
+
+func toAPISpent(b breakdown, comparedWith string) apiSpent {
+	s := apiSpent{Range: toAPIRange(b.P), TotalMinor: b.Total, ComparedWith: comparedWith, Categories: []apiCategoryTotal{}}
+	for _, c := range b.Rows {
+		s.Categories = append(s.Categories, apiCategoryTotal{c.CategoryID, c.Name, iconID(c.Icon), categoryColor(c.Icon), c.Amount, c.Prev, c.Count})
+	}
+	return s
+}
+
+func toAPIBudget(b store.BudgetLine) apiBudget {
+	return apiBudget{b.CategoryID, b.Name, iconID(b.Icon), categoryColor(b.Icon), b.Limit, b.Spent, b.Percent()}
 }
 
 type apiFlowPoint struct {
@@ -298,8 +329,8 @@ func (s *Server) apiOverview(w http.ResponseWriter, r *http.Request) {
 	o := apiOverview{
 		Month: d.MonthFrom[:7], ThisMonth: toAPITotals(d.This), LastMonth: toAPITotals(d.Prev), LastMonthSoFar: toAPITotals(d.PrevSamePoint),
 		NetWorth: apiNetWorth{d.NetWorth.Total, d.NetWorthPrev, d.NetWorth.Assets, d.NetWorth.Debts, d.NetWorth.Owed, d.NetWorth.NoRate},
-		Cards:    []apiCard{}, Budgets: []apiBudget{}, BudgetsMore: d.BudgetMore, BudgetDaysLeft: d.Budgets.DaysLeft,
-		Spent: apiSpent{Range: toAPIRange(d.Spent.P), TotalMinor: d.Spent.Total, ComparedWith: d.PrevLabel, Categories: []apiCategoryTotal{}},
+		Cards:    apiCards(d.Cards), Budgets: []apiBudget{}, BudgetsMore: d.BudgetMore, BudgetDaysLeft: d.Budgets.DaysLeft,
+		Spent: toAPISpent(d.Spent, d.PrevLabel),
 		Flow:  apiFlow{Range: toAPIRange(d.FlowCtl.P), Points: []apiFlowPoint{}}, Months: []apiMonth{},
 		Latest: apiTxs(d.Latest), Uncategorized: d.Coverage.Uncategorized, HasData: d.HasData,
 	}
@@ -309,19 +340,8 @@ func (s *Server) apiOverview(w http.ResponseWriter, r *http.Request) {
 	if d.YearAgoLabel != "" {
 		o.YearAgoMinor = &d.YearAgo
 	}
-	for _, c := range d.Cards {
-		ac := apiCard{Bank: c.Bank, Name: c.Name, Number: c.Number, Color: c.Color, GELMinor: c.GEL, Lines: []apiCardLine{}}
-		for _, l := range c.Lines {
-			ac.Lines = append(ac.Lines, apiCardLine{l.Currency, l.Known, l.Balance, l.GEL})
-		}
-		o.Cards = append(o.Cards, ac)
-	}
 	for _, b := range d.BudgetTop {
-		o.Budgets = append(o.Budgets, apiBudget{b.CategoryID, b.Name, iconID(b.Icon), categoryColor(b.Icon), b.Limit, b.Spent, b.Percent()})
-	}
-	for _, c := range d.Spent.Rows {
-		o.Spent.Categories = append(o.Spent.Categories, apiCategoryTotal{c.CategoryID, c.Name, iconID(c.Icon), categoryColor(c.Icon),
-			c.Amount, c.Prev, c.Count})
+		o.Budgets = append(o.Budgets, toAPIBudget(b))
 	}
 	for i, t := range d.Flow.Totals {
 		o.Flow.Points = append(o.Flow.Points, apiFlowPoint{d.Flow.Labels[i], d.Flow.Ranges[i][0], d.Flow.Ranges[i][1], t.Income, t.Spending})
@@ -472,13 +492,12 @@ type apiTxDetail struct {
 
 // apiTransaction is one payment with its splits and shares.
 func (s *Server) apiTransaction(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	id, err := pathID(r)
 	if err != nil {
 		appError(w, http.StatusNotFound, "not_found", "No such transaction.")
 		return
 	}
-	t, err := store.GetTxView(ctx, s.DB, id)
+	d, err := s.txDetail(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		appError(w, http.StatusNotFound, "not_found", "No such transaction.")
 		return
@@ -486,15 +505,23 @@ func (s *Server) apiTransaction(w http.ResponseWriter, r *http.Request) {
 		apiFail(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+// txDetail is a transaction as its details screen shows it; the editor's
+// forms answer with it too.
+func (s *Server) txDetail(ctx context.Context, id int64) (apiTxDetail, error) {
+	t, err := store.GetTxView(ctx, s.DB, id)
+	if err != nil {
+		return apiTxDetail{}, err
+	}
 	splits, err := store.SplitsOf(ctx, s.DB, id)
 	if err != nil {
-		apiFail(w, err)
-		return
+		return apiTxDetail{}, err
 	}
 	shares, err := store.SharesOf(ctx, s.DB, id)
 	if err != nil {
-		apiFail(w, err)
-		return
+		return apiTxDetail{}, err
 	}
 	d := apiTxDetail{apiTx: toAPITx(t), Merchant: t.MerchantName, Counterparty: t.Counterparty, Sources: store.SourceLabel(t.Sources),
 		Splits: []apiSplit{}, Shares: []apiShare{}}
@@ -504,5 +531,5 @@ func (s *Server) apiTransaction(w http.ResponseWriter, r *http.Request) {
 	for _, sh := range shares {
 		d.Shares = append(d.Shares, apiShare{sh.ID, sh.Person, sh.Minor, sh.Status})
 	}
-	writeJSON(w, http.StatusOK, d)
+	return d, nil
 }

@@ -28,12 +28,8 @@ import (
 
 // ---------- Devices page: pair the phone app (PLAN.md section 10.1) ----------
 
-// AppScheme is the link scheme the Android app opens (pairing QR codes, and
-// the dashboard's link to the app's own settings).
+// AppScheme is the link scheme the Android app opens (pairing QR codes).
 const AppScheme = "ge.tuxa.finance"
-
-// AppUserAgent is in the user agent of the app's WebView.
-const AppUserAgent = "FinanceApp/"
 
 type devicesData struct {
 	Devices []device.Device
@@ -199,15 +195,12 @@ func (s *Server) appChallenge(w http.ResponseWriter, r *http.Request, d device.D
 		"expires_in": int(device.ChallengeTTL.Seconds())})
 }
 
-// appLogin turns a fingerprint-signed challenge into a dashboard session for
-// the app's WebView.
+// appLogin turns a fingerprint-signed challenge into a session for the app:
+// the token its dashboard sends to /api/v1 (api.go).
 func (s *Server) appLogin(w http.ResponseWriter, r *http.Request, d device.Device, body []byte) {
 	var req struct {
 		Challenge string `json:"challenge"`
 		Signature string `json:"signature"`
-		// "token": the session token itself, for the native screens'
-		// /api/v1 (api.go). Otherwise a ticket for the WebView.
-		Session string `json:"session"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		appError(w, http.StatusBadRequest, "bad_request", "body must be JSON")
@@ -223,59 +216,7 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request, d device.Devic
 		s.fail(w, err)
 		return
 	}
-	if req.Session == "token" {
-		writeJSON(w, http.StatusOK, map[string]any{"token": token, "expires_in": int(auth.AppSessionTTL.Seconds())})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ticket": s.putTicket(token), "expires_in": int(ticketTTL.Seconds())})
-}
-
-// ticketTTL is how long the WebView has to trade a login ticket for its cookie.
-const ticketTTL = time.Minute
-
-type ticket struct {
-	token   string
-	expires time.Time
-}
-
-// putTicket keeps a new session behind a one-time ticket. The WebView posts
-// it to /api/app/session, and the server sets the cookie itself, exactly as
-// for a browser login.
-func (s *Server) putTicket(token string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	if s.tickets == nil {
-		s.tickets = map[string]ticket{}
-	}
-	for k, t := range s.tickets {
-		if now.After(t.expires) {
-			delete(s.tickets, k)
-		}
-	}
-	k := newToken()
-	s.tickets[k] = ticket{token: token, expires: now.Add(ticketTTL)}
-	return k
-}
-
-// appSession is the WebView's first page after a fingerprint login: the
-// ticket becomes the session cookie, then the dashboard opens.
-func (s *Server) appSession(w http.ResponseWriter, r *http.Request) {
-	// WebView.postUrl may not label its body as a form, so it's read as one regardless.
-	body, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
-	vals, _ := url.ParseQuery(string(body))
-	k := vals.Get("ticket")
-	s.mu.Lock()
-	t, ok := s.tickets[k]
-	delete(s.tickets, k)
-	s.mu.Unlock()
-	if !ok || time.Now().After(t.expires) {
-		log.Printf("app api: no valid login ticket from %s (%d bytes, Content-Type %q)", s.ClientIP(r), len(body), r.Header.Get("Content-Type"))
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	setSessionCookie(w, t.token, int(auth.AppSessionTTL.Seconds()))
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "expires_in": int(auth.AppSessionTTL.Seconds())})
 }
 
 // appSummary is the widget's and quick-add's data: this month's spending,

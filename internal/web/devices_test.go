@@ -103,48 +103,17 @@ func TestAppAPI(t *testing.T) {
 	}
 	json.Unmarshal(signed("/api/app/challenge", "{}").Body.Bytes(), &ch)
 	good, _ := json.Marshal(map[string]string{"challenge": ch.Challenge, "signature": sign(login, device.LoginText(paired.DeviceID, ch.Challenge))})
-	rec = signed("/api/app/login", string(good))
-	var issued struct{ Ticket string }
-	if json.Unmarshal(rec.Body.Bytes(), &issued); rec.Code != 200 || issued.Ticket == "" {
-		t.Fatalf("login = %d %s", rec.Code, rec.Body.String())
-	}
-	// The WebView trades the ticket for the cookie; a ticket works once.
-	session := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/api/app/session", strings.NewReader("ticket="+issued.Ticket))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		return do(r)
-	}
-	rec = session()
-	var cookie *http.Cookie
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookie {
-			cookie = c
-		}
-	}
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" || cookie == nil || cookie.MaxAge != 12*3600 || !cookie.HttpOnly {
-		t.Fatalf("session = %d %q %+v", rec.Code, rec.Header().Get("Location"), cookie)
-	}
-	if rec := session(); rec.Header().Get("Location") != "/login" {
-		t.Errorf("ticket used twice: %d %q", rec.Code, rec.Header().Get("Location"))
-	}
-	page := httptest.NewRequest("GET", "/devices", nil)
-	page.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
-	page.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 16) "+AppUserAgent+"1.0")
-	rec = do(page)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Test phone") || !strings.Contains(rec.Body.String(), AppScheme+"://settings") {
-		t.Errorf("dashboard with the app's session = %d", rec.Code)
-	}
-
-	// The native screens ask for the token itself and use it on /api/v1.
-	json.Unmarshal(signed("/api/app/challenge", "{}").Body.Bytes(), &ch)
-	tokenLogin, _ := json.Marshal(map[string]string{"challenge": ch.Challenge, "signature": sign(login, device.LoginText(paired.DeviceID, ch.Challenge)), "session": "token"})
 	var appToken struct {
 		Token     string
 		ExpiresIn int `json:"expires_in"`
 	}
-	if rec := signed("/api/app/login", string(tokenLogin)); json.Unmarshal(rec.Body.Bytes(), &appToken) != nil || appToken.Token == "" || appToken.ExpiresIn != 12*3600 {
-		t.Fatalf("token login = %d %s", rec.Code, rec.Body.String())
+	if rec := signed("/api/app/login", string(good)); json.Unmarshal(rec.Body.Bytes(), &appToken) != nil || appToken.Token == "" || appToken.ExpiresIn != 12*3600 {
+		t.Fatalf("login = %d %s", rec.Code, rec.Body.String())
 	}
+	if rec := signed("/api/app/login", string(good)); rec.Code != http.StatusForbidden {
+		t.Errorf("challenge used twice = %d", rec.Code)
+	}
+	// The app's dashboard works with the token; the WebView's ticket door is gone.
 	api := func() int {
 		r := httptest.NewRequest("GET", "/api/v1/meta", nil)
 		r.Header.Set("Authorization", "Bearer "+appToken.Token)
@@ -152,6 +121,9 @@ func TestAppAPI(t *testing.T) {
 	}
 	if code := api(); code != 200 {
 		t.Errorf("api with the app's token = %d", code)
+	}
+	if rec := do(httptest.NewRequest("POST", "/api/app/session", strings.NewReader("ticket=x"))); rec.Code != 404 {
+		t.Errorf("/api/app/session = %d", rec.Code)
 	}
 
 	// Widget data.
@@ -188,12 +160,6 @@ func TestAppAPI(t *testing.T) {
 	srv.Devices.Revoke(ctx, paired.DeviceID)
 	if rec := signed("/api/app/summary", "{}"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "revoked") {
 		t.Errorf("revoked = %d %s", rec.Code, rec.Body.String())
-	}
-	// (No password was set up here, so a visitor without a session goes to /setup.)
-	page = httptest.NewRequest("GET", "/devices", nil)
-	page.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
-	if rec := do(page); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
-		t.Errorf("dashboard after the phone was removed = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if code := api(); code != http.StatusUnauthorized {
 		t.Errorf("api after the phone was removed = %d", code)

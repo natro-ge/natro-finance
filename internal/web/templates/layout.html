@@ -1,5 +1,5 @@
 {{define "layout"}}<!doctype html>
-<html lang="en"{{if .InApp}} class="in-app"{{end}}>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -51,7 +51,6 @@
     <p class="nav-label">System</p>
     <a href="/health" {{if eq .Active "health"}}aria-current="page"{{end}}>{{icon "pulse"}}<span>Health</span></a>
     <a href="/devices" {{if eq .Active "devices"}}aria-current="page"{{end}}>{{icon "phone"}}<span>Devices</span></a>
-    {{if .InApp}}<a href="ge.tuxa.finance://settings" hx-boost="false">{{icon "sliders"}}<span>App settings</span></a>{{end}}
     <a href="/settings" {{if eq .Active "settings"}}aria-current="page"{{end}}>{{icon "settings"}}<span>Settings</span></a>
   </nav>
   {{if .ShowLogout}}

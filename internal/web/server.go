@@ -66,7 +66,6 @@ type Server struct {
 
 	mu       sync.Mutex
 	previews map[string]*pendingImport
-	tickets  map[string]ticket // app logins waiting for the WebView (devices.go)
 }
 
 type pendingImport struct {
@@ -280,11 +279,14 @@ type page struct {
 	Flash      string
 	Bare       bool // login/setup: no navigation
 	ShowLogout bool
-	InApp      bool // opened in the Android app's WebView: link to the app's own settings
 	D          any
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p page) {
+	if a := apiOf(w); a != nil {
+		a.page(name, p.D)
+		return
+	}
 	t, ok := s.pages[name]
 	if !ok {
 		http.Error(w, "no template "+name, http.StatusInternalServerError)
@@ -294,7 +296,6 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p p
 		p.Flash = r.URL.Query().Get("flash")
 	}
 	p.ShowLogout = !p.Bare && !s.NoAuth
-	p.InApp = strings.Contains(r.UserAgent(), AppUserAgent)
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.fail(w, err)
@@ -306,6 +307,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p p
 
 // renderPartial renders a named template from partials.html (htmx swaps).
 func (s *Server) renderPartial(w http.ResponseWriter, name string, data any) {
+	if a := apiOf(w); a != nil {
+		a.partial(name, data)
+		return
+	}
 	var buf bytes.Buffer
 	if err := s.pages["partials"].ExecuteTemplate(&buf, name, data); err != nil {
 		s.fail(w, err)
@@ -338,7 +343,6 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root.HandleFunc("POST /api/app/pair", s.appPair)
 	root.HandleFunc("POST /api/app/challenge", s.appSigned(s.appChallenge))
 	root.HandleFunc("POST /api/app/login", s.appSigned(s.appLogin))
-	root.HandleFunc("POST /api/app/session", s.appSession)
 	root.HandleFunc("POST /api/app/summary", s.appSigned(s.appSummary))
 	root.HandleFunc("POST /api/app/cash", s.appSigned(s.appCash))
 	root.Handle("/api/v1/", s.apiV1())
