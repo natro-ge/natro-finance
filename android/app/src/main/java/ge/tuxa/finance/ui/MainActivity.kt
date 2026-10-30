@@ -53,6 +53,7 @@ import ge.tuxa.finance.R
 import ge.tuxa.finance.data.Prefs
 import ge.tuxa.finance.net.Api
 import ge.tuxa.finance.net.ApiException
+import ge.tuxa.finance.net.DashboardApi
 import ge.tuxa.finance.net.Keys
 import ge.tuxa.finance.net.Signer
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,11 @@ class MainActivity : FragmentActivity() {
     private var lock by mutableStateOf<Lock>(Lock.Locked)
     private var pairLink by mutableStateOf<PairLink?>(null)
 
+    /** The dashboard as native screens (App settings → Native dashboard) instead of the WebView. */
+    private var nativeMode by mutableStateOf(false)
+    /** The native dashboard while it's unlocked; null when locked. */
+    private var native by mutableStateOf<DashboardSession?>(null)
+
     private var web: WebView? = null
     private var stoppedAt = 0L
     private var autoPrompted = false
@@ -95,6 +101,7 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        nativeMode = prefs.nativeDashboard
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), promptCallback)
         takeIntent(intent)
         refreshScreen()
@@ -133,6 +140,11 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         refreshScreen()
+        // Switched between the native dashboard and the WebView in App settings: log in again for the other one.
+        if (prefs.nativeDashboard != nativeMode) {
+            lockNow()
+            nativeMode = prefs.nativeDashboard
+        }
         if (screen == Screen.Dashboard && lock == Lock.Locked && !autoPrompted && !prefs.revoked) {
             autoPrompted = true
             unlock()
@@ -174,6 +186,25 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun Dashboard() {
+        if (nativeMode) {
+            val session = native
+            if (lock == Lock.Open && session != null) {
+                NativeDashboard(
+                    session,
+                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                    onUseWeb = { useWeb() },
+                    onLock = { lockNow() },
+                )
+            } else {
+                LockScreen(
+                    server = prefs.server, lock = lock, revoked = prefs.revoked,
+                    onUnlock = { unlock() },
+                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                    onPairAgain = { pairLink = null; screen = Screen.Setup },
+                )
+            }
+            return
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { webView().also { (it.parent as? ViewGroup)?.removeView(it) } },
@@ -245,8 +276,14 @@ class MainActivity : FragmentActivity() {
             }
             lifecycleScope.launch {
                 try {
-                    val ticket = withContext(Dispatchers.IO) { Api(this@MainActivity).login(challenge, signed) }
-                    openSession(ticket)
+                    if (nativeMode) {
+                        val token = withContext(Dispatchers.IO) { Api(this@MainActivity).loginToken(challenge, signed) }
+                        native = DashboardSession(DashboardApi(prefs.server, token), onEnded = ::sessionEnded)
+                        lock = Lock.Open
+                    } else {
+                        val ticket = withContext(Dispatchers.IO) { Api(this@MainActivity).login(challenge, signed) }
+                        openSession(ticket)
+                    }
                 } catch (e: ApiException) {
                     lock = Lock.Failed(e.message.orEmpty(), repair = e.kind == ApiException.Kind.REVOKED)
                 } catch (e: Exception) {
@@ -269,16 +306,34 @@ class MainActivity : FragmentActivity() {
         webView().postUrl(prefs.server + "/api/app/session", ("ticket=" + URLEncoder.encode(ticket, "UTF-8")).toByteArray())
     }
 
-    /** Closes the dashboard: its session cookie goes, the page goes blank. */
+    /** Closes the dashboard: the native screens' data and token go, or the WebView's cookie and page. */
     private fun lockNow() {
         lock = Lock.Locked
         autoPrompted = false
+        native?.let { s ->
+            native = null
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { s.api.logout() } }
+        }
         web?.apply {
             stopLoading()
             loadUrl("about:blank")
             clearHistory()
         }
         CookieManager.getInstance().removeAllCookies(null)
+    }
+
+    /** The native dashboard's session ran out (or was ended): ask for the fingerprint again. */
+    private fun sessionEnded() {
+        lockNow()
+        unlock()
+    }
+
+    /** More → Use the web dashboard: the preview goes off, and the WebView opens after the fingerprint. */
+    private fun useWeb() {
+        prefs.nativeDashboard = false
+        lockNow()
+        nativeMode = false
+        unlock()
     }
 
     // ---------- The dashboard's WebView ----------

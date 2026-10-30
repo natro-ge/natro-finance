@@ -21,6 +21,8 @@ class ApiException(val kind: Kind, message: String) : Exception(message) {
         REFUSED,
         /** Something broke on the server. */
         SERVER,
+        /** The native dashboard's session ended: unlock again. */
+        SESSION,
     }
 }
 
@@ -69,6 +71,16 @@ class Api(context: Context) {
     fun login(challenge: String, signature: String): String =
         ok(signedPost("/api/app/login", JSONObject().put("challenge", challenge).put("signature", signature).toString()))
             .getString("ticket")
+
+    /** The session token itself, for the native dashboard's [DashboardApi]. */
+    fun loginToken(challenge: String, signature: String): String =
+        ok(signedPost("/api/app/login", JSONObject().put("challenge", challenge).put("signature", signature)
+            .put("session", "token").toString()))
+            .optString("token").ifEmpty {
+                // A server from before the native dashboard answers with a WebView ticket.
+                throw ApiException(ApiException.Kind.REFUSED,
+                    "The server doesn't have the native dashboard yet: update it, or turn the native dashboard off in Capture settings.")
+            }
 
     fun summary(): JSONObject = ok(signedPost("/api/app/summary", "{}"))
 

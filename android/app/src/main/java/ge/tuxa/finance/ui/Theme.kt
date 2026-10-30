@@ -55,6 +55,9 @@ object Palette {
     val green = Color(0xFF30D158)
     val red = Color(0xFFFF453A)
     val orange = Color(0xFFFF9F0A)
+    val yellow = Color(0xFFFFD60A)
+    /** Floating bars over content (the tab bar). */
+    val barGlass = Color(0xB81C1C1E)
 }
 
 @Composable

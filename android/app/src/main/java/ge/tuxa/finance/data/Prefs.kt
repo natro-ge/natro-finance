@@ -31,6 +31,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("setup_done", false)
         set(v) = p.edit { putBoolean("setup_done", v) }
 
+    /** The dashboard as native screens instead of the WebView (PLAN.md section 10.2). */
+    var nativeDashboard: Boolean
+        get() = p.getBoolean("native_dashboard", false)
+        set(v) = p.edit { putBoolean("native_dashboard", v) }
+
     var captureSms: Boolean
         get() = p.getBoolean("capture_sms", true)
         set(v) = p.edit { putBoolean("capture_sms", v) }

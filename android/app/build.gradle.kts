@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // Release signing comes from keystore.properties (not in git): storeFile,
@@ -85,6 +86,8 @@ dependencies {
     implementation("androidx.webkit:webkit:1.17.1")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // The native dashboard's /api/v1 answers.
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
