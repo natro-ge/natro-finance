@@ -215,7 +215,7 @@ func (s *Server) appLogin(w http.ResponseWriter, r *http.Request, d device.Devic
 		appError(w, http.StatusForbidden, "bad_login", err.Error())
 		return
 	}
-	token, err := s.Auth.AppSession(r.Context(), s.ClientIP(r), "Finance app · "+d.Name)
+	token, err := s.Auth.AppSession(r.Context(), d.ID, s.ClientIP(r), "Finance app · "+d.Name)
 	if err != nil {
 		s.fail(w, err)
 		return

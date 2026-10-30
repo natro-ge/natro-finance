@@ -130,6 +130,38 @@ func TestLoginFlow(t *testing.T) {
 	}
 }
 
+func TestAppSessionEndsWithItsPhone(t *testing.T) {
+	ctx := context.Background()
+	m, c, secret, _ := setup(t)
+	c.t = c.t.Add(time.Minute)
+	browser, err := m.Login(ctx, "1.2.3.4", "test", "a long enough password", code(t, secret, c.t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string) int64 {
+		res, err := m.DB.ExecContext(ctx, `INSERT INTO devices (name, upload_public_key, login_public_key) VALUES (?, 'u', 'l')`, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	lost, kept := add("Lost phone"), add("Other phone")
+	app, _ := m.AppSession(ctx, lost, "1.2.3.4", "Finance app · Lost phone")
+	other, _ := m.AppSession(ctx, kept, "1.2.3.4", "Finance app · Other phone")
+	if !m.Check(ctx, app) || !m.Check(ctx, other) {
+		t.Fatal("fresh app sessions invalid")
+	}
+
+	m.DB.ExecContext(ctx, `UPDATE devices SET revoked_at = '2026-10-13T12:00:00' WHERE id = ?`, lost)
+	if m.Check(ctx, app) {
+		t.Error("removed phone's session still valid")
+	}
+	if !m.Check(ctx, other) || !m.Check(ctx, browser) {
+		t.Error("removing one phone ended other sessions")
+	}
+}
+
 func TestLockout(t *testing.T) {
 	ctx := context.Background()
 	m, c, secret, _ := setup(t)

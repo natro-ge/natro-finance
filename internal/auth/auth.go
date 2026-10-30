@@ -197,7 +197,7 @@ func (m *Manager) Login(ctx context.Context, ip, userAgent, password, code strin
 	m.mu.Lock()
 	delete(m.fails, ip)
 	m.mu.Unlock()
-	return m.newSession(ctx, ip, userAgent, SessionTTL)
+	return m.newSession(ctx, 0, ip, userAgent, SessionTTL)
 }
 
 func (m *Manager) verify(ctx context.Context, password, code string) (bool, error) {
@@ -382,20 +382,22 @@ func hashToken(token string) string {
 }
 
 // AppSession opens a session for the phone app after its fingerprint login
-// (the phone is the second factor there). It's shorter than a browser's.
-func (m *Manager) AppSession(ctx context.Context, ip, userAgent string) (string, error) {
-	return m.newSession(ctx, ip, userAgent, AppSessionTTL)
+// (the phone is the second factor there). It's shorter than a browser's, and
+// ends when the phone is removed on the Devices page.
+func (m *Manager) AppSession(ctx context.Context, deviceID int64, ip, userAgent string) (string, error) {
+	return m.newSession(ctx, deviceID, ip, userAgent, AppSessionTTL)
 }
 
-func (m *Manager) newSession(ctx context.Context, ip, userAgent string, ttl time.Duration) (string, error) {
+// newSession stores a session; deviceID is 0 for a browser's.
+func (m *Manager) newSession(ctx context.Context, deviceID int64, ip, userAgent string, ttl time.Duration) (string, error) {
 	token := randomToken(32)
 	now := m.Now()
 	if len(userAgent) > 200 {
 		userAgent = userAgent[:200]
 	}
-	_, err := m.DB.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at, last_seen, ip, user_agent)
-		VALUES (?, ?, ?, ?, ?, ?)`, hashToken(token), store.FormatTime(now), store.FormatTime(now.Add(ttl)),
-		store.FormatTime(now), ip, userAgent)
+	_, err := m.DB.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, expires_at, last_seen, ip, user_agent, device_id)
+		VALUES (?, ?, ?, ?, ?, ?, NULLIF(?, 0))`, hashToken(token), store.FormatTime(now), store.FormatTime(now.Add(ttl)),
+		store.FormatTime(now), ip, userAgent, deviceID)
 	if err != nil {
 		return "", err
 	}
@@ -403,13 +405,16 @@ func (m *Manager) newSession(ctx context.Context, ip, userAgent string, ttl time
 	return token, nil
 }
 
-// Check reports whether a session token is valid.
+// Check reports whether a session token is valid. A phone's session isn't
+// once the phone was removed, even one opened while it was being removed.
 func (m *Manager) Check(ctx context.Context, token string) bool {
 	if token == "" {
 		return false
 	}
 	var expires, lastSeen string
-	err := m.DB.QueryRowContext(ctx, `SELECT expires_at, last_seen FROM sessions WHERE token_hash = ?`, hashToken(token)).
+	err := m.DB.QueryRowContext(ctx, `SELECT s.expires_at, s.last_seen FROM sessions s
+		LEFT JOIN devices d ON d.id = s.device_id
+		WHERE s.token_hash = ? AND d.revoked_at IS NULL`, hashToken(token)).
 		Scan(&expires, &lastSeen)
 	if err != nil {
 		return false

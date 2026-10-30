@@ -183,7 +183,7 @@ From the plan:
 How to build, install and pair it: [ANDROID.md](ANDROID.md).
 
 - 12.1 Pairing: Devices page → Pair a phone shows a one-time QR code (10 minutes); the app scans it, or the code is typed. The page lists paired phones with when each was last seen, and removes one.
-- 12.2 Two keys made in the phone's hardware keystore: one signs every upload (with a timestamp and a one-time nonce, so nothing can be replayed), one works only after a fingerprint. Removing the phone on the dashboard stops both.
+- 12.2 Two keys made in the phone's hardware keystore: one signs every upload (with a timestamp and a one-time nonce, so nothing can be replayed), one works only after a fingerprint. Removing the phone on the dashboard stops both and ends the dashboard session it opened.
 - 12.3 Bank SMS and notifications from chosen senders and apps; personal SMS and one-time codes never leave the phone.
 - 12.4 Nothing is lost offline: every capture waits on the phone until the server confirms it. After a restart or an update, and hourly, it checks the SMS inbox for bank SMS it missed.
 - 12.5 The dashboard inside the app, opened with a fingerprint (no password or code there); it locks again 2 minutes after leaving the app. The dashboard menu gets an **App settings** link there.

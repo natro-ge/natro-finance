@@ -164,9 +164,16 @@ func TestAppAPI(t *testing.T) {
 		t.Errorf("%d cash transactions", count)
 	}
 
-	// Removed on the Devices page: the app is told.
+	// Removed on the Devices page: the app is told, and its open dashboard
+	// session ends at once.
 	srv.Devices.Revoke(ctx, paired.DeviceID)
 	if rec := signed("/api/app/summary", "{}"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "revoked") {
 		t.Errorf("revoked = %d %s", rec.Code, rec.Body.String())
+	}
+	// (No password was set up here, so a visitor without a session goes to /setup.)
+	page = httptest.NewRequest("GET", "/devices", nil)
+	page.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	if rec := do(page); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/setup" {
+		t.Errorf("dashboard after the phone was removed = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }

@@ -20,7 +20,7 @@ The Android app in `android/` replaces MacroDroid (PLAN.md section 10.1). It sen
 - Pairing makes two keys in the phone's hardware keystore. The private halves never leave it.
   - The **upload key** signs every request with a timestamp and a one-time nonce, so a copied request can't be sent again.
   - The **login key** only works right after a fingerprint. It signs a one-time challenge, and the server opens a 12-hour dashboard session for the app. No password or 6-digit code is typed in the app; browsers still use them.
-- **Lost phone:** dashboard → Devices → Remove. Both keys stop working at once.
+- **Lost phone:** dashboard → Devices → Remove. Both keys stop working at once, and a dashboard the app has open logs out.
 - **Fingerprints changed** (one added or removed): Android retires the login key. Pair the phone again from a browser, then remove the old entry on the Devices page.
 - The app talks HTTPS only (release builds refuse plain HTTP).
 
