@@ -1,54 +1,25 @@
 package ge.tuxa.finance.ui
 
-import android.annotation.SuppressLint
-import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import android.security.keystore.KeyPermanentlyInvalidatedException
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.MimeTypeMap
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.SystemBarStyle
-import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import ge.tuxa.finance.BuildConfig
 import ge.tuxa.finance.R
 import ge.tuxa.finance.data.Prefs
 import ge.tuxa.finance.net.Api
@@ -59,8 +30,6 @@ import ge.tuxa.finance.net.Signer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URLEncoder
-import kotlin.math.roundToInt
 
 /** Where the main screen is: pairing, the checklist after it, or the dashboard. */
 enum class Screen { Setup, Checklist, Dashboard }
@@ -79,43 +48,25 @@ class MainActivity : FragmentActivity() {
     private var lock by mutableStateOf<Lock>(Lock.Locked)
     private var pairLink by mutableStateOf<PairLink?>(null)
 
-    /** The dashboard as native screens (App settings → Native dashboard) instead of the WebView. */
-    private var nativeMode by mutableStateOf(false)
-    /** The native dashboard while it's unlocked; null when locked. */
-    private var native by mutableStateOf<DashboardSession?>(null)
+    /** The dashboard while it's unlocked; null when locked. */
+    private var session by mutableStateOf<DashboardSession?>(null)
+    /** A statement shared to the app, waiting for the dashboard to open Import with it. */
+    private var sharedFile by mutableStateOf<Uri?>(null)
 
-    private var web: WebView? = null
     private var stoppedAt = 0L
     private var autoPrompted = false
     private var challenge = ""
     private lateinit var prompt: BiometricPrompt
-
-    private var fileCallback: ValueCallback<Array<Uri>>? = null
-    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        fileCallback?.onReceiveValue(uri?.let { arrayOf(it) })
-        fileCallback = null
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Always dark, so the system bar icons are always light.
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        nativeMode = prefs.nativeDashboard
         prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), promptCallback)
         takeIntent(intent)
         refreshScreen()
         publishShortcuts()
-        onBackPressedDispatcher.addCallback(this) {
-            val w = web
-            if (screen == Screen.Dashboard && lock == Lock.Open && w != null && w.canGoBack()) {
-                w.goBack()
-            } else {
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
-            }
-        }
         setContent { FinanceTheme { Root() } }
     }
 
@@ -127,6 +78,9 @@ class MainActivity : FragmentActivity() {
 
     private fun takeIntent(intent: Intent?) {
         PairLink.parse(intent?.data)?.let { pairLink = it }
+        if (intent?.action == Intent.ACTION_SEND) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { sharedFile = it }
+        }
     }
 
     private fun refreshScreen() {
@@ -140,11 +94,6 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         refreshScreen()
-        // Switched between the native dashboard and the WebView in App settings: log in again for the other one.
-        if (prefs.nativeDashboard != nativeMode) {
-            lockNow()
-            nativeMode = prefs.nativeDashboard
-        }
         if (screen == Screen.Dashboard && lock == Lock.Locked && !autoPrompted && !prefs.revoked) {
             autoPrompted = true
             unlock()
@@ -186,38 +135,22 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun Dashboard() {
-        if (nativeMode) {
-            val session = native
-            if (lock == Lock.Open && session != null) {
-                NativeDashboard(
-                    session,
-                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                    onUseWeb = { useWeb() },
-                    onLock = { lockNow() },
-                )
-            } else {
-                LockScreen(
-                    server = prefs.server, lock = lock, revoked = prefs.revoked,
-                    onUnlock = { unlock() },
-                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                    onPairAgain = { pairLink = null; screen = Screen.Setup },
-                )
-            }
-            return
-        }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(
-                factory = { webView().also { (it.parent as? ViewGroup)?.removeView(it) } },
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime),
+        val s = session
+        if (lock == Lock.Open && s != null) {
+            NativeDashboard(
+                s,
+                importFile = sharedFile,
+                onImportTaken = { sharedFile = null },
+                onCaptureSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                onLock = { lockNow() },
             )
-            if (lock != Lock.Open) {
-                LockScreen(
-                    server = prefs.server, lock = lock, revoked = prefs.revoked,
-                    onUnlock = { unlock() },
-                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                    onPairAgain = { pairLink = null; screen = Screen.Setup },
-                )
-            }
+        } else {
+            LockScreen(
+                server = prefs.server, lock = lock, revoked = prefs.revoked,
+                onUnlock = { unlock() },
+                onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                onPairAgain = { pairLink = null; screen = Screen.Setup },
+            )
         }
     }
 
@@ -276,14 +209,9 @@ class MainActivity : FragmentActivity() {
             }
             lifecycleScope.launch {
                 try {
-                    if (nativeMode) {
-                        val token = withContext(Dispatchers.IO) { Api(this@MainActivity).loginToken(challenge, signed) }
-                        native = DashboardSession(DashboardApi(prefs.server, token), onEnded = ::sessionEnded)
-                        lock = Lock.Open
-                    } else {
-                        val ticket = withContext(Dispatchers.IO) { Api(this@MainActivity).login(challenge, signed) }
-                        openSession(ticket)
-                    }
+                    val token = withContext(Dispatchers.IO) { Api(this@MainActivity).loginToken(challenge, signed) }
+                    session = DashboardSession(DashboardApi(prefs.server, token), onEnded = ::sessionEnded)
+                    lock = Lock.Open
                 } catch (e: ApiException) {
                     lock = Lock.Failed(e.message.orEmpty(), repair = e.kind == ApiException.Kind.REVOKED)
                 } catch (e: Exception) {
@@ -300,155 +228,20 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** The server sets the session cookie itself, as for a browser login, then opens the dashboard. */
-    private fun openSession(ticket: String) {
-        lock = Lock.Open
-        webView().postUrl(prefs.server + "/api/app/session", ("ticket=" + URLEncoder.encode(ticket, "UTF-8")).toByteArray())
-    }
-
-    /** Closes the dashboard: the native screens' data and token go, or the WebView's cookie and page. */
+    /** Closes the dashboard: what the screens loaded goes, and the session ends on the server. */
     private fun lockNow() {
         lock = Lock.Locked
         autoPrompted = false
-        native?.let { s ->
-            native = null
+        session?.let { s ->
+            session = null
             lifecycleScope.launch(Dispatchers.IO) { runCatching { s.api.logout() } }
         }
-        web?.apply {
-            stopLoading()
-            loadUrl("about:blank")
-            clearHistory()
-        }
-        CookieManager.getInstance().removeAllCookies(null)
     }
 
-    /** The native dashboard's session ran out (or was ended): ask for the fingerprint again. */
+    /** The session ran out (or was ended): ask for the fingerprint again. */
     private fun sessionEnded() {
         lockNow()
         unlock()
-    }
-
-    /** More → Use the web dashboard: the preview goes off, and the WebView opens after the fingerprint. */
-    private fun useWeb() {
-        prefs.nativeDashboard = false
-        lockNow()
-        nativeMode = false
-        unlock()
-    }
-
-    // ---------- The dashboard's WebView ----------
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun webView(): WebView = web ?: WebView(this).also { w ->
-        w.setBackgroundColor(android.graphics.Color.BLACK)
-        // Native, not web: no stretch at the ends, no WebView scrollbar over the
-        // dashboard's own bars, and pages kept rendered for smooth scrolling.
-        w.overScrollMode = View.OVER_SCROLL_NEVER
-        w.isVerticalScrollBarEnabled = false
-        w.isHorizontalScrollBarEnabled = false
-        w.settings.offscreenPreRaster = true
-        ViewCompat.setOnApplyWindowInsetsListener(w) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val density = v.resources.displayMetrics.density
-            pageInsets((bars.top / density).roundToInt(), (bars.bottom / density).roundToInt())
-            ViewCompat.onApplyWindowInsets(v, insets)
-        }
-        w.settings.javaScriptEnabled = true
-        w.settings.domStorageEnabled = true
-        w.settings.allowFileAccess = false
-        w.settings.allowContentAccess = false
-        w.settings.setSupportZoom(false)
-        w.settings.userAgentString = w.settings.userAgentString + " " + Api.userAgent.substringBefore(" (")
-        w.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = route(request.url)
-
-            override fun onPageCommitVisible(view: WebView, url: String?) {
-                // Without document-start scripts, the bar heights come right after the page.
-                if (insetScript == null && insetJs.isNotEmpty()) view.evaluateJavascript(insetJs, null)
-            }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                if (BuildConfig.DEBUG) Log.d("Finance", "page $url, cookie: ${CookieManager.getInstance().getCookie(prefs.server) != null}")
-                // Logged out, or the session ran out: back to the fingerprint.
-                if (url != null && isLoginPage(Uri.parse(url))) lockNow()
-            }
-        }
-        w.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-                fileCallback?.onReceiveValue(null)
-                fileCallback = callback
-                return try {
-                    pickFile.launch(mimeTypes(params.acceptTypes))
-                    true
-                } catch (e: ActivityNotFoundException) {
-                    fileCallback = null
-                    false
-                }
-            }
-        }
-        web = w
-    }
-
-    private var insetJs = ""
-    private var insetScript: ScriptHandler? = null
-
-    /**
-     * Tells the dashboard how tall the status bar and the gesture bar are
-     * (CSS --safe-top and --safe-bottom, in CSS pixels), before each page draws.
-     * Then its app bar and tab bar sit right whatever the WebView reports itself.
-     */
-    private fun pageInsets(top: Int, bottom: Int) {
-        val js = "(function(){var e=document.documentElement;e.classList.add('in-app');" +
-            "e.style.setProperty('--safe-top','max(env(safe-area-inset-top,0px),${top}px)');" +
-            "e.style.setProperty('--safe-bottom','max(env(safe-area-inset-bottom,0px),${bottom}px)');})();"
-        if (js == insetJs) return
-        insetJs = js
-        val w = web ?: return
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            val server = Uri.parse(prefs.server)
-            val origin = server.scheme + "://" + server.host + (if (server.port != -1) ":" + server.port else "")
-            insetScript?.remove()
-            insetScript = WebViewCompat.addDocumentStartJavaScript(w, js, setOf(origin))
-        }
-        w.evaluateJavascript(js, null)
-    }
-
-    /** Pages of the server stay in the app; the app's own links open its screens; the rest go to the browser. */
-    private fun route(uri: Uri): Boolean {
-        if (uri.scheme == APP_SCHEME) {
-            when (uri.host) {
-                "settings" -> startActivity(Intent(this, SettingsActivity::class.java))
-                "pair" -> { takeIntent(Intent(Intent.ACTION_VIEW, uri)); refreshScreen() }
-            }
-            return true
-        }
-        val server = Uri.parse(prefs.server)
-        if (uri.scheme == server.scheme && uri.host == server.host && uri.port == server.port) {
-            if (isLoginPage(uri)) {
-                lockNow()
-                return true
-            }
-            return false
-        }
-        if (uri.scheme == "about") return false
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (_: ActivityNotFoundException) {
-        }
-        return true
-    }
-
-    private fun isLoginPage(uri: Uri): Boolean {
-        val server = Uri.parse(prefs.server)
-        val path = uri.path.orEmpty()
-        return uri.host == server.host && (path == "/login" || path == "/setup")
-    }
-
-    private fun mimeTypes(accept: Array<String>): Array<String> {
-        val types = accept.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.map {
-            if (it.startsWith(".")) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.drop(1)) ?: "*/*" else it
-        }.distinct()
-        return if (types.isEmpty()) arrayOf("*/*") else types.toTypedArray()
     }
 
     private fun publishShortcuts() {

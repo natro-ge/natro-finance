@@ -67,19 +67,13 @@ class Api(context: Context) {
 
     fun challenge(): String = ok(signedPost("/api/app/challenge", "{}")).getString("challenge")
 
-    /** A one-time ticket the WebView trades for its session cookie at /api/app/session. */
-    fun login(challenge: String, signature: String): String =
-        ok(signedPost("/api/app/login", JSONObject().put("challenge", challenge).put("signature", signature).toString()))
-            .getString("ticket")
-
-    /** The session token itself, for the native dashboard's [DashboardApi]. */
+    /** The fingerprint login: the session token the dashboard's [DashboardApi] works with. */
     fun loginToken(challenge: String, signature: String): String =
         ok(signedPost("/api/app/login", JSONObject().put("challenge", challenge).put("signature", signature)
             .put("session", "token").toString()))
             .optString("token").ifEmpty {
                 // A server from before the native dashboard answers with a WebView ticket.
-                throw ApiException(ApiException.Kind.REFUSED,
-                    "The server doesn't have the native dashboard yet: update it, or turn the native dashboard off in Capture settings.")
+                throw ApiException(ApiException.Kind.REFUSED, "The server is older than this app: update the server.")
             }
 
     fun summary(): JSONObject = ok(signedPost("/api/app/summary", "{}"))
@@ -159,7 +153,7 @@ class Api(context: Context) {
     }
 
     companion object {
-        /** The dashboard recognizes the app's WebView by "FinanceApp/" (web.AppUserAgent). */
+        /** How the app names itself to the server (its logs, the Devices page). */
         val userAgent = "FinanceApp/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})"
     }
 }

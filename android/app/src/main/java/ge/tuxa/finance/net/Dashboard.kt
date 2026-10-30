@@ -70,6 +70,8 @@ data class NetWorth(
 
 @Serializable
 data class BankCard(
+    /** Its first account: where the colour is saved. */
+    val id: Long = 0,
     val bank: String,
     val name: String,
     val number: String,
@@ -84,6 +86,12 @@ data class CardLine(
     val known: Boolean,
     @SerialName("balance_minor") val balance: Long,
     @SerialName("gel_minor") val gel: Long,
+    @SerialName("has_rate") val hasRate: Boolean = true,
+    /** When the bank last stated the balance, and where. */
+    @SerialName("anchor_at") val anchorAt: String = "",
+    val source: String = "",
+    /** Captures since, not in a statement yet. */
+    val after: Int = 0,
 )
 
 @Serializable
@@ -224,12 +232,15 @@ data class TxDetail(
     @SerialName("original_currency") val originalCurrency: String = "",
     @SerialName("own_minor") val own: Long? = null,
     val account: String,
+    @SerialName("account_id") val accountId: Long = 0,
     @SerialName("card_last4") val cardLast4: String = "",
     val type: String,
     val status: String,
     val internal: Boolean,
+    @SerialName("category_id") val categoryId: Long = 0,
     val category: String,
     @SerialName("category_origin") val categoryOrigin: String,
+    @SerialName("merchant_id") val merchantId: Long = 0,
     val icon: String,
     val color: String,
     val note: String,

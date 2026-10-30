@@ -83,7 +83,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
-    implementation("androidx.webkit:webkit:1.17.1")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // The native dashboard's /api/v1 answers.

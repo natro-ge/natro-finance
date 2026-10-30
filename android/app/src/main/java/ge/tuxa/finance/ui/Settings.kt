@@ -124,7 +124,6 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
     var apps by remember { mutableStateOf(prefs.apps) }
     var captureSms by remember { mutableStateOf(prefs.captureSms) }
     var captureNotifications by remember { mutableStateOf(prefs.captureNotifications) }
-    var nativeDashboard by remember { mutableStateOf(prefs.nativeDashboard) }
     var pickApp by remember { mutableStateOf(false) }
     var confirmUnpair by remember { mutableStateOf(false) }
 
@@ -249,15 +248,6 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
             item { Text("Nothing captured yet.", color = Palette.text2, fontSize = 14.sp, modifier = Modifier.padding(start = 4.dp)) }
         }
         items(recent, key = { it.id }) { e -> EventRow(context, e) { outbox.retry(e.id); Sync.uploadNow(context) } }
-
-        item {
-            Glass {
-                Eyebrow("Dashboard")
-                InfoRow("Native dashboard (preview)",
-                    "Overview and Activity as app screens instead of the web page. The other pages stay in the web dashboard for now.",
-                    trailing = { Switch(nativeDashboard, { nativeDashboard = it; prefs.nativeDashboard = it }, colors = switchColors()) })
-            }
-        }
 
         item {
             Glass {

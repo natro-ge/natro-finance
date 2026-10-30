@@ -46,6 +46,7 @@ import ge.tuxa.finance.net.BankCard
 import ge.tuxa.finance.net.Meta
 import ge.tuxa.finance.net.Overview
 import ge.tuxa.finance.net.Range
+import ge.tuxa.finance.net.Spent
 import ge.tuxa.finance.net.TxQuery
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -89,14 +90,14 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
             if (o.thisMonth.unconverted > 0) {
                 item { Notice("${o.thisMonth.unconverted} foreign-currency payments this month have no GEL amount yet and are left out of the totals.") }
             }
-            item { WhereItWent(o, session.meta, { session.spentRange = it }, openActivity) }
+            item { WhereItWent(o.spent, session.meta, { session.spentRange = it }, openActivity) }
             item { NetWorthCard(o) }
             item { FlowCard(o, session.meta, { session.flowRange = it }, openActivity) }
             item { BudgetsCard(o, openActivity) }
             item {
                 Glass {
                     CardHead("Latest transactions", "All") { openActivity(TxQuery()) }
-                    Column { for (t in o.latest) TxRow(t) { openTx(t.id) } }
+                    Column { for (t in o.latest) TxRow(t, onClick = { openTx(t.id) }) }
                 }
             }
         }
@@ -117,7 +118,7 @@ private val english = Locale.ENGLISH
 private fun monthStart(month: String): LocalDate = LocalDate.parse("$month-01")
 
 /** A month's first and last day, as Activity's filter. */
-private fun monthQuery(month: String, label: String = monthLabel(month)): TxQuery {
+fun monthQuery(month: String, label: String = monthLabel(month)): TxQuery {
     val start = monthStart(month)
     return TxQuery(from = start.toString(), to = start.plusMonths(1).minusDays(1).toString(), label = label)
 }
@@ -158,7 +159,7 @@ private fun SpentTiles(o: Overview) {
 
 /** A card's range: the label, and the presets and months to pick from. */
 @Composable
-private fun RangePicker(range: Range, meta: Meta?, onPick: (String) -> Unit) {
+fun RangePicker(range: Range, meta: Meta?, onPick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Row(Modifier.clip(CircleShape).background(Palette.glass2).clickable { open = true }.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -195,13 +196,17 @@ private fun months(meta: Meta): List<String> {
     return out
 }
 
+/**
+ * Spending by category as a donut and its legend; a category opens its
+ * payments in Activity, kept to [scope] (a tag, say). Without [onRange] the
+ * range is fixed by the page.
+ */
 @Composable
-private fun WhereItWent(o: Overview, meta: Meta?, onRange: (String) -> Unit, openActivity: (TxQuery) -> Unit) {
-    val s = o.spent
+fun WhereItWent(s: Spent, meta: Meta?, onRange: ((String) -> Unit)?, openActivity: (TxQuery) -> Unit, scope: TxQuery = TxQuery(), title: String = "Where it went") {
     Glass {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Where it went", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            RangePicker(s.range, meta, onRange)
+            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (onRange != null) RangePicker(s.range, meta, onRange)
         }
         if (s.categories.isEmpty()) {
             Text("Nothing spent in ${s.range.label.lowercase()}.", color = Palette.text2, fontSize = 14.sp)
@@ -218,7 +223,7 @@ private fun WhereItWent(o: Overview, meta: Meta?, onRange: (String) -> Unit, ope
             }
         }
         val query = { category: String, cats: String, name: String ->
-            openActivity(TxQuery(from = s.range.from, to = s.range.to, category = category, cats = cats, kind = "spending",
+            openActivity(scope.copy(from = s.range.from, to = s.range.to, category = category, cats = cats, kind = "spending",
                 label = "$name · ${s.range.label}"))
         }
         for (c in shown) {
@@ -272,7 +277,7 @@ private fun NetWorthCard(o: Overview) {
 
 /** A bank card in its colour (.bank-card): bank, number, balances. */
 @Composable
-private fun BankCardView(c: BankCard) {
+fun BankCardView(c: BankCard) {
     val bg = hexColor(c.color)
     val ink = if (bg.luminance() > 0.4f) Color.Black else Color.White
     Column(

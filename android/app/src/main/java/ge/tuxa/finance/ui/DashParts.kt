@@ -1,8 +1,10 @@
 package ge.tuxa.finance.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -123,13 +125,21 @@ fun BudgetBar(spent: Long, limit: Long, percent: Long) {
 }
 
 /** One transaction in a list (feedrow): icon, payee, category and account, amount and time. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TxRow(t: Tx, onClick: () -> Unit) {
+fun TxRow(t: Tx, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 8.dp, horizontal = 4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) Palette.glass2 else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CategoryBadge(t.icon, t.color)
+        if (selected) {
+            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.blue), contentAlignment = Alignment.Center) {
+                Glyph(Glyphs.check, size = 20.dp)
+            }
+        } else {
+            CategoryBadge(t.icon, t.color)
+        }
         Column(Modifier.weight(1f)) {
             Text(t.payee, color = if (t.internal) Palette.text2 else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
