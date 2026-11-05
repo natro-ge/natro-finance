@@ -44,7 +44,7 @@ Then open http://127.0.0.1:8080. Without `-db`, the app uses `finance.db` (or
 | `demo [-db demo.db]` | Create a database of made-up data |
 | `stats` | Categorization coverage and what's left |
 | `ai-suggest` | Ask Claude Haiku 5.5 for unknown merchants' categories (needs `ANTHROPIC_API_KEY`) |
-| `gen-token` | Random secret for `FINANCE_INGEST_TOKEN` |
+| `gen-token` | Random secret for `FINANCE_INGEST_TOKEN` or `FINANCE_CONNECT_TOKEN` |
 | `backup -out FILE` | Consistent database snapshot (safe while serving) |
 | `auth-reset` | Remove the dashboard password and 2FA |
 
@@ -88,12 +88,14 @@ internal/textutil Georgian-aware string helpers
 internal/auth     password + TOTP login, sessions, recovery codes
 internal/mask     masking of IBANs, cards, IDs, phones, names
 internal/web      dashboard (html/template + htmx + Chart.js, embedded) and the app's /api/v1
+internal/connect  read-only connector for your other programs (Natro): a contract of its own
 deploy/           systemd unit, server setup, deploy and backup scripts
 android/          the phone app (Kotlin, Compose): capture, outbox, widget, the dashboard
 docs/ANDROID.md      building, installing and pairing the phone app
 docs/STATEMENTS.md   exporting statements, teaching the parser a new format
 docs/FEATURES.md     every feature, numbered
 docs/GO-LIVE.md      server, tunnel, bot and backup setup
+docs/CONNECT.md      the connector: what it answers and how it keeps working
 ```
 
 ## Security notes
@@ -111,4 +113,8 @@ docs/GO-LIVE.md      server, tunnel, bot and backup setup
   messages from non-bank senders are never stored with their text.
 - AI suggestions send only normalized merchant names; names that look like
   people are never sent.
+- The connector is off unless its address and token are set, listens on a
+  loopback port the tunnel doesn't forward, and only reads. What reads it
+  decides what goes on from there: Natro's financist sends what you ask it about
+  to Anthropic, amounts included.
 - `*.db`, `private/`, `testdata/samples/` and env files are git-ignored.

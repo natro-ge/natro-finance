@@ -192,3 +192,13 @@ How to build, install and pair it: [ANDROID.md](ANDROID.md).
 - 12.8 Log cash from a Quick Settings tile or the app icon's shortcut, offline too.
 - 12.9 Next to MacroDroid: the copy that arrives second is kept aside, and Health compares what each one caught (both, app only, MacroDroid only).
 - 12.10 A notification if capturing stops working (SMS permission or notification access taken away), once a day.
+
+## 13. The connector and Natro
+
+What it answers and how it keeps working: [CONNECT.md](CONNECT.md).
+
+- 13.1 A read-only way in for your other programs: its own port on the server, its own token, only GETs. Finance works the same without it.
+- 13.2 It works out where you stand: what's spendable and set aside, your salary and when it's next, the bills before it, what's left free at your next pay, and what's typical for you (medians of full months).
+- 13.3 It can put a purchase against all that (bought today, saved for, by a date), show one payment against the merchant's history and the category's budget, and go over any stretch of time for what stands out.
+- 13.4 It's a contract: fields are only ever added, and a test stops a deploy that would drop one, so changes here can't quietly break what reads it.
+- 13.5 Natro's financist reads it to judge your decisions and plan purchases. It can't change anything here.

@@ -35,6 +35,8 @@ Track spending across **TBC Bank** and **Bank of Georgia** automatically: captur
 | Category splits | One payment can be split across categories; each part counts in its own category everywhere, and the payment's own category keeps the rest |
 | Tags | Any number per transaction, across categories (a trip, a wedding), each with its own page |
 | Savings goals | Follow the balances of linked accounts and hand-added items |
+| Other programs | A read-only connector on a local port (docs/CONNECT.md), for Natro first. It's a contract: fields are only ever added, and a test stops a deploy that drops one. Finance doesn't depend on what reads it (5 Nov 2026) |
+| Natro's financist | What it asks about (amounts, merchants, balances) goes to Anthropic through Natro: your call, 5 Nov 2026, for a planner that judges on real numbers. The categorizer's AI stays as it was, merchant names only |
 
 ## 3. Data sources
 
@@ -417,7 +419,8 @@ The bottom bar is the web's phone tab bar: Overview, Activity, Trends, Budgets, 
 - Trade-off: Cloudflare decrypts traffic at its edge (that's how proxying works), so it can technically see requests. The alternative is DNS-only mode + Let's Encrypt: encryption end to end, but the VPS IP is public and port 443 must open.
 - Telegram bot uses long polling (outbound only), so it needs no open port. It replies only to your user ID.
 - Card numbers / IBANs masked at ingest.
-- AI receives **only normalized merchant names**.
+- The categorizer's AI receives **only normalized merchant names**. Natro's financist reads what you ask it about, amounts included, through the connector (section 2).
+- The connector listens on a loopback port of its own that the tunnel doesn't forward, refuses any other address, only answers GETs, and leaves out IBANs, card digits, raw messages, logins and devices.
 - Secrets in an env file (`chmod 600`), never in the repo.
 - Backups encrypted (age) before leaving the server.
 
@@ -583,6 +586,15 @@ Then, the same day (every page native, decided 30 Oct 2026):
 **Done when:**
 - a week of daily use on the phone without missing anything from the web,
 - the WebView code is gone from the app and the server (done 30 Oct 2026).
+
+### Phase 7: The connector
+
+**Decided 5 Nov 2026:** Natro acts as a financial planner on real numbers, with Finance still used on its own (docs/CONNECT.md).
+
+- [x] `internal/connect`: position, habits, afford, spending, transactions, one purchase in context, review, sections
+- [x] Its own loopback listener and token; only GETs
+- [x] The contract test (`testdata/v1_fields.txt`), and totals checked against Overview's
+- [ ] Token set on the server, and tried through Natro on real data
 
 ## 15. Risks & mitigations
 

@@ -27,6 +27,7 @@ import (
 	"tuxa.ge/finance/internal/ai"
 	"tuxa.ge/finance/internal/auth"
 	"tuxa.ge/finance/internal/bot"
+	"tuxa.ge/finance/internal/connect"
 	"tuxa.ge/finance/internal/fx"
 	"tuxa.ge/finance/internal/ingest"
 	"tuxa.ge/finance/internal/ledger"
@@ -128,7 +129,7 @@ commands:
   detect-transfers  re-run own-transfer detection over all history
   fx                fetch NBG rates and convert foreign-currency amounts to GEL
   stats             categorization coverage and uncategorized merchants
-  gen-token         print a random secret for FINANCE_INGEST_TOKEN
+  gen-token         print a random secret for FINANCE_INGEST_TOKEN or FINANCE_CONNECT_TOKEN
   ai-suggest        ask Claude for categories of unknown merchants (needs ANTHROPIC_API_KEY)
   backup -out FILE  write a consistent snapshot of the database (safe while serving)
   auth-reset        remove the dashboard password and 2FA (e.g. phone and recovery codes lost)
@@ -169,6 +170,7 @@ func serve(ctx context.Context, args []string) error {
 	tlsKey := fs.String("tls-key", os.Getenv("FINANCE_TLS_KEY"), "TLS private key (env FINANCE_TLS_KEY)")
 	publicURL := fs.String("public-url", os.Getenv("FINANCE_PUBLIC_URL"), "public base URL for links, e.g. https://fin.tuxa.ge (env FINANCE_PUBLIC_URL)")
 	hosts := fs.String("hosts", os.Getenv("FINANCE_HOSTS"), "extra host names to accept, comma-separated, e.g. a Tailscale name (env FINANCE_HOSTS)")
+	connectAddr := fs.String("connect-addr", os.Getenv("FINANCE_CONNECT_ADDR"), "loopback address of the read-only connector for your other programs, with FINANCE_CONNECT_TOKEN set (env FINANCE_CONNECT_ADDR)")
 	fs.Parse(args)
 
 	host, _, err := net.SplitHostPort(*addr)
@@ -272,6 +274,18 @@ func serve(ctx context.Context, args []string) error {
 	}
 	if aiWorker != nil {
 		go aiWorker.Run(ctx)
+	}
+	// The connector is a door for other programs, not part of the app: one that
+	// can't start is only logged, and the dashboard goes on without it.
+	if token := os.Getenv("FINANCE_CONNECT_TOKEN"); *connectAddr != "" && token != "" {
+		go func() {
+			log.Printf("connector on %s (read-only, this server only)", *connectAddr)
+			if err := connect.New(db, token).Serve(ctx, *connectAddr); err != nil {
+				log.Printf("connector off: %v", err)
+			}
+		}()
+	} else {
+		log.Printf("connector off (set FINANCE_CONNECT_ADDR and FINANCE_CONNECT_TOKEN)")
 	}
 
 	allowed := []string{"localhost", "127.0.0.1", "::1"}
