@@ -594,7 +594,7 @@ Then, the same day (every page native, decided 30 Oct 2026):
 - [x] `internal/connect`: position, habits, afford, spending, transactions, one purchase in context, review, sections
 - [x] Its own loopback listener and token; only GETs
 - [x] The contract test (`testdata/v1_fields.txt`), and totals checked against Overview's
-- [ ] Token set on the server, and tried through Natro on real data
+- [x] Token set on the server, and tried through Natro on real data (5 Nov 2026). On a snapshot of the real ledger, 30 of 30 numbers matched the dashboard's: net worth, this month, six months' income and spending, budgets
 
 ## 15. Risks & mitigations
 
