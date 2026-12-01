@@ -221,3 +221,27 @@ func TestAPITransactions(t *testing.T) {
 		t.Errorf("missing = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A readable message still unread after an hour shows on Health, on the
+// web page and in the app's API.
+func TestHealthShowsStall(t *testing.T) {
+	db, srv, h, token := apiSetup(t)
+	srv.NoAuth = true
+	if page := do(t, h, "GET", "/health", nil, "").Body.String(); strings.Contains(page, "being read") {
+		t.Fatal("stall banner with nothing stuck")
+	}
+	srv.NoAuth = false
+	old := store.FormatTime(srv.Now().Add(-3 * time.Hour))
+	if _, err := db.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, body) VALUES ('stuck', ?, 'tbc_sms', 'x')`, old); err != nil {
+		t.Fatal(err)
+	}
+	srv.NoAuth = true
+	if page := do(t, h, "GET", "/health", nil, "").Body.String(); !strings.Contains(page, "being read") {
+		t.Error("no stall banner on the page")
+	}
+	srv.NoAuth = false
+	var p apiHealthPage
+	if apiGet(t, h, token, "/api/v1/health", &p); p.StuckCount != 1 || p.StuckSince == "" {
+		t.Errorf("api stuck = %d since %q", p.StuckCount, p.StuckSince)
+	}
+}

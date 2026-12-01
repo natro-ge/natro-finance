@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
 
@@ -25,6 +26,10 @@ type healthData struct {
 	// MacroDroid run side by side (only once a phone is paired).
 	Compare      []store.CaptureCompare
 	CompareSince string
+	// Bank messages a parser exists for, still unread after store.StuckAfter:
+	// parsing has stalled (as from 13 Nov 2026).
+	StuckCount int
+	StuckSince string
 }
 
 // MissingGaps reports whether balance-check placeholders, booked before
@@ -44,6 +49,10 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	d := healthData{IngestOn: s.Ingest != nil, TokenOn: s.IngestTokenOn, BotOn: s.BotOn}
 	var err error
 	if d.Sources, err = store.CaptureHealth(ctx, s.DB, now); err != nil {
+		s.fail(w, err)
+		return
+	}
+	if d.StuckCount, d.StuckSince, err = store.StuckMessages(ctx, s.DB, parse.ParserSources(), now.Add(-store.StuckAfter)); err != nil {
 		s.fail(w, err)
 		return
 	}

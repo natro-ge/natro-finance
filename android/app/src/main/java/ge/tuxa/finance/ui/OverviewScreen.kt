@@ -109,6 +109,20 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
     }
 }
 
+/** Something is wrong and needs looking at: red, above everything else on the page. */
+@Composable
+fun Alarm(title: String, text: String) {
+    Row(Modifier.fillMaxWidth().entrance().clip(RoundedCornerShape(18.dp)).background(Color(0x29FF453A))
+        .border(1.dp, Color(0x66FF453A), RoundedCornerShape(18.dp)).padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Glyph(Glyphs.alert, tint = Palette.red)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(text, color = Palette.text2, fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 fun Notice(text: String) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0x1FFF9F0A)).padding(14.dp),
@@ -272,10 +286,7 @@ private fun NetWorthCard(o: Overview, openCard: (BankCard) -> Unit) {
         AnimatedMoney(nw.total, key = "overview-networth", fontSize = 32.sp, minFontSize = 22.sp)
         Delta(nw.total - nw.lastMonthEnd, "this month", moreIsWorse = false)
         if (o.cards.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(o.cards, key = { it.id }) { c -> BankCardView(c) { openCard(c) } }
-            }
-            Text("Tap a card for its transactions.", color = Palette.text3, fontSize = 12.sp)
+            CardCarousel(o.cards, openCard)
         }
         if (nw.owed > 0) Text("Includes ${Money.format(nw.owed)} people owe you.", color = Palette.text3, fontSize = 12.sp)
     }
@@ -288,7 +299,7 @@ private fun NetWorthCard(o: Overview, openCard: (BankCard) -> Unit) {
  * card's own page; the two are one shared element, so a tap flies it there.
  */
 @Composable
-fun BankCardView(c: BankCard, modifier: Modifier = Modifier, large: Boolean = false, onClick: (() -> Unit)? = null) {
+fun BankCardView(c: BankCard, modifier: Modifier = Modifier, large: Boolean = false, fill: Boolean = false, onClick: (() -> Unit)? = null) {
     val bg = hexColor(c.color)
     val ink = if (bg.luminance() > 0.4f) Color.Black else Color.White
     val soft = ink.copy(alpha = 0.72f)
@@ -298,7 +309,7 @@ fun BankCardView(c: BankCard, modifier: Modifier = Modifier, large: Boolean = fa
     val rest = c.lines.drop(1)
     Column(
         modifier
-            .then(if (large) Modifier.fillMaxWidth().aspectRatio(1.586f) else Modifier.width(214.dp).height(135.dp))
+            .then(if (large || fill) Modifier.fillMaxWidth().aspectRatio(1.586f) else Modifier.width(214.dp).height(135.dp))
             .sharedThing("card-${c.id}", shape)
             .then(if (onClick != null) Modifier.pressable(pressedScale = 0.95f, onClick = onClick) else Modifier)
             .clip(shape).background(bg).border(1.dp, Color(0x26FFFFFF), shape)

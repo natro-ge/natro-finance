@@ -21,6 +21,9 @@ var sourceNames = []struct{ Source, Name string }{
 	{"tbc_push", "TBC app notification"}, {"gwallet", "Google Wallet"}, {"unknown", "Other senders (ignored)"},
 }
 
+// StuckAfter is how long a readable message may wait before parsing counts as stalled.
+const StuckAfter = time.Hour
+
 // StuckMessages counts messages from sources that have a parser (sources)
 // still waiting to be read since before a time, and the oldest one's time.
 // The processor reads them within a minute, so any is a stall (as from 13

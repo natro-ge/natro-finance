@@ -414,6 +414,9 @@ data class HealthPage(
     @SerialName("last_backup") val lastBackup: String,
     @SerialName("backup_late") val backupLate: Boolean,
     val compare: List<CaptureCompare> = emptyList(),
+    /** Bank messages still unread after an hour: parsing has stalled. */
+    @SerialName("stuck_count") val stuckCount: Int = 0,
+    @SerialName("stuck_since") val stuckSince: String = "",
 )
 
 // ---------- Rules ----------

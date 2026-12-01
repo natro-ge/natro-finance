@@ -395,6 +395,11 @@ fun HealthScreen(session: DashboardSession, nav: Nav) {
     val state = rememberPage(session) { page<HealthPage>("/api/v1/health") }
     val send = rememberSend(session)
     PageScreen(state, "System", "Health", onBack = nav.back) { h ->
+        if (h.stuckCount > 0) item {
+            Alarm("Messages aren't being read",
+                plural(h.stuckCount, "bank message") + " still waiting to become transactions, the oldest since " + longTime(h.stuckSince) +
+                    ". Check the server log: journalctl -u finance -n 50")
+        }
         item {
             Glass {
                 InfoRow("Phone capture", if (h.ingestOn) "On" + if (h.tokenOn) " · MacroDroid's token still accepted" else "" else "Off",

@@ -29,8 +29,6 @@ type Scheduler struct {
 // backupOverdue is how old the last backup may get before the bot warns.
 const backupOverdue = 48 * time.Hour
 
-// stuckAfter is how long a readable message may wait before parsing counts as stalled.
-const stuckAfter = time.Hour
 
 // Run checks once a minute until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) {
@@ -161,7 +159,7 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 
 	// Messages the processor should have read within a minute are still
 	// waiting: parsing has stalled.
-	if n, oldest, err := store.StuckMessages(ctx, db, parse.ParserSources(), now.Add(-stuckAfter)); err != nil {
+	if n, oldest, err := store.StuckMessages(ctx, db, parse.ParserSources(), now.Add(-store.StuckAfter)); err != nil {
 		return err
 	} else if n > 0 {
 		if ok, err := once(ctx, db, "parse_stalled", now.Format("2006-01-02"), now); err != nil {

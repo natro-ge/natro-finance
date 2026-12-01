@@ -199,9 +199,7 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
         if (n.cards.isNotEmpty()) item {
             Glass {
                 CardHead("Bank accounts")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(n.cards, key = { it.id }) { c -> BankCardView(c) { nav.open(Route.Card(c)) } }
-                }
+                CardCarousel(n.cards) { nav.open(Route.Card(it)) }
                 for (c in n.cards) for (l in c.lines) {
                     val name = c.name.ifEmpty { c.bank } + " •${c.number} ${l.currency}"
                     val detail = if (!l.known) "No balance yet" else listOfNotNull(
@@ -210,7 +208,6 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
                     ).joinToString(" · ")
                     ListRow(name, detail, if (l.known) Money.format(l.balance, l.currency) else "") { nav.open(Route.Card(c)) }
                 }
-                Text("Tap a card for its transactions and colour.", color = Palette.text3, fontSize = 12.sp)
             }
         }
         item {

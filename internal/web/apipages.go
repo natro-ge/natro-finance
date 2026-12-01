@@ -653,13 +653,16 @@ type apiHealthPage struct {
 	BackupLate   bool              `json:"backup_late"`
 	Compare      []apiCompare      `json:"compare"`
 	CompareSince string            `json:"compare_since"`
+	StuckCount   int               `json:"stuck_count"` // readable messages still unread after an hour: parsing stalled
+	StuckSince   string            `json:"stuck_since"`
 }
 
 func apiHealthView(_ *Server, _ *http.Request, v any) (any, error) {
 	d := v.(healthData)
 	p := apiHealthPage{IngestOn: d.IngestOn, TokenOn: d.TokenOn, BotOn: d.BotOn, Sources: []apiSource{}, Failed: []apiFailed{},
 		Missing: apiTxs(d.Missing), OldPending: apiTxs(d.OldPending), LastImports: map[string]string{}, BackupOn: d.BackupOn,
-		LastBackup: apiTime(d.LastBackup), BackupLate: d.BackupLate, Compare: []apiCompare{}, CompareSince: apiTime(d.CompareSince)}
+		LastBackup: apiTime(d.LastBackup), BackupLate: d.BackupLate, Compare: []apiCompare{}, CompareSince: apiTime(d.CompareSince),
+		StuckCount: d.StuckCount, StuckSince: apiTime(d.StuckSince)}
 	for _, src := range d.Sources {
 		p.Sources = append(p.Sources, apiSource{src.Source, src.Name, apiTime(src.Last), src.Parsed, src.Failed, src.Pending, src.Ignored})
 	}
