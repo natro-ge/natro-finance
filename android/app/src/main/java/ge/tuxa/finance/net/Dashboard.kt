@@ -82,6 +82,8 @@ data class BankCard(
 
 @Serializable
 data class CardLine(
+    /** Its account: filters its transactions. 0 from a server before 1 Dec 2026. */
+    @SerialName("account_id") val accountId: Long = 0,
     val currency: String,
     val known: Boolean,
     @SerialName("balance_minor") val balance: Long,

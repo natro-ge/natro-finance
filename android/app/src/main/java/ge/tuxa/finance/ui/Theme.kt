@@ -58,6 +58,8 @@ object Palette {
     val yellow = Color(0xFFFFD60A)
     /** Floating bars over content (the tab bar). */
     val barGlass = Color(0xB81C1C1E)
+    /** Sheets and dialogs. */
+    val sheet = Color(0xFF1C1C1E)
 }
 
 @Composable
@@ -85,6 +87,7 @@ private val cardShape = RoundedCornerShape(20.dp)
 fun Glass(modifier: Modifier = Modifier, padding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
+            .entrance()
             .fillMaxWidth()
             .clip(cardShape)
             .background(Palette.glass)

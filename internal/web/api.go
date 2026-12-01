@@ -219,6 +219,7 @@ type apiCard struct {
 }
 
 type apiCardLine struct {
+	AccountID    int64  `json:"account_id"` // filters its transactions (card= takes the card's first)
 	Currency     string `json:"currency"`
 	Known        bool   `json:"known"`
 	BalanceMinor int64  `json:"balance_minor"`
@@ -234,7 +235,7 @@ func apiCards(cards []bankCard) []apiCard {
 	for _, c := range cards {
 		ac := apiCard{ID: c.ID, Bank: c.Bank, Name: c.Name, Number: c.Number, Color: c.Color, GELMinor: c.GEL, Lines: []apiCardLine{}}
 		for _, l := range c.Lines {
-			ac.Lines = append(ac.Lines, apiCardLine{l.Currency, l.Known, l.Balance, l.GEL, l.HasRate, apiTime(l.AnchorAt), l.Source, l.After})
+			ac.Lines = append(ac.Lines, apiCardLine{l.AccountID, l.Currency, l.Known, l.Balance, l.GEL, l.HasRate, apiTime(l.AnchorAt), l.Source, l.After})
 		}
 		out = append(out, ac)
 	}

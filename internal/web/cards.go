@@ -31,14 +31,15 @@ type bankCard struct {
 }
 
 type cardLine struct {
-	Currency string
-	Known    bool
-	Balance  int64
-	GEL      int64
-	HasRate  bool
-	AnchorAt string
-	Source   string
-	After    int
+	AccountID int64
+	Currency  string
+	Known     bool
+	Balance   int64
+	GEL       int64
+	HasRate   bool
+	AnchorAt  string
+	Source    string
+	After     int
 }
 
 type swatch struct {
@@ -94,14 +95,14 @@ func bankCards(s networth.Summary, back string, detailed bool) []bankCard {
 	}
 	for _, ab := range s.Accounts {
 		c := card(ab.Account)
-		c.Lines = append(c.Lines, cardLine{Currency: ab.Currency, Known: true, Balance: ab.Balance, GEL: ab.GEL, HasRate: ab.HasRate,
+		c.Lines = append(c.Lines, cardLine{AccountID: ab.ID, Currency: ab.Currency, Known: true, Balance: ab.Balance, GEL: ab.GEL, HasRate: ab.HasRate,
 			AnchorAt: ab.AnchorAt, Source: ab.SourceLabel(), After: ab.After})
 		c.GEL += ab.GEL
 	}
 	if detailed {
 		for _, a := range s.Unknown {
 			c := card(a)
-			c.Lines = append(c.Lines, cardLine{Currency: a.Currency})
+			c.Lines = append(c.Lines, cardLine{AccountID: a.ID, Currency: a.Currency})
 		}
 	}
 	out := make([]bankCard, 0, len(cards))

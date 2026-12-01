@@ -308,6 +308,7 @@ func parseFilter(q url.Values) store.TxFilter {
 		f.Kind = k
 	}
 	f.AccountID, _ = strconv.ParseInt(q.Get("account"), 10, 64)
+	f.CardOf, _ = strconv.ParseInt(q.Get("card"), 10, 64)
 	if c := q.Get("category"); c == "none" {
 		f.CategoryID = -1
 	} else {

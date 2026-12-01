@@ -143,7 +143,7 @@ func (s *Server) detail(w http.ResponseWriter, r *http.Request) {
 	}
 	d := detailData{Title: s.detailTitle(ctx, f), Kind: f.Kind, Rows: rows, Count: total, Sum: sum}
 	link := url.Values{}
-	for _, k := range []string{"from", "to", "category", "cats", "tag", "merchant", "kind", "account", "internal"} {
+	for _, k := range []string{"from", "to", "category", "cats", "tag", "merchant", "kind", "account", "card", "internal"} {
 		if v := q.Get(k); v != "" {
 			link.Set(k, v)
 		}

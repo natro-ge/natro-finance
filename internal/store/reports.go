@@ -334,6 +334,7 @@ type TxFilter struct {
 	Query       string
 	From, To    string // YYYY-MM-DD, inclusive
 	AccountID   int64
+	CardOf      int64   // every account of this account's card (same bank and number)
 	CategoryID  int64   // -1 = uncategorized
 	CategoryIDs []int64 // any of these ("Other" in a chart)
 	TagID       int64
@@ -375,6 +376,11 @@ func (f TxFilter) where(parts bool) (string, []any) {
 	if f.AccountID > 0 {
 		conds = append(conds, `t.account_id = ?`)
 		args = append(args, f.AccountID)
+	}
+	if f.CardOf > 0 {
+		conds = append(conds, `t.account_id IN (SELECT a2.id FROM accounts a JOIN accounts a2
+			ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked WHERE a.id = ?)`)
+		args = append(args, f.CardOf)
 	}
 	switch {
 	case f.CategoryID > 0:

@@ -160,7 +160,7 @@ fun BudgetsScreen(session: DashboardSession, nav: Nav) {
 // ---------- Net worth and cash ----------
 
 /** The card colours the dashboard offers (web.cardColors). */
-private val cardColors = listOf(
+val cardColors = listOf(
     "#f26722" to "Orange", "#0086c9" to "Sky", "#0a84ff" to "Blue", "#5e5ce6" to "Indigo", "#bf5af2" to "Purple",
     "#ff375f" to "Pink", "#ff453a" to "Red", "#30d158" to "Green", "#00a99d" to "Teal", "#c9a227" to "Gold",
     "#8e8e93" to "Silver", "#3a3a3c" to "Graphite", "#f2f2f7" to "White", "#1c1c1e" to "Black",
@@ -172,7 +172,6 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
     var range by remember { mutableStateOf("") }
     val state = rememberPage(session, range) { page<NetWorthPage>("/api/v1/networth", listOf("range" to range)) }
     val send = rememberSend(session)
-    var colorFor by remember { mutableStateOf<BankCard?>(null) }
     var editItem by remember { mutableStateOf<Item?>(null) }
     var addItem by remember { mutableStateOf(false) }
     var count by remember { mutableStateOf(false) }
@@ -181,7 +180,7 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
         item {
             var picked by remember(n) { mutableIntStateOf(-1) }
             Glass {
-                Text(Money.format(n.total), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                AnimatedMoney(n.total, key = "networth-total", fontSize = 32.sp, minFontSize = 22.sp)
                 Delta(n.total - n.monthStart, "since ${n.monthLabel}", moreIsWorse = false)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Stat("Assets", Money.formatShort(n.assets), Modifier.weight(1f))
@@ -193,7 +192,7 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
                         color = Palette.text2, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     RangePicker(n.range, session.meta) { range = it }
                 }
-                LineChart(n.chart.map { it.total }, Modifier.fillMaxWidth().height(150.dp)) { picked = it }
+                LineChart(n.chart.map { it.total }, Modifier.fillMaxWidth().height(150.dp), picked = picked) { picked = it }
                 if (n.noRate.isNotEmpty()) Text("No NBG rate yet for ${n.noRate.joinToString()}: counted as 0.", color = Palette.orange, fontSize = 12.sp)
             }
         }
@@ -201,7 +200,7 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
             Glass {
                 CardHead("Bank accounts")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(n.cards) { c -> Column(Modifier.clickable { colorFor = c }) { BankCardView(c) } }
+                    items(n.cards, key = { it.id }) { c -> BankCardView(c) { nav.open(Route.Card(c)) } }
                 }
                 for (c in n.cards) for (l in c.lines) {
                     val name = c.name.ifEmpty { c.bank } + " •${c.number} ${l.currency}"
@@ -209,9 +208,9 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
                         l.source.ifEmpty { null }, l.anchorAt.takeIf { it.isNotEmpty() }?.let { shortDate(it) },
                         if (l.after > 0) "+${plural(l.after, "capture")} since" else null,
                     ).joinToString(" · ")
-                    ListRow(name, detail, if (l.known) Money.format(l.balance, l.currency) else "")
+                    ListRow(name, detail, if (l.known) Money.format(l.balance, l.currency) else "") { nav.open(Route.Card(c)) }
                 }
-                Text("Tap a card to change its colour.", color = Palette.text3, fontSize = 12.sp)
+                Text("Tap a card for its transactions and colour.", color = Palette.text3, fontSize = 12.sp)
             }
         }
         item {
@@ -253,20 +252,6 @@ fun NetWorthScreen(session: DashboardSession, nav: Nav) {
         }
     }
     val n = state.data
-    colorFor?.let { c ->
-        FormDialog("Colour of ${c.name.ifEmpty { c.bank }} •${c.number}", "Close", onConfirm = { colorFor = null }, onDismiss = { colorFor = null }) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((hex, _) in cardColors) Swatch(hex, hex.equals(c.color, true)) {
-                    colorFor = null
-                    send("/api/v1/accounts/${c.id}/color", listOf("color" to hex)) { state.reload() }
-                }
-            }
-            GhostButton("The bank's colour", {
-                colorFor = null
-                send("/api/v1/accounts/${c.id}/color", listOf("color" to "default")) { state.reload() }
-            })
-        }
-    }
     if (count && n != null) {
         var amount by remember { mutableStateOf("") }
         var ccy by remember { mutableStateOf("GEL") }

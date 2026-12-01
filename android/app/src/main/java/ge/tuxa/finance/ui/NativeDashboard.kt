@@ -2,6 +2,36 @@ package ge.tuxa.finance.ui
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import ge.tuxa.finance.net.BankCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,6 +94,8 @@ class DashboardSession(val api: DashboardApi, private val onEnded: () -> Unit) {
     val activity = ActivityState()
     /** The message a form left, shown at the bottom for a moment. */
     var flash by mutableStateOf("")
+    /** Each page's last answer, by screen and keys: shown at once when it opens again. */
+    val pages = HashMap<String, Any?>()
 
     /** Runs a request off the main thread. On failure it reports the message and returns null; a 401 locks the app. */
     suspend fun <T> call(onError: (String) -> Unit, block: DashboardApi.() -> T): T? = try {
@@ -79,7 +111,7 @@ class DashboardSession(val api: DashboardApi, private val onEnded: () -> Unit) {
     }
 }
 
-/** Activity's list: the filter, the pages loaded so far, and where loading stands. */
+/** A list of transactions: the filter, the pages loaded so far, and where loading stands. */
 class ActivityState {
     var query by mutableStateOf(TxQuery())
     val rows = mutableStateListOf<Tx>()
@@ -111,6 +143,8 @@ sealed interface Route {
     data class TagDetail(val id: Long) : Route
     data class Report(val month: String) : Route
     data class Import(val file: Uri? = null) : Route
+    /** A bank card with its balances and transactions. */
+    data class Card(val card: BankCard) : Route
     data object NetWorth : Route
     data object Goals : Route
     data object Subscriptions : Route
@@ -123,74 +157,152 @@ sealed interface Route {
     data object Settings : Route
 }
 
+/** A screen on the stack; [id] tells two visits of the same page apart. */
+private data class Entry(val route: Route, val id: Long)
+
 /** How a screen opens others: one over the tabs, or Activity with a filter. */
 class Nav(val open: (Route) -> Unit, val back: () -> Unit, val activity: (TxQuery) -> Unit)
 
 /**
  * The dashboard as native screens: the web's tab bar (Overview, Activity,
- * Trends, Budgets, More) and every other page over it.
+ * Trends, Budgets, More) and every other page over it. A screen slides in
+ * over the one it came from; a bank card flies from its list into its page.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun NativeDashboard(session: DashboardSession, importFile: Uri?, onImportTaken: () -> Unit, onCaptureSettings: () -> Unit, onLock: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.Overview) }
-    val stack = remember { mutableStateListOf<Route>() }
+    val stack = remember { mutableStateListOf<Entry>() }
+    var nextId by remember { mutableLongStateOf(1L) }
+    var forward by remember { mutableStateOf(true) }
+    val saved = rememberSaveableStateHolder()
+    fun push(r: Route) {
+        forward = true
+        stack.add(Entry(r, nextId++))
+    }
+    fun pop() {
+        if (stack.isEmpty()) return
+        forward = false
+        saved.removeState("screen-" + stack.removeAt(stack.lastIndex).id)
+    }
     LaunchedEffect(session) {
         if (session.meta == null) session.refreshMeta()
     }
     LaunchedEffect(importFile) {
         if (importFile != null) {
-            stack.add(Route.Import(importFile))
+            push(Route.Import(importFile))
             onImportTaken()
         }
     }
     BackHandler(enabled = stack.isNotEmpty() || tab != Tab.Overview) {
-        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) else tab = Tab.Overview
+        if (stack.isNotEmpty()) pop() else tab = Tab.Overview
     }
     val nav = remember {
         Nav(
-            open = { stack.add(it) },
-            back = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) },
+            open = { push(it) },
+            back = { pop() },
             activity = { q ->
                 session.activity.reset(q)
-                stack.clear()
+                forward = false
+                while (stack.isNotEmpty()) saved.removeState("screen-" + stack.removeAt(stack.lastIndex).id)
                 tab = Tab.Activity
             },
         )
     }
 
-    Box(Modifier.fillMaxSize().background(Palette.bg)) {
-        when (tab) {
-            Tab.Overview -> OverviewScreen(session, { nav.open(Route.Transaction(it)) }, nav.activity)
-            Tab.Activity -> ActivityScreen(session, nav)
-            Tab.Trends -> TrendsScreen(session, nav)
-            Tab.Budgets -> BudgetsScreen(session, nav)
-            Tab.More -> MoreScreen(nav, onCaptureSettings, onLock)
-        }
-        stack.lastOrNull()?.let { r ->
-            Box(Modifier.fillMaxSize().background(Palette.bg)) {
-                when (r) {
-                    is Route.Transaction -> TransactionScreen(session, r.id, nav)
-                    is Route.Merchant -> MerchantScreen(session, r.id, nav)
-                    is Route.TagDetail -> TagScreen(session, r.id, nav)
-                    is Route.Report -> ReportScreen(session, r.month, nav)
-                    is Route.Import -> ImportScreen(session, r.file, nav)
-                    Route.NetWorth -> NetWorthScreen(session, nav)
-                    Route.Goals -> GoalsScreen(session, nav)
-                    Route.Subscriptions -> SubscriptionsScreen(session, nav)
-                    Route.Owed -> OwedScreen(session, nav)
-                    Route.Rules -> RulesScreen(session, nav)
-                    Route.Categories -> CategoriesScreen(session, nav)
-                    Route.Tags -> TagsScreen(session, nav)
-                    Route.Health -> HealthScreen(session, nav)
-                    Route.Devices -> DevicesScreen(session, nav)
-                    Route.Settings -> SettingsPageScreen(session, nav)
+    SharedTransitionLayout(Modifier.fillMaxSize().background(Palette.bg)) {
+      Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalShared provides this@SharedTransitionLayout) {
+            AnimatedContent(
+                targetState = stack.lastOrNull(),
+                transitionSpec = {
+                    if (forward) {
+                        (slideInHorizontally(Motion.screen()) { it } + fadeIn(tween(200)))
+                            .togetherWith(slideOutHorizontally(tween(380, easing = Motion.emphasized)) { -it / 4 } +
+                                fadeOut(tween(320)) + scaleOut(tween(380), targetScale = 0.94f))
+                            .apply { targetContentZIndex = 1f }
+                    } else {
+                        (slideInHorizontally(tween(380, easing = Motion.emphasized)) { -it / 4 } + fadeIn(tween(260)) +
+                            scaleIn(tween(380), initialScale = 0.94f))
+                            .togetherWith(slideOutHorizontally(Motion.screen()) { it } + fadeOut(tween(260, delayMillis = 80)))
+                            .apply { targetContentZIndex = -1f }
+                    }.using(SizeTransform(clip = false))
+                },
+                contentKey = { it?.id ?: 0L },
+                label = "screens",
+            ) { entry ->
+                CompositionLocalProvider(LocalNavScope provides this) {
+                    Box(Modifier.fillMaxSize().background(Palette.bg)) {
+                        if (entry == null) {
+                            saved.SaveableStateProvider("tabs") {
+                                Tabs(tab, session, nav, onCaptureSettings, onLock)
+                            }
+                        } else {
+                            saved.SaveableStateProvider("screen-" + entry.id) { RouteScreen(entry.route, session, nav) }
+                        }
+                    }
                 }
             }
         }
         Column(Modifier.align(Alignment.BottomCenter)) {
             FlashHost(session, Modifier.padding(bottom = 8.dp).then(if (stack.isEmpty()) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars)))
-            if (stack.isEmpty()) TabBar(tab, { tab = it })
+            AnimatedVisibility(stack.isEmpty(),
+                enter = slideInVertically(Motion.screen()) { it } + fadeIn(),
+                exit = slideOutVertically(tween(260, easing = Motion.emphasized)) { it } + fadeOut(tween(200))) {
+                TabBar(tab, { tab = it })
+            }
         }
+      }
+    }
+}
+
+/** The five tabs; a switch slides toward the tab picked. */
+@Composable
+private fun Tabs(tab: Tab, session: DashboardSession, nav: Nav, onCaptureSettings: () -> Unit, onLock: () -> Unit) {
+    val saved = rememberSaveableStateHolder()
+    AnimatedContent(
+        targetState = tab,
+        transitionSpec = {
+            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+            (slideInHorizontally(Motion.screen()) { dir * it / 6 } + fadeIn(tween(240, delayMillis = 40)))
+                .togetherWith(slideOutHorizontally(tween(260)) { -dir * it / 10 } + fadeOut(tween(160)))
+                .using(SizeTransform(clip = false))
+        },
+        label = "tabs",
+    ) { t ->
+        Box(Modifier.fillMaxSize().background(Palette.bg)) {
+            saved.SaveableStateProvider("tab-" + t.name) {
+                when (t) {
+                    Tab.Overview -> OverviewScreen(session, { nav.open(Route.Transaction(it)) }, nav.activity) { nav.open(Route.Card(it)) }
+                    Tab.Activity -> ActivityScreen(session, nav)
+                    Tab.Trends -> TrendsScreen(session, nav)
+                    Tab.Budgets -> BudgetsScreen(session, nav)
+                    Tab.More -> MoreScreen(nav, onCaptureSettings, onLock)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteScreen(r: Route, session: DashboardSession, nav: Nav) {
+    when (r) {
+        is Route.Transaction -> TransactionScreen(session, r.id, nav)
+        is Route.Merchant -> MerchantScreen(session, r.id, nav)
+        is Route.TagDetail -> TagScreen(session, r.id, nav)
+        is Route.Report -> ReportScreen(session, r.month, nav)
+        is Route.Import -> ImportScreen(session, r.file, nav)
+        is Route.Card -> CardScreen(session, r.card, nav)
+        Route.NetWorth -> NetWorthScreen(session, nav)
+        Route.Goals -> GoalsScreen(session, nav)
+        Route.Subscriptions -> SubscriptionsScreen(session, nav)
+        Route.Owed -> OwedScreen(session, nav)
+        Route.Rules -> RulesScreen(session, nav)
+        Route.Categories -> CategoriesScreen(session, nav)
+        Route.Tags -> TagsScreen(session, nav)
+        Route.Health -> HealthScreen(session, nav)
+        Route.Devices -> DevicesScreen(session, nav)
+        Route.Settings -> SettingsPageScreen(session, nav)
     }
 }
 
@@ -209,32 +321,45 @@ fun screenPadding(tabBar: Boolean = true): PaddingValues {
     )
 }
 
-/** The floating glass tab bar (.tabbar): the current tab white with a blue icon. */
+/** The floating glass tab bar (.tabbar): a white pill glides to the current tab, whose icon turns blue. */
 @Composable
 private fun TabBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
-    Row(
+    val haptics = LocalHapticFeedback.current
+    BoxWithConstraints(
         modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth()
             .clip(CircleShape).background(Palette.barGlass).border(1.dp, Palette.edge, CircleShape).padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        for (t in Tab.entries) {
-            val on = t == current
-            Column(
-                Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape).background(if (on) Color.White else Color.Transparent)
-                    .clickable { onSelect(t) }.padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-            ) {
-                Glyph(
-                    when (t) {
-                        Tab.Overview -> Glyphs.overview
-                        Tab.Activity -> Glyphs.receipt
-                        Tab.Trends -> Glyphs.trends
-                        Tab.Budgets -> Glyphs.target
-                        Tab.More -> Glyphs.more
-                    },
-                    tint = if (on) Palette.blue else Palette.text2, size = 22.dp,
-                )
-                Text(t.label, color = if (on) Color.Black else Palette.text2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        val n = Tab.entries.size
+        val w = maxWidth / n
+        val x by animateDpAsState(w * current.ordinal, spring(dampingRatio = 0.72f, stiffness = 520f), label = "pill")
+        Box(Modifier.offset(x = x).width(w).height(52.dp).clip(CircleShape).background(Color.White))
+        Row(Modifier.fillMaxWidth()) {
+            for (t in Tab.entries) {
+                val on = t == current
+                val ink by animateColorAsState(if (on) Color.Black else Palette.text2, tween(220), label = "ink")
+                val icon by animateColorAsState(if (on) Palette.blue else Palette.text2, tween(220), label = "icon")
+                val lift by animateFloatAsState(if (on) 1f else 0f, Motion.bouncy(), label = "lift")
+                Column(
+                    Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                        .pressable(pressedScale = 0.9f) {
+                            if (t != current) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onSelect(t)
+                        }.padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                ) {
+                    Glyph(
+                        when (t) {
+                            Tab.Overview -> Glyphs.overview
+                            Tab.Activity -> Glyphs.receipt
+                            Tab.Trends -> Glyphs.trends
+                            Tab.Budgets -> Glyphs.target
+                            Tab.More -> Glyphs.more
+                        },
+                        Modifier.graphicsLayer { val s = 1f + 0.08f * lift; scaleX = s; scaleY = s },
+                        tint = icon, size = 22.dp,
+                    )
+                    Text(t.label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -251,7 +376,11 @@ fun PageHead(eyebrow: String, title: String) {
 
 /** Shown while a screen loads, or when it couldn't. */
 @Composable
-fun LoadState(error: String, onRetry: () -> Unit) {
+fun LoadState(error: String, skeleton: Boolean = true, onRetry: () -> Unit) {
+    if (error.isEmpty() && skeleton) {
+        Skeleton()
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (error.isEmpty()) {
@@ -304,7 +433,7 @@ private fun MoreScreen(nav: Nav, onCaptureSettings: () -> Unit, onLock: () -> Un
 
 @Composable
 private fun MoreRow(icon: Int, title: String, detail: String, onClick: () -> Unit) {
-    InfoRow(title, detail, Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+    InfoRow(title, detail, Modifier.pressable(pressedScale = 0.98f, onClick = onClick).clip(RoundedCornerShape(14.dp)).padding(vertical = 6.dp),
         leading = { Glyph(icon, tint = Palette.text2, size = 22.dp) },
         trailing = { Glyph(Glyphs.chevronRight, tint = Palette.text3) })
 }

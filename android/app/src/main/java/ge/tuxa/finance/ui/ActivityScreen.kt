@@ -134,7 +134,7 @@ fun ActivityScreen(session: DashboardSession, nav: Nav) {
                 item {
                     when {
                         a.error.isNotEmpty() -> LoadState(a.error) { a.reset(a.query) }
-                        a.loading -> LoadState("") {}
+                        a.loading -> LoadState("", skeleton = false) {}
                         a.rows.isEmpty() && a.page > 0 -> Text("Nothing matches.", color = Palette.text2, fontSize = 14.sp,
                             modifier = Modifier.padding(4.dp))
                     }
@@ -203,15 +203,14 @@ fun TagSuggestions(session: DashboardSession, typed: String, onPick: (String) ->
     }
 }
 
-private fun nearEnd(list: LazyListState): Boolean {
+fun nearEnd(list: LazyListState): Boolean {
     val info = list.layoutInfo
     val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
     return last >= info.totalItemsCount - 10
 }
 
-/** Loads Activity's next page, unless the filter changed meanwhile. */
-private suspend fun loadNext(session: DashboardSession) {
-    val a = session.activity
+/** Loads a list's next page (Activity's unless [a] is another), unless the filter changed meanwhile. */
+suspend fun loadNext(session: DashboardSession, a: ActivityState = session.activity) {
     if (a.loading) return
     val gen = a.generation
     val query = a.query

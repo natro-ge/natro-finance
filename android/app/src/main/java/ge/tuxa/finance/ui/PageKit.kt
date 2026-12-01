@@ -1,7 +1,22 @@
 package ge.tuxa.finance.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,21 +57,38 @@ class PageState<T> {
     var data by mutableStateOf<T?>(null)
     var error by mutableStateOf("")
     var loading by mutableStateOf(false)
+    /** Pulled down to refresh: the spinner shows until the answer is in. */
+    var pulled by mutableStateOf(false)
     internal var tick by mutableIntStateOf(0)
     fun reload() {
         tick++
     }
+    fun pull() {
+        pulled = true
+        tick++
+    }
 }
 
-/** Loads a page when the screen opens, when [keys] change, and on [PageState.reload]. */
+/**
+ * Loads a page when the screen opens, when [keys] change, and on
+ * [PageState.reload]. What it last loaded for the same keys this session
+ * shows at once (coming back to a screen), and is refreshed behind it.
+ */
 @Composable
 fun <T> rememberPage(session: DashboardSession, vararg keys: Any?, load: DashboardApi.() -> T): PageState<T> {
+    val cacheKey = load.javaClass.name + keys.contentDeepToString()
     val state = remember { PageState<T>() }
+    @Suppress("UNCHECKED_CAST")
+    remember(cacheKey) { (session.pages[cacheKey] as T?)?.let { state.data = it } }
     LaunchedEffect(*keys, state.tick) {
         state.loading = true
         state.error = ""
-        session.call({ state.error = it }) { load() }?.let { state.data = it }
+        session.call({ state.error = it }) { load() }?.let {
+            state.data = it
+            session.pages[cacheKey] = it
+        }
         state.loading = false
+        state.pulled = false
     }
     return state
 }
@@ -93,24 +125,28 @@ fun <T> PageScreen(
     tabBar: Boolean = onBack == null,
     content: LazyListScope.(T) -> Unit,
 ) {
-    PullToRefreshBox(state.loading && state.data != null, onRefresh = { state.reload() }, Modifier.fillMaxSize().background(Palette.bg)) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(tabBar), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (onBack != null) item { BackLink(onBack) }
-            item { PageHead(eyebrow, title) }
-            val d = state.data
-            if (d == null) {
-                item { LoadState(state.error) { state.reload() } }
-                return@LazyColumn
+    // Cards ease in when the content first shows.
+    val entrance = remember(state.data == null) { Entrance() }
+    PullToRefreshBox(state.pulled, onRefresh = { state.pull() }, Modifier.fillMaxSize().background(Palette.bg)) {
+        CompositionLocalProvider(LocalEntrance provides entrance) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(tabBar), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (onBack != null) item { BackLink(onBack) }
+                item { PageHead(eyebrow, title) }
+                val d = state.data
+                if (d == null) {
+                    item { LoadState(state.error) { state.reload() } }
+                    return@LazyColumn
+                }
+                if (state.error.isNotEmpty()) item { Notice(state.error) }
+                content(d)
             }
-            if (state.error.isNotEmpty()) item { Notice(state.error) }
-            content(d)
         }
     }
 }
 
 @Composable
 fun BackLink(onBack: () -> Unit) {
-    Row(Modifier.clip(CircleShape).clickable(onClick = onBack).padding(end = 12.dp, top = 6.dp, bottom = 6.dp),
+    Row(Modifier.clip(CircleShape).pressable(onClick = onBack).padding(end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Glyph(Glyphs.chevronLeft, size = 24.dp)
         Text("Back", color = Color.White, fontSize = 15.sp)
@@ -134,7 +170,7 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).let { if (onClick != null) it.clickable(onClick = onClick) else it }
+        Modifier.fillMaxWidth().let { if (onClick != null) it.pressable(pressedScale = 0.98f, onClick = onClick) else it }.clip(RoundedCornerShape(12.dp))
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -157,7 +193,7 @@ fun Stat(label: String, value: String, modifier: Modifier = Modifier, color: Col
     }
 }
 
-/** The message a form left, floating over the tab bar for a few seconds. */
+/** The message a form left, rising over the tab bar for a few seconds. */
 @Composable
 fun FlashHost(session: DashboardSession, modifier: Modifier = Modifier) {
     val msg = session.flash
@@ -167,9 +203,28 @@ fun FlashHost(session: DashboardSession, modifier: Modifier = Modifier) {
             session.flash = ""
         }
     }
-    if (msg.isEmpty()) return
-    Box(modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xF22C2C2E))
-        .clickable { session.flash = "" }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(msg, color = Color.White, fontSize = 14.sp)
+    // The last message stays drawn while it slides away.
+    var last by remember { mutableStateOf("") }
+    if (msg.isNotEmpty()) last = msg
+    AnimatedVisibility(msg.isNotEmpty(), modifier,
+        enter = slideInVertically(Motion.bouncy()) { it } + fadeIn() + scaleIn(initialScale = 0.9f),
+        exit = slideOutVertically(tween(220)) { it / 2 } + fadeOut(tween(200))) {
+        Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0xF22C2C2E))
+            .border(1.dp, Palette.edge, RoundedCornerShape(18.dp))
+            .clickable { session.flash = "" }.padding(horizontal = 16.dp, vertical = 13.dp)) {
+            Text(last, color = Color.White, fontSize = 14.sp)
+        }
+    }
+}
+
+/** Grey cards breathing in and out where a page's cards will be. */
+@Composable
+fun Skeleton() {
+    val pulse = rememberInfiniteTransition(label = "skeleton")
+    val a by pulse.animateFloat(0.05f, 0.11f, infiniteRepeatable(tween(850, easing = LinearEasing), RepeatMode.Reverse), label = "alpha")
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        for (h in listOf(150, 96, 210)) {
+            Box(Modifier.fillMaxWidth().height(h.dp).clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = a)))
+        }
     }
 }

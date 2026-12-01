@@ -177,6 +177,41 @@ func TestAPITransactions(t *testing.T) {
 		}
 	}
 
+	// A card's transactions: all of its currency accounts, not another card's.
+	ctx := context.Background()
+	accs, err := store.Accounts(ctx, db)
+	if err != nil || len(accs) == 0 {
+		t.Fatal(err)
+	}
+	first := accs[0]
+	usd, _, err := store.EnsureAccount(ctx, db, first.Bank, first.IBANMasked, "USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertTransaction(ctx, db, &store.Transaction{AccountID: usd, OccurredAt: "2026-09-10T10:00:00", AmountMinor: -299,
+		Currency: "USD", Type: store.TypePurchase, Status: store.StatusConfirmed, Sources: store.SourceStatement}); err != nil {
+		t.Fatal(err)
+	}
+	other, _, _ := store.EnsureAccount(ctx, db, "TBC", "GE••TB••••9999", "GEL")
+	store.InsertTransaction(ctx, db, &store.Transaction{AccountID: other, OccurredAt: "2026-09-10T10:00:00", AmountMinor: -100,
+		Currency: "GEL", Type: store.TypePurchase, Status: store.StatusConfirmed, Sources: store.SourceStatement})
+	accs, _ = store.Accounts(ctx, db)
+	want := 0
+	for _, a := range accs {
+		if a.Bank == first.Bank && a.IBANMasked == first.IBANMasked {
+			apiGet(t, h, token, "/api/v1/transactions?account="+strconv.FormatInt(a.ID, 10), &p)
+			want += p.Total
+		}
+	}
+	if apiGet(t, h, token, "/api/v1/transactions?card="+strconv.FormatInt(first.ID, 10), &p); want < 2 || p.Total != want {
+		t.Errorf("card's transactions = %d, want %d", p.Total, want)
+	}
+	var o apiOverview
+	apiGet(t, h, token, "/api/v1/overview", &o)
+	if len(o.Cards) == 0 || len(o.Cards[0].Lines) == 0 || o.Cards[0].Lines[0].AccountID == 0 {
+		t.Errorf("card lines without their account: %+v", o.Cards)
+	}
+
 	var d apiTxDetail
 	id := p.Rows[0].ID
 	if rec := apiGet(t, h, token, "/api/v1/transactions/"+strconv.FormatInt(id, 10), &d); rec.Code != 200 || d.ID != id || d.Sources == "" {

@@ -29,12 +29,14 @@ data class TxQuery(
     val merchant: String = "",
     val tag: String = "",
     val account: String = "",
+    /** Every account of a bank card (an account id of it): all its currencies. */
+    val card: String = "",
     val status: String = "",
     val label: String = "",
 ) {
     fun params(): List<Pair<String, String>> = listOf(
         "q" to q.trim(), "from" to from, "to" to to, "category" to category, "cats" to cats, "internal" to internal, "kind" to kind,
-        "merchant" to merchant, "tag" to tag, "account" to account, "status" to status,
+        "merchant" to merchant, "tag" to tag, "account" to account, "card" to card, "status" to status,
     ).filter { it.second.isNotEmpty() }
 }
 

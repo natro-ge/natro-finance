@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.res.painterResource
@@ -117,10 +118,12 @@ fun BudgetBar(spent: Long, limit: Long, percent: Long) {
         else -> Color.White
     }
     val frac = if (limit > 0) min(1f, spent.toFloat() / limit) else 0f
+    val draw = rememberDraw(frac)
     Canvas(Modifier.fillMaxWidth().height(8.dp)) {
         val r = CornerRadius(size.height / 2)
         drawRoundRect(Color(0x1FFFFFFF), cornerRadius = r)
-        if (frac > 0) drawRoundRect(color, size = Size(size.width * frac, size.height), cornerRadius = r)
+        val w = size.width * frac * draw.value
+        if (w > 0) drawRoundRect(color, size = Size(w, size.height), cornerRadius = r)
     }
 }
 
@@ -129,8 +132,9 @@ fun BudgetBar(spent: Long, limit: Long, percent: Long) {
 @Composable
 fun TxRow(t: Tx, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) Palette.glass2 else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(vertical = 8.dp, horizontal = 4.dp),
+        Modifier.fillMaxWidth().pressable(pressedScale = 0.98f, onLongClick = onLongClick, onClick = onClick)
+            .clip(RoundedCornerShape(14.dp)).background(if (selected) Palette.glass2 else Color.Transparent)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (selected) {
@@ -213,46 +217,36 @@ data class Slice(val value: Long, val color: Color)
 /** The "Where it went" donut: slices with small gaps, the total in the middle. */
 @Composable
 fun Donut(slices: List<Slice>, modifier: Modifier = Modifier, center: @Composable () -> Unit) {
+    val draw = rememberDraw(slices)
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
+            val p = draw.value
             val total = slices.sumOf { it.value }.toFloat()
             val stroke = size.minDimension * 0.13f
             val d = size.minDimension - stroke
             val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
-            if (total <= 0f) {
-                drawArc(Color(0x1FFFFFFF), 0f, 360f, false, topLeft, Size(d, d), style = Stroke(stroke))
-                return@Canvas
-            }
+            drawArc(Color(0x14FFFFFF), 0f, 360f, false, topLeft, Size(d, d), style = Stroke(stroke))
+            if (total <= 0f) return@Canvas
+            // It sweeps round from the top as it draws in, turning a little as it goes.
             val gap = if (slices.size > 1) 2.2f else 0f
-            var start = -90f
+            val reach = 360f * p
+            var start = -90f - 40f * (1f - p)
+            var used = 0f
             for (s in slices) {
                 val sweep = s.value / total * 360f
-                if (sweep > gap) drawArc(s.color, start + gap / 2, sweep - gap, false, topLeft, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Butt))
+                val shown = min(sweep, reach - used)
+                if (shown > gap) drawArc(s.color, start + gap / 2, shown - gap, false, topLeft, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Butt))
                 start += sweep
+                used += sweep
+                if (used >= reach) break
             }
         }
-        center()
+        Box(Modifier.graphicsLayer { alpha = draw.value; val s = 0.9f + 0.1f * draw.value; scaleX = s; scaleY = s }) { center() }
     }
 }
 
-/** Income and spending side by side per stretch; a tap reports the bar's index. */
+/** Income and spending side by side per stretch; a tap or a drag across reports the bar's index. */
 @Composable
-fun FlowBars(income: List<Long>, spending: List<Long>, modifier: Modifier = Modifier, onTap: (Int) -> Unit) {
-    val n = income.size
-    Canvas(modifier.pointerInput(n) {
-        detectTapGestures { p -> if (n > 0) onTap((p.x / (size.width.toFloat() / n)).toInt().coerceIn(0, n - 1)) }
-    }) {
-        if (n == 0) return@Canvas
-        val max = (income + spending).maxOrNull()?.takeIf { it > 0 } ?: 1L
-        val slot = size.width / n
-        val bar = min(slot * 0.32f, 14.dp.toPx())
-        val r = CornerRadius(min(bar / 2, 4.dp.toPx()))
-        for (i in 0 until n) {
-            val cx = slot * i + slot / 2
-            val hi = size.height * income[i] / max
-            val hs = size.height * spending[i] / max
-            drawRoundRect(Palette.green, Offset(cx - bar - 1.dp.toPx(), size.height - hi), Size(bar, hi), r)
-            drawRoundRect(Color.White, Offset(cx + 1.dp.toPx(), size.height - hs), Size(bar, hs), r)
-        }
-    }
+fun FlowBars(income: List<Long>, spending: List<Long>, modifier: Modifier = Modifier, picked: Int = -1, onTap: (Int) -> Unit) {
+    PairBars(income.map { it.coerceAtLeast(0) }, spending.map { it.coerceAtLeast(0) }, modifier, Palette.green, Color.White, picked, onTap)
 }

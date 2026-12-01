@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,7 +60,7 @@ private const val MAX_SLICES = 8
 /** The Overview, card for card as on the web dashboard. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivity: (TxQuery) -> Unit) {
+fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivity: (TxQuery) -> Unit, openCard: (BankCard) -> Unit) {
     var error by remember { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -68,7 +70,9 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
         refreshing = false
     }
     val o = session.overview
+    val entrance = remember(o == null) { Entrance() }
     PullToRefreshBox(refreshing, onRefresh = { refreshing = true; reload++ }, Modifier.fillMaxSize()) {
+      CompositionLocalProvider(LocalEntrance provides entrance) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { PageHead("Overview", o?.let { monthLabel(it.month) } ?: "") }
             if (o == null) {
@@ -91,7 +95,7 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
                 item { Notice("${o.thisMonth.unconverted} foreign-currency payments this month have no GEL amount yet and are left out of the totals.") }
             }
             item { WhereItWent(o.spent, session.meta, { session.spentRange = it }, openActivity) }
-            item { NetWorthCard(o) }
+            item { NetWorthCard(o, openCard) }
             item { FlowCard(o, session.meta, { session.flowRange = it }, openActivity) }
             item { BudgetsCard(o, openActivity) }
             item {
@@ -101,6 +105,7 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
                 }
             }
         }
+      }
     }
 }
 
@@ -130,7 +135,7 @@ private fun SpentTiles(o: Overview) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Glass {
             Text("Spent this month", color = Palette.text2, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(Money.format(o.thisMonth.spending), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+            AnimatedMoney(o.thisMonth.spending, key = "overview-spent", fontSize = 34.sp, minFontSize = 24.sp)
             if (o.lastMonthSoFar.spending > 0) {
                 Delta(o.thisMonth.spending - o.lastMonthSoFar.spending, "vs $prev at this point")
             } else {
@@ -243,7 +248,7 @@ fun WhereItWent(s: Spent, meta: Meta?, onRange: ((String) -> Unit)?, openActivit
 
 @Composable
 private fun LegendRow(icon: String, color: String, name: String, detail: String, amount: Long, total: Long, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().pressable(pressedScale = 0.98f, onClick = onClick).clip(RoundedCornerShape(14.dp)).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CategoryBadge(icon, color, 32.dp)
         Column(Modifier.weight(1f)) {
@@ -260,42 +265,66 @@ private fun LegendRow(icon: String, color: String, name: String, detail: String,
 fun plural(n: Int, word: String): String = "$n $word" + if (n == 1) "" else "s"
 
 @Composable
-private fun NetWorthCard(o: Overview) {
+private fun NetWorthCard(o: Overview, openCard: (BankCard) -> Unit) {
     val nw = o.netWorth
     Glass {
         Text("Net worth", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        Text(Money.format(nw.total), color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        AnimatedMoney(nw.total, key = "overview-networth", fontSize = 32.sp, minFontSize = 22.sp)
         Delta(nw.total - nw.lastMonthEnd, "this month", moreIsWorse = false)
         if (o.cards.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(o.cards) { BankCardView(it) }
+                items(o.cards, key = { it.id }) { c -> BankCardView(c) { openCard(c) } }
             }
+            Text("Tap a card for its transactions.", color = Palette.text3, fontSize = 12.sp)
         }
         if (nw.owed > 0) Text("Includes ${Money.format(nw.owed)} people owe you.", color = Palette.text3, fontSize = 12.sp)
     }
 }
 
-/** A bank card in its colour (.bank-card): bank, number, balances. */
+/**
+ * A bank card in its colour (.bank-card), shaped like a real card: bank and
+ * number, the main balance, the other currencies on one line, the total.
+ * Every amount shrinks to fit rather than run off the card. [large] is the
+ * card's own page; the two are one shared element, so a tap flies it there.
+ */
 @Composable
-fun BankCardView(c: BankCard) {
+fun BankCardView(c: BankCard, modifier: Modifier = Modifier, large: Boolean = false, onClick: (() -> Unit)? = null) {
     val bg = hexColor(c.color)
     val ink = if (bg.luminance() > 0.4f) Color.Black else Color.White
+    val soft = ink.copy(alpha = 0.72f)
+    val radius = if (large) 22.dp else 16.dp
+    val shape = RoundedCornerShape(radius)
+    val main = c.lines.firstOrNull()
+    val rest = c.lines.drop(1)
     Column(
-        Modifier.width(190.dp).height(112.dp).clip(RoundedCornerShape(16.dp)).background(bg)
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(16.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+        modifier
+            .then(if (large) Modifier.fillMaxWidth().aspectRatio(1.586f) else Modifier.width(214.dp).height(135.dp))
+            .sharedThing("card-${c.id}", shape)
+            .then(if (onClick != null) Modifier.pressable(pressedScale = 0.95f, onClick = onClick) else Modifier)
+            .clip(shape).background(bg).border(1.dp, Color(0x26FFFFFF), shape)
+            .padding(if (large) 22.dp else 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.name.ifEmpty { c.bank }, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            Text(c.name.ifEmpty { c.bank }, color = ink, fontSize = if (large) 17.sp else 13.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (c.number.isNotEmpty()) Text("•• " + c.number, color = ink.copy(alpha = 0.75f), fontSize = 12.sp)
+            if (c.number.isNotEmpty()) Text("•• " + c.number, color = soft, fontSize = if (large) 15.sp else 12.sp, maxLines = 1)
         }
-        Column {
-            for (l in c.lines.take(2)) {
-                Text(if (l.known) Money.format(l.balance, l.currency) else "${l.currency}: no balance yet", color = ink,
-                    fontSize = if (l == c.lines.first()) 18.sp else 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        if (main != null) {
+            if (main.known) {
+                AnimatedMoney(main.balance, main.currency, key = if (large) "card-${c.id}-${main.currency}" else null, color = ink,
+                    fontSize = if (large) 38.sp else 22.sp, minFontSize = if (large) 20.sp else 13.sp, modifier = Modifier.fillMaxWidth())
+            } else {
+                FitText("${main.currency}: no balance yet", ink, if (large) 20.sp else 14.sp, FontWeight.Bold, Modifier.fillMaxWidth(), 11.sp)
             }
-            if (c.lines.size > 1) Text("≈ " + Money.format(c.gel) + " in all", color = ink.copy(alpha = 0.75f), fontSize = 11.sp)
+        }
+        if (rest.isNotEmpty()) {
+            FitText(rest.joinToString("  ·  ") { if (it.known) Money.format(it.balance, it.currency) else it.currency + " —" },
+                ink, if (large) 17.sp else 13.sp, FontWeight.SemiBold, Modifier.fillMaxWidth().padding(top = 2.dp), if (large) 11.sp else 9.sp)
+        }
+        if (rest.any { it.known }) {
+            FitText("≈ " + Money.format(c.gel) + " in all", soft, if (large) 14.sp else 11.sp, FontWeight.Normal,
+                Modifier.fillMaxWidth().padding(top = 2.dp), 9.sp)
         }
     }
 }
@@ -309,7 +338,7 @@ private fun FlowCard(o: Overview, meta: Meta?, onRange: (String) -> Unit, openAc
             Text("Income and spending", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             RangePicker(f.range, meta, onRange)
         }
-        FlowBars(f.points.map { it.income }, f.points.map { it.spending }, Modifier.fillMaxWidth().height(150.dp)) { picked = it }
+        FlowBars(f.points.map { it.income }, f.points.map { it.spending }, Modifier.fillMaxWidth().height(150.dp), picked) { picked = it }
         // As many labels as fit: every one up to 12 bars, then every few.
         val step = (f.points.size + 11) / 12
         Row(Modifier.fillMaxWidth()) {
