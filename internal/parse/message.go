@@ -3,6 +3,7 @@ package parse
 import (
 	"errors"
 	"regexp"
+	"sort"
 	"time"
 
 	"tuxa.ge/finance/internal/textutil"
@@ -58,6 +59,16 @@ func RegisterMessageParser(source string, p MessageParser) MessageParser {
 		messageParsers[source] = p
 	}
 	return prev
+}
+
+// ParserSources lists the sources that have a parser, sorted.
+func ParserSources() []string {
+	out := make([]string, 0, len(messageParsers))
+	for s := range messageParsers {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // MessageParserVersion is bumped whenever a message parser changes, so

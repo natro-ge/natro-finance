@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -244,6 +245,39 @@ func TestProcessMergeAndConfirm(t *testing.T) {
 	// Nothing left to do; failures aren't retried until the parser version changes.
 	if n, _ := p.ProcessPending(ctx); n != 0 {
 		t.Errorf("second run handled %d", n)
+	}
+}
+
+// More than a batch of messages waiting for a parser (BoG pushes) must not
+// hold back the SMS that arrive after them.
+func TestWaitingMessagesDontBlockOthers(t *testing.T) {
+	ctx := context.Background()
+	db, h, p := setup(t)
+	prevTBC := parse.RegisterMessageParser("tbc_sms", fakeParser)
+	prevPush := parse.RegisterMessageParser("bog_push", nil)
+	t.Cleanup(func() {
+		parse.RegisterMessageParser("tbc_sms", prevTBC)
+		parse.RegisterMessageParser("bog_push", prevPush)
+	})
+	for i := 0; i < 250; i++ {
+		if _, err := db.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, sender_or_package, body)
+			VALUES (?, '2026-10-13T10:00:00', 'bog_push', 'ge.bog.mobilebank', 'x')`, "push"+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(h, "/ingest", token, `{"type":"sms","sender":"TBC","body":"23.90 GEL WOLT card 1234","received_at":"2026-10-13 20:11:00"}`)
+	if n, err := p.ProcessPending(ctx); err != nil || n != 1 {
+		t.Fatalf("handled %d, %v", n, err)
+	}
+	var status string
+	db.QueryRow(`SELECT parse_status FROM raw_events WHERE source = 'tbc_sms'`).Scan(&status)
+	if status != "parsed" {
+		t.Errorf("SMS behind the waiting pushes = %s", status)
+	}
+	var waiting int
+	db.QueryRow(`SELECT COUNT(*) FROM raw_events WHERE source = 'bog_push' AND parse_status = 'pending'`).Scan(&waiting)
+	if waiting != 250 {
+		t.Errorf("pushes still waiting = %d", waiting)
 	}
 }
 

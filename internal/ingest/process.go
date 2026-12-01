@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"tuxa.ge/finance/internal/ledger"
@@ -60,11 +61,22 @@ type rawEvent struct {
 }
 
 // ProcessPending parses up to 200 waiting events and returns how many it handled.
+// Only sources with a parser are read: messages waiting for one (BoG pushes,
+// Google Wallet) would otherwise fill every batch of 200 and block the rest.
 func (p *Processor) ProcessPending(ctx context.Context) (int, error) {
+	sources := parse.ParserSources()
+	if len(sources) == 0 {
+		return 0, nil
+	}
+	args := []any{}
+	for _, s := range sources {
+		args = append(args, s)
+	}
+	args = append(args, parse.MessageParserVersion)
 	rows, err := p.DB.QueryContext(ctx, `SELECT id, received_at, source, sender_or_package, body FROM raw_events
-		WHERE source NOT IN ('tbc_xlsx', 'bog_xlsx')
+		WHERE source IN (?`+strings.Repeat(", ?", len(sources)-1)+`)
 		  AND (parse_status = 'pending' OR (parse_status = 'failed' AND parser_version < ?))
-		ORDER BY id LIMIT 200`, parse.MessageParserVersion)
+		ORDER BY id LIMIT 200`, args...)
 	if err != nil {
 		return 0, err
 	}
