@@ -199,6 +199,11 @@ func serve(ctx context.Context, args []string) error {
 	} else if n > 0 {
 		log.Printf("repaired %d converted card payments that were booked as currency exchanges", n)
 	}
+	if n, err := ledger.RepairLateCaptures(ctx, db); err != nil {
+		return fmt.Errorf("late captures: %w", err)
+	} else if n > 0 {
+		log.Printf("folded %d late captures into the statement rows they duplicated", n)
+	}
 	if n, err := ledger.RenormalizeMerchants(ctx, db); err != nil {
 		return fmt.Errorf("merchant names: %w", err)
 	} else if n > 0 {

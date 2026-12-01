@@ -57,6 +57,135 @@ func findPendingMatch(ctx context.Context, q store.Querier, t *store.Transaction
 	return best, nil
 }
 
+// findStatementRow is findPendingMatch the other way round, for a capture
+// that arrives after the statement covering it was imported (the phone was
+// offline, or the message waited on the server): the statement row it
+// describes, by the same rule, if no capture of its kind (seen) has claimed
+// that row yet. Only accounts whose statement already reaches the capture's
+// time are searched, so a capture is never folded into an earlier, similar
+// payment.
+func findStatementRow(ctx context.Context, q store.Querier, t *store.Transaction, seen int, claimed map[int64]bool) (int64, error) {
+	if t.AmountMinor == 0 {
+		return 0, nil
+	}
+	at, err := store.ParseTime(t.OccurredAt)
+	if err != nil {
+		return 0, err
+	}
+	var covered bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM transactions WHERE account_id = ?
+		AND (sources & ?) != 0 AND COALESCE(posted_at, occurred_at) >= ?)`,
+		t.AccountID, store.SourceStatement, t.OccurredAt).Scan(&covered); err != nil || !covered {
+		return 0, err
+	}
+	cands, err := store.QueryTransactions(ctx, q, `account_id = ? AND occurred_at >= ? AND occurred_at < ?
+		AND status = 'confirmed' AND (sources & ?) != 0 AND (sources & ?) = 0
+		ORDER BY occurred_at`, t.AccountID, store.FormatTime(at.AddDate(0, 0, -matchDays)),
+		store.FormatTime(at.AddDate(0, 0, matchDays+1)), store.SourceStatement, seen)
+	if err != nil {
+		return 0, err
+	}
+	capMerchant := categorize.Normalize(t.MerchantRaw)
+	var best int64
+	bestGap := time.Duration(1<<63 - 1)
+	for _, c := range cands {
+		if claimed[c.ID] || !amountsMatch(*t, c) || !merchantsCompatible(capMerchant, categorize.Normalize(c.MerchantRaw)) {
+			continue
+		}
+		ct, err := store.ParseTime(c.OccurredAt)
+		if err != nil {
+			continue
+		}
+		gap := ct.Sub(at)
+		if gap < 0 {
+			gap = -gap
+		}
+		if gap < bestGap {
+			best, bestGap = c.ID, gap
+		}
+	}
+	return best, nil
+}
+
+// addCaptureTo records on a statement row that a capture saw it too.
+func addCaptureTo(ctx context.Context, q store.Querier, id int64, bits int, merchant, card string) error {
+	_, err := q.ExecContext(ctx, `UPDATE transactions SET sources = sources | ?,
+		merchant_raw = CASE WHEN merchant_raw = '' THEN ? ELSE merchant_raw END,
+		card_last4 = CASE WHEN card_last4 = '' THEN ? ELSE card_last4 END,
+		updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, bits, merchant, card, id)
+	return err
+}
+
+// RepairLateCaptures folds captures that were booked as new pending
+// transactions although their statement was already in (see
+// findStatementRow) into the statement rows they duplicate. Captures the
+// owner categorized, tagged, split or shared by hand are left alone. It
+// returns how many were folded; running it again changes nothing.
+func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
+	n := 0
+	err := db.InTx(ctx, func(tx *sql.Tx) error {
+		ts, err := store.QueryTransactions(ctx, tx, `status = 'pending' AND (sources & ?) = 0 AND amount_minor != 0
+			AND category_origin != 'user'
+			AND id NOT IN (SELECT transaction_id FROM transaction_tags)
+			AND id NOT IN (SELECT transaction_id FROM splits)
+			AND id NOT IN (SELECT transaction_id FROM shares)
+			ORDER BY occurred_at, id`, store.SourceStatement)
+		if err != nil {
+			return err
+		}
+		claimed := map[int64]bool{}
+		var unpaired []time.Time
+		for i := range ts {
+			t := &ts[i]
+			id, err := findStatementRow(ctx, tx, t, t.Sources, claimed)
+			if err != nil {
+				return err
+			}
+			if id == 0 {
+				continue
+			}
+			claimed[id] = true
+			if err := addCaptureTo(ctx, tx, id, t.Sources, t.MerchantRaw, t.CardLast4); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE raw_events SET transaction_id = ? WHERE transaction_id = ?`, id, t.ID); err != nil {
+				return err
+			}
+			if t.TransferPairID.Valid {
+				if p, err := store.GetTransaction(ctx, tx, t.TransferPairID.Int64); err == nil {
+					if at, err := store.ParseTime(p.OccurredAt); err == nil {
+						unpaired = append(unpaired, at)
+					}
+				}
+			}
+			if err := deleteTx(ctx, tx, t.ID); err != nil {
+				return err
+			}
+			n++
+		}
+		if len(unpaired) == 0 {
+			return nil
+		}
+		// What a removed capture was paired with may pair with something else now.
+		eng, err := categorize.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		from, to := unpaired[0], unpaired[0]
+		for _, at := range unpaired {
+			if at.Before(from) {
+				from = at
+			}
+			if at.After(to) {
+				to = at
+			}
+		}
+		_, err = detectTransfers(ctx, tx, eng, from, to)
+		return err
+	})
+	return n, err
+}
+
 func amountsMatch(pending, row store.Transaction) bool {
 	if (pending.AmountMinor < 0) != (row.AmountMinor < 0) {
 		return false

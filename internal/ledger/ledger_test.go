@@ -342,6 +342,72 @@ func TestReconcilePending(t *testing.T) {
 	}
 }
 
+// An SMS that arrives after its statement was imported is that statement's
+// row, not a new purchase; one that the statement doesn't have stays new.
+func TestCaptureAfterStatement(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if _, err := Import(ctx, db, mustParse(t, parse.FixtureTBC())); err != nil {
+		t.Fatal(err)
+	}
+	var before int
+	db.QueryRow(`SELECT COUNT(*) FROM transactions`).Scan(&before)
+	iban := "GE••TB••••0008"
+	at := time.Date(2026, 9, 1, 14, 32, 10, 0, store.Tbilisi)
+	res, err := AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: at, Amount: -3450, Currency: "GEL",
+		Merchant: "NIKORA 123", AccountIBAN: iban, Type: store.TypePurchase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.GetTransaction(ctx, db, res.TxID)
+	if res.Created || got.Sources != store.SourceStatement|store.SourceTBCSMS || got.Status != store.StatusConfirmed {
+		t.Fatalf("late SMS = %+v, tx %+v", res, got)
+	}
+	// The same purchase again from the same source is a second purchase.
+	again, err := AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: at.Add(time.Hour), Amount: -3450, Currency: "GEL",
+		Merchant: "NIKORA 123", AccountIBAN: iban, Type: store.TypePurchase})
+	if err != nil || !again.Created {
+		t.Fatalf("second SMS = %+v, %v", again, err)
+	}
+
+	// Captures booked as new before this fix are folded in by the repair.
+	db2 := openDB(t)
+	if _, err := Import(ctx, db2, mustParse(t, parse.FixtureTBC())); err != nil {
+		t.Fatal(err)
+	}
+	var accID int64
+	db2.QueryRow(`SELECT id FROM accounts WHERE iban_masked = ? AND currency = 'GEL'`, iban).Scan(&accID)
+	dupe := store.Transaction{AccountID: accID, OccurredAt: "2026-09-01T14:32:10", AmountMinor: -3450, Currency: "GEL",
+		Type: store.TypePurchase, MerchantRaw: "NIKORA 123", Status: store.StatusPending, Sources: store.SourceTBCSMS}
+	other := store.Transaction{AccountID: accID, OccurredAt: "2026-09-04T10:00:00", AmountMinor: -777, Currency: "GEL",
+		Type: store.TypePurchase, MerchantRaw: "HOTEL X", Status: store.StatusPending, Sources: store.SourceTBCSMS}
+	for _, tr := range []*store.Transaction{&dupe, &other} {
+		if err := store.InsertTransaction(ctx, db2, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db2.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, body, parse_status, transaction_id)
+		VALUES ('sms:x', '2026-09-01T14:32:10', 'tbc_sms', 'x', 'parsed', ?)`, dupe.ID)
+	n, err := RepairLateCaptures(ctx, db2)
+	if err != nil || n != 1 {
+		t.Fatalf("repair = %d, %v", n, err)
+	}
+	if _, err := store.GetTransaction(ctx, db2, dupe.ID); err == nil {
+		t.Error("duplicate capture still there")
+	}
+	if _, err := store.GetTransaction(ctx, db2, other.ID); err != nil {
+		t.Error("a capture the statement doesn't have was removed")
+	}
+	var linked int64
+	db2.QueryRow(`SELECT transaction_id FROM raw_events WHERE client_event_id = 'sms:x'`).Scan(&linked)
+	if row, _ := store.GetTransaction(ctx, db2, linked); row.Sources != store.SourceStatement|store.SourceTBCSMS {
+		t.Errorf("raw event points at %d: %+v", linked, row)
+	}
+	if n, _ := RepairLateCaptures(ctx, db2); n != 0 {
+		t.Errorf("second repair folded %d", n)
+	}
+}
+
 func TestRecategorizeAfterUserRule(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)

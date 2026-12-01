@@ -150,6 +150,18 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			t.AmountGELMinor = sql.NullInt64{Int64: t.AmountMinor, Valid: true}
 			t.FXRate = sql.NullFloat64{Float64: 1, Valid: true}
 		}
+		// Its statement may already be in: then it's that statement's row.
+		if !ev.Declined {
+			if id, err := findStatementRow(ctx, tx, &t, bit, nil); err != nil {
+				return err
+			} else if id != 0 {
+				res.TxID = id
+				if err := addCaptureTo(ctx, tx, id, bit, ev.Merchant, ev.CardLast4); err != nil {
+					return err
+				}
+				return recordBalance(ctx, tx, accID, ev)
+			}
+		}
 		if err := applyCategory(ctx, tx, eng, &t); err != nil {
 			return err
 		}
