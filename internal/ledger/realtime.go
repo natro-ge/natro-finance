@@ -149,9 +149,10 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 		if t.Currency == "" {
 			t.Currency = "GEL"
 		}
-		if t.Currency == "GEL" {
-			t.AmountGELMinor = sql.NullInt64{Int64: t.AmountMinor, Valid: true}
-			t.FXRate = sql.NullFloat64{Float64: 1, Valid: true}
+		// Foreign currency at the stored NBG rate of its day (fx.FillMissing
+		// fills it in later when there's none yet): totals leave out what has none.
+		if t.AmountGELMinor, t.FXRate, err = storedGEL(ctx, tx, t.Currency, store.FormatTime(ev.At)[:10], t.AmountMinor); err != nil {
+			return err
 		}
 		// Its statement may already be in: then it's that statement's row.
 		if !ev.Declined {
@@ -163,6 +164,15 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 					return err
 				}
 				return recordBalance(ctx, tx, accID, ev)
+			}
+			// …and if it's already past it and the statement doesn't have
+			// it, it's what reconciliation calls not in the statement.
+			if t.Status == store.StatusPending {
+				if past, err := statementPast(ctx, tx, accID, ev.At); err != nil {
+					return err
+				} else if past {
+					t.Status = store.StatusNotInStatement
+				}
 			}
 		}
 		if err := applyCategory(ctx, tx, eng, &t); err != nil {

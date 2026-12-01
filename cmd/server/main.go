@@ -202,7 +202,7 @@ func serve(ctx context.Context, args []string) error {
 	if n, err := ledger.RepairLateCaptures(ctx, db); err != nil {
 		return fmt.Errorf("late captures: %w", err)
 	} else if n > 0 {
-		log.Printf("folded %d late captures into the statement rows they duplicated", n)
+		log.Printf("late captures: %d folded into their statement rows or marked not in the statement", n)
 	}
 	if n, err := ledger.RenormalizeMerchants(ctx, db); err != nil {
 		return fmt.Errorf("merchant names: %w", err)

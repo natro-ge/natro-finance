@@ -437,9 +437,14 @@ func TestCaptureAfterStatement(t *testing.T) {
 	}
 	db2.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, body, parse_status, transaction_id)
 		VALUES ('sms:x', '2026-09-01T14:32:10', 'tbc_sms', 'x', 'parsed', ?)`, dupe.ID)
+	// The duplicate is folded in; the hold the statement (to 30 Sep) is well
+	// past without having it is not in the statement.
 	n, err := RepairLateCaptures(ctx, db2)
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("repair = %d, %v", n, err)
+	}
+	if o, _ := store.GetTransaction(ctx, db2, other.ID); o.Status != store.StatusNotInStatement {
+		t.Errorf("old hold = %s", o.Status)
 	}
 	if _, err := store.GetTransaction(ctx, db2, dupe.ID); err == nil {
 		t.Error("duplicate capture still there")
@@ -454,6 +459,16 @@ func TestCaptureAfterStatement(t *testing.T) {
 	}
 	if n, _ := RepairLateCaptures(ctx, db2); n != 0 {
 		t.Errorf("second repair folded %d", n)
+	}
+
+	// One arriving now is marked the same way straight away.
+	hold, err := AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: at, Amount: -4321, Currency: "GEL",
+		Merchant: "HOTEL", AccountIBAN: iban, Type: store.TypePurchase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := store.GetTransaction(ctx, db, hold.TxID); h.Status != store.StatusNotInStatement {
+		t.Errorf("late reversed hold = %s", h.Status)
 	}
 }
 

@@ -18,7 +18,31 @@ type SourceHealth struct {
 
 var sourceNames = []struct{ Source, Name string }{
 	{"tbc_sms", "TBC SMS"}, {"bog_sms", "BoG SMS"}, {"bog_push", "BoG app notification"},
-	{"gwallet", "Google Wallet"}, {"unknown", "Other senders (ignored)"},
+	{"tbc_push", "TBC app notification"}, {"gwallet", "Google Wallet"}, {"unknown", "Other senders (ignored)"},
+}
+
+// StuckMessages counts messages from sources that have a parser (sources)
+// still waiting to be read since before a time, and the oldest one's time.
+// The processor reads them within a minute, so any is a stall (as from 13
+// Nov 2026, when messages waiting for a parser filled every batch).
+func StuckMessages(ctx context.Context, q Querier, sources []string, before time.Time) (int, string, error) {
+	if len(sources) == 0 {
+		return 0, "", nil
+	}
+	args := []any{FormatTime(before)}
+	marks := ""
+	for i, s := range sources {
+		if i > 0 {
+			marks += ", "
+		}
+		marks += "?"
+		args = append(args, s)
+	}
+	var n int
+	var oldest string
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(received_at), '') FROM raw_events
+		WHERE parse_status = 'pending' AND received_at < ? AND source IN (`+marks+`)`, args...).Scan(&n, &oldest)
+	return n, oldest, err
 }
 
 // CaptureHealth returns per-source counts for the last 7 days.

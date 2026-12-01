@@ -89,6 +89,33 @@ func TestBalanceAfterStatement(t *testing.T) {
 	}
 }
 
+// A capture in another currency than the account's moves the balance by its
+// converted amount, not by its own number (4,337 HUF ≠ 4,337 GEL).
+func TestForeignCaptureConverted(t *testing.T) {
+	ctx := context.Background()
+	db := setup(t)
+	if _, err := db.Exec(`INSERT INTO fx_rates (date, currency, rate_to_gel) VALUES ('2026-10-02', 'HUF', 0.0075)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: time.Date(2026, 10, 2, 13, 0, 0, 0, store.Tbilisi),
+		Amount: -433700, Currency: "HUF", Type: store.TypePurchase, Merchant: "SHOP", CardLast4: "1234"}); err != nil {
+		t.Fatal(err)
+	}
+	var gel sql.NullInt64
+	db.QueryRow(`SELECT amount_gel_minor FROM transactions WHERE currency = 'HUF'`).Scan(&gel)
+	if gel.Int64 != -3253 {
+		t.Errorf("GEL value at booking = %v", gel)
+	}
+	a := load(t, db).Now(time.Date(2026, 10, 3, 12, 0, 0, 0, store.Tbilisi)).Accounts[0]
+	if a.Balance != 360940-3253 {
+		t.Errorf("balance = %d, want %d", a.Balance, 360940-3253)
+	}
+	// With no rate at all it counts as nothing rather than as GEL.
+	if got := (rateTable{}).inAccount(txPoint{amount: -500, ccy: "XYZ", at: "2026-10-02T10:00:00"}, "GEL"); got != 0 {
+		t.Errorf("no rate = %d", got)
+	}
+}
+
 func TestStatementAnchorIgnoresItsOwnRows(t *testing.T) {
 	ctx := context.Background()
 	db := setup(t)

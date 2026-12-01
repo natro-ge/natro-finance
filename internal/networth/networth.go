@@ -8,6 +8,8 @@ package networth
 
 import (
 	"context"
+	"database/sql"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -25,8 +27,12 @@ type anchor struct {
 
 type txPoint struct {
 	at     string // statement rows: when booked, which is the order a statement's balance follows
-	amount int64
-	stmt   bool // booked by a statement
+	amount int64  // in the account's currency (see Load)
+	stmt   bool   // booked by a statement
+	// A capture in another currency than the account's ("4,337 HUF" paid
+	// from a GEL card) until Load converts it.
+	ccy string
+	gel sql.NullInt64
 }
 
 // account holds what's needed to compute one account's balance at any time.
@@ -148,7 +154,7 @@ func Load(ctx context.Context, q store.Querier) (*Book, error) {
 	}
 	rows, err = q.QueryContext(ctx, `SELECT account_id,
 			CASE WHEN (sources & ?) != 0 THEN COALESCE(posted_at, occurred_at) ELSE occurred_at END AS at,
-			amount_minor, (sources & ?) != 0
+			amount_minor, (sources & ?) != 0, currency, amount_gel_minor
 		FROM transactions
 		WHERE status IN ('pending', 'confirmed', 'missing') AND amount_minor != 0
 		ORDER BY account_id, at, id`, store.SourceStatement, store.SourceStatement)
@@ -158,7 +164,7 @@ func Load(ctx context.Context, q store.Querier) (*Book, error) {
 	for rows.Next() {
 		var id int64
 		var t txPoint
-		if err := rows.Scan(&id, &t.at, &t.amount, &t.stmt); err != nil {
+		if err := rows.Scan(&id, &t.at, &t.amount, &t.stmt, &t.ccy, &t.gel); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -191,7 +197,39 @@ func Load(ctx context.Context, q store.Querier) (*Book, error) {
 	if b.rates, err = loadRates(ctx, q); err != nil {
 		return nil, err
 	}
+	for _, acc := range b.accounts {
+		for i := range acc.txs {
+			acc.txs[i].amount = b.rates.inAccount(acc.txs[i], acc.Currency)
+		}
+	}
 	return b, nil
+}
+
+// inAccount is t's amount in the account's currency. A capture in another
+// currency counts at its GEL value (or the NBG rate of its day), converted
+// to the account's currency; with no rate to convert by, it counts as 0
+// rather than as 4,337 of the wrong unit.
+func (rt rateTable) inAccount(t txPoint, accCcy string) int64 {
+	if t.ccy == "" || t.ccy == accCcy {
+		return t.amount
+	}
+	day := t.at
+	if len(day) > 10 {
+		day = day[:10]
+	}
+	gel := t.gel.Int64
+	if !t.gel.Valid {
+		r, ok := rt.at(t.ccy, day)
+		if !ok {
+			return 0
+		}
+		gel = fx.ToGEL(t.amount, r)
+	}
+	r, ok := rt.at(accCcy, day)
+	if !ok || r == 0 {
+		return 0
+	}
+	return int64(math.Round(float64(gel) / r))
 }
 
 // AccountBalance is one account's current balance.

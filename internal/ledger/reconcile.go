@@ -107,6 +107,17 @@ func findStatementRow(ctx context.Context, q store.Querier, t *store.Transaction
 	return best, nil
 }
 
+// statementPast says whether the account's imported statements run more
+// than staleAfterDays past at: a capture from then that no statement row
+// matched is a reversed hold (flagStalePending's rule).
+func statementPast(ctx context.Context, q store.Querier, accID int64, at time.Time) (bool, error) {
+	var past bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM balance_snapshots
+		WHERE account_id = ? AND source = 'statement' AND at >= ?)`,
+		accID, store.FormatTime(at.AddDate(0, 0, staleAfterDays))).Scan(&past)
+	return past, err
+}
+
 // addCaptureTo records on a statement row that a capture saw it too.
 func addCaptureTo(ctx context.Context, q store.Querier, id int64, bits int, merchant, card string) error {
 	_, err := q.ExecContext(ctx, `UPDATE transactions SET sources = sources | ?,
@@ -118,9 +129,11 @@ func addCaptureTo(ctx context.Context, q store.Querier, id int64, bits int, merc
 
 // RepairLateCaptures folds captures that were booked as new pending
 // transactions although their statement was already in (see
-// findStatementRow) into the statement rows they duplicate. Captures the
-// owner categorized, tagged, split or shared by hand are left alone. It
-// returns how many were folded; running it again changes nothing.
+// findStatementRow) into the statement rows they duplicate, and marks those
+// their statement is well past without having them as not in the
+// statement. Captures the owner categorized, tagged, split or shared by
+// hand are left alone. It returns how many it changed; running it again
+// changes nothing.
 func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 	n := 0
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
@@ -162,6 +175,29 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 				return err
 			}
 			n++
+		}
+		// The rest that their statement is already well past: reversed holds.
+		for i := range ts {
+			t := &ts[i]
+			at, err := store.ParseTime(t.OccurredAt)
+			if err != nil {
+				continue
+			}
+			past, err := statementPast(ctx, tx, t.AccountID, at)
+			if err != nil {
+				return err
+			}
+			if !past {
+				continue
+			}
+			r, err := tx.ExecContext(ctx, `UPDATE transactions SET status = 'not_in_statement',
+				updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ? AND status = 'pending'`, t.ID)
+			if err != nil {
+				return err
+			}
+			if k, _ := r.RowsAffected(); k > 0 {
+				n++
+			}
 		}
 		if len(unpaired) == 0 {
 			return nil

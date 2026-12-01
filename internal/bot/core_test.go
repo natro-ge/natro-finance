@@ -92,7 +92,7 @@ func TestScheduler(t *testing.T) {
 
 	// No SMS for days, an over-budget category and an AI suggestion: none of
 	// it is a message of its own, the last two are in the weekly report.
-	db.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, body) VALUES ('x', ?, 'tbc_sms', '')`,
+	db.Exec(`INSERT INTO raw_events (client_event_id, received_at, source, body, parse_status) VALUES ('x', ?, 'tbc_sms', '', 'parsed')`,
 		store.FormatTime(now.Add(-96*time.Hour)))
 	var acc int64
 	db.QueryRow(`SELECT id FROM accounts`).Scan(&acc)

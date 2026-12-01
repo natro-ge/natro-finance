@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
 
@@ -27,6 +28,9 @@ type Scheduler struct {
 
 // backupOverdue is how old the last backup may get before the bot warns.
 const backupOverdue = 48 * time.Hour
+
+// stuckAfter is how long a readable message may wait before parsing counts as stalled.
+const stuckAfter = time.Hour
 
 // Run checks once a minute until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) {
@@ -152,6 +156,23 @@ func (s *Scheduler) Tick(ctx context.Context) error {
 		}
 		if text != "" {
 			s.Send(ctx, text)
+		}
+	}
+
+	// Messages the processor should have read within a minute are still
+	// waiting: parsing has stalled.
+	if n, oldest, err := store.StuckMessages(ctx, db, parse.ParserSources(), now.Add(-stuckAfter)); err != nil {
+		return err
+	} else if n > 0 {
+		if ok, err := once(ctx, db, "parse_stalled", now.Format("2006-01-02"), now); err != nil {
+			return err
+		} else if ok {
+			since := oldest
+			if t, err := store.ParseTime(oldest); err == nil {
+				since = t.Format("02 Jan 15:04")
+			}
+			s.Send(ctx, fmt.Sprintf("<b>Messages aren't being read</b>\n%d bank messages are still waiting to become transactions, the oldest since %s. Check the server log:\n<code>ssh root@natro-vps journalctl -u finance -n 50</code>",
+				n, esc(since)))
 		}
 	}
 
