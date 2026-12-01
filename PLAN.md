@@ -507,7 +507,8 @@ finance/
 - [x] Dashboard login: password + TOTP 2FA, recovery codes
 - [x] `/ingest` endpoint + `raw_events`
 - [x] Parsers: TBC SMS, BoG SMS with tests (0 failures on 2,199 real messages; 45/50 TBC and 11/11 BoG match the statements)
-- [ ] Parsers: BoG push (package `ge.bog.mobilebank` confirmed), Google Wallet: built from the first real notifications once several kinds have arrived. 15 Oct: 4 BoG app notifications in 4 formats, no Google Wallet ones (`mask -inspect -raw bog_push,gwallet` on the server)
+- [x] Parsers: BoG push (`ge.bog.mobilebank`), Google Wallet, TBC push (`com.icomvision.bsc.tbc`), 1 Dec 2026. Built from the 331 notifications captured since 14 Oct: 185 BoG pushes agree with the SMS about the same payment. A dry run over all of them changed no balance. Google Wallet names only the card ("Student Card"), so the account comes from the bank's own message about the payment and is remembered. TBC's app is read as a TBC SMS until real samples arrive (a mismatch raises the parser-failure alert)
+- [x] 1 Dec 2026: no SMS had been parsed since 13 Nov. 200+ notifications waiting for a parser filled every batch the processor read (fixed). SMS that arrive after their statement now join its row instead of being booked twice
 - [x] Multi-source merge
 - [x] MacroDroid macros: SMS and app notifications reach `/ingest` (14 Oct; real payments reach Telegram, confirmed 20 Oct)
 - [x] Telegram bot: transaction messages, category buttons, `/today` `/month` `/add`, .xlsx import via bot
