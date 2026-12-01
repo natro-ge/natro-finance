@@ -244,6 +244,7 @@ fun NativeDashboard(session: DashboardSession, importFile: Uri?, onImportTaken: 
                 }
             }
         }
+        StatusBarScrim(Modifier.align(Alignment.TopCenter))
         Column(Modifier.align(Alignment.BottomCenter)) {
             FlashHost(session, Modifier.padding(bottom = 8.dp).then(if (stack.isEmpty()) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars)))
             AnimatedVisibility(stack.isEmpty(),

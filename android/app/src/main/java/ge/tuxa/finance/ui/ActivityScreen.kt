@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -242,7 +243,8 @@ private fun QuickFilters(q: TxQuery, today: LocalDate, onFilters: () -> Unit, on
     )
     val bare = q.copy(q = "")
     val quick = q.label.isEmpty() && options.any { it.second == bare }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // The row runs to the screen's edges, so a chip slides off the glass rather than being cut at the margin.
+    LazyRow(Modifier.bleed(16.dp), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Chip("Filters", on = !quick && q.label.isEmpty() && bare != TxQuery(), onClick = onFilters) }
         if (q.label.isNotEmpty()) {
             item { Chip(q.label, on = true, close = true) { onPick(TxQuery()) } }

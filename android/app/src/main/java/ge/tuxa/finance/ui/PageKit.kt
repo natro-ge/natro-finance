@@ -16,6 +16,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -215,6 +220,22 @@ fun FlashHost(session: DashboardSession, modifier: Modifier = Modifier) {
             Text(last, color = Color.White, fontSize = 14.sp)
         }
     }
+}
+
+/** Widens a row by [by] on both sides, past the screen's margin to its edges. */
+fun Modifier.bleed(by: Dp): Modifier = layout { measurable, constraints ->
+    val extra = by.roundToPx() * 2
+    val p = measurable.measure(constraints.copy(minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))
+    layout(p.width - extra, p.height) { p.place(-extra / 2, 0) }
+}
+
+/**
+ * Black under the status bar, so the clock and icons don't sit on top of
+ * whatever scrolls up beneath them.
+ */
+@Composable
+fun StatusBarScrim(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Palette.bg.copy(alpha = 0.94f)))
 }
 
 /** Grey cards breathing in and out where a page's cards will be. */

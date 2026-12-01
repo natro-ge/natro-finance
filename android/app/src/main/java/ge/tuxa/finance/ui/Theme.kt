@@ -56,8 +56,11 @@ object Palette {
     val red = Color(0xFFFF453A)
     val orange = Color(0xFFFF9F0A)
     val yellow = Color(0xFFFFD60A)
-    /** Floating bars over content (the tab bar). */
-    val barGlass = Color(0xB81C1C1E)
+    /**
+     * Floating bars over content (the tab bar). Nearly solid: without a blur
+     * behind it, text scrolling under a thinner bar reads through the labels.
+     */
+    val barGlass = Color(0xF01C1C1E)
     /** Sheets and dialogs. */
     val sheet = Color(0xFF1C1C1E)
 }

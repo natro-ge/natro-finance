@@ -84,7 +84,7 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
                 item {
                     Glass {
                         Text("No transactions yet", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Import a statement (.xlsx) from TBC or Bank of Georgia on the web dashboard, or send it to the Telegram bot.",
+                        Text("Import a statement (.xlsx) from TBC or Bank of Georgia in More → Import, or send it to the Telegram bot.",
                             color = Palette.text2, fontSize = 14.sp)
                     }
                 }
@@ -401,12 +401,12 @@ private fun BudgetsCard(o: Overview, openActivity: (TxQuery) -> Unit) {
     Glass {
         if (o.budgets.isEmpty()) {
             Text("No budgets yet", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text("Set monthly budgets on the web dashboard's Budgets page: it suggests amounts from your average spending.",
+            Text("Set monthly budgets on the Budgets tab: it suggests amounts from your average spending.",
                 color = Palette.text2, fontSize = 14.sp)
             return@Glass
         }
         CardHead("Budgets")
-        Text(plural(o.budgetDaysLeft, "day") + " left" + if (o.budgetsMore > 0) " · ${o.budgetsMore} more on the web" else "",
+        Text(plural(o.budgetDaysLeft, "day") + " left" + if (o.budgetsMore > 0) " · ${o.budgetsMore} more on the Budgets tab" else "",
             color = Palette.text3, fontSize = 13.sp)
         for (b in o.budgets) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))

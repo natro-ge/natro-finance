@@ -87,10 +87,8 @@ fun CardScreen(session: DashboardSession, start: BankCard, nav: Nav) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Eyebrow(if (card.number.isNotEmpty()) "Card •• ${card.number}" else "Account")
-                            Text(name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
+                        Text(name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         GhostButton("Colour", { recolor = true })
                     }
                 }
