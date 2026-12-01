@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -266,6 +267,54 @@ func TestSalaryAccount(t *testing.T) {
 
 // A TBC card-to-card transfer seen by SMS, and its arrival on BoG "from card
 // ***1234": both become one own transfer.
+// Google Wallet names the card, not its digits: the account comes from the
+// same payment seen by the bank, and is remembered for later payments.
+func TestWalletCardByName(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	for _, sheets := range [][]parse.Sheet{parse.FixtureTBC(), parse.FixtureBOG()} {
+		if _, err := Import(ctx, db, mustParse(t, sheets)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, 12, 1, 20, 0, 0, 0, store.Tbilisi)
+	push, err := AddRealtime(ctx, db, &parse.Event{Source: "bog_push", At: at, Amount: -255, Currency: "GEL",
+		Type: store.TypePurchase, Merchant: "CAFE", AccountIBAN: "GE••BG••••6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wallet, err := AddRealtime(ctx, db, &parse.Event{Source: "gwallet", At: at.Add(-30 * time.Second), Amount: -255,
+		Currency: "GEL", Type: store.TypePurchase, Merchant: "Cafe", CardName: "Student Card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := store.GetTransaction(ctx, db, push.TxID)
+	if wallet.Created || wallet.TxID != push.TxID || p.Sources != store.SourceBOGPush|store.SourceGWallet {
+		t.Fatalf("wallet + push = %+v, tx %+v", wallet, p)
+	}
+	// Later, the wallet comes first: the remembered account.
+	later, err := AddRealtime(ctx, db, &parse.Event{Source: "gwallet", At: at.Add(time.Hour), Amount: -400,
+		Currency: "GEL", Type: store.TypePurchase, Merchant: "Bakery", CardName: "Student Card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, _ := store.GetTransaction(ctx, db, later.TxID)
+	if !later.Created || l.AccountID != p.AccountID {
+		t.Fatalf("remembered account: %+v, tx %+v", later, l)
+	}
+	// The bank's message after it joins it.
+	sms, err := AddRealtime(ctx, db, &parse.Event{Source: "bog_push", At: at.Add(time.Hour + 20*time.Second), Amount: -400,
+		Currency: "GEL", Type: store.TypePurchase, Merchant: "BAKERY", AccountIBAN: "GE••BG••••6789"})
+	if err != nil || sms.Created || sms.TxID != later.TxID {
+		t.Fatalf("push after wallet = %+v, %v", sms, err)
+	}
+	// An unknown card name can't be booked.
+	if _, err := AddRealtime(ctx, db, &parse.Event{Source: "gwallet", At: at.Add(2 * time.Hour), Amount: -100,
+		Currency: "GEL", Type: store.TypePurchase, CardName: "Other Card"}); !errors.Is(err, ErrUnknownAccount) {
+		t.Errorf("unknown card: %v", err)
+	}
+}
+
 func TestRealtimeOwnCardTransfer(t *testing.T) {
 	ctx := context.Background()
 	db := openDB(t)

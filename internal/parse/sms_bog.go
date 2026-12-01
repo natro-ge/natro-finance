@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"tuxa.ge/finance/internal/money"
 	"tuxa.ge/finance/internal/store"
 	"tuxa.ge/finance/internal/textutil"
 )
@@ -38,7 +39,7 @@ type bogKind struct {
 
 // Checked in order on the folded first line (and for declines, the whole text).
 var bogKinds = []bogKind{
-	{store.TypeRefund, 1, []string{"თანხის დაბრუნება", "REFUND", "REVERSAL", "RETURN"}},
+	{store.TypeRefund, 1, []string{"დაბრუნება", "REFUND", "REVERSAL", "RETURN"}},
 	{store.TypeATM, -1, []string{"განაღდება", "WITHDRAWAL", "CASH"}},
 	{store.TypeTransferOut, -1, []string{"თანხის გადარიცხვა", "ანგარიშიდან გასავალი", "ჩამოიჭრა", "ჩამოჭრილი", "TRANSFER", "OUTGOING", "DEBIT"}},
 	{store.TypeTransferIn, 1, []string{"თანხის ჩარიცხვა", "ჩარიცხვა", "ჩაირიცხა", "ჩარიცხული", "INCOMING", "DEPOSIT", "RECEIVED", "CREDIT"}},
@@ -61,6 +62,9 @@ func parseBOGSMS(m Message) (*Event, error) {
 		withoutIBAN = strings.Replace(body, m[0], " ", 1)
 	}
 	amt, ccy, ok := smsAmount(withoutIBAN)
+	if !ok {
+		amt, ccy, ok = foreignAmount(lines)
+	}
 	if !ok {
 		amt, ccy, ok = labelledNumber(lines)
 	}
@@ -134,6 +138,20 @@ func parseBOGSMS(m Message) (*Event, error) {
 		}
 	}
 	return ev, nil
+}
+
+// A labelled amount in a currency smsAmount doesn't know: "გადახდა: TRY1,234.56".
+var foreignAmountRe = regexp.MustCompile(`^[^:]{1,40}:\s*([A-Z]{3})\s?(` + amountPat + `)\s*$`)
+
+func foreignAmount(lines []string) (int64, string, bool) {
+	for _, l := range lines {
+		if m := foreignAmountRe.FindStringSubmatch(l); m != nil {
+			if v, err := money.Parse(m[2]); err == nil && v > 0 {
+				return v, m[1], true
+			}
+		}
+	}
+	return 0, "", false
 }
 
 // bogMerchant is the first line after the amount that isn't a label, card,

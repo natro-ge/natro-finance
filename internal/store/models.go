@@ -22,6 +22,8 @@ const (
 	// SourceCash marks what the cash wallet books itself: ATM cash going
 	// into it, differences found by counting, cash paid back.
 	SourceCash = 1 << 7
+	// SourceTBCPush is a notification from TBC's app.
+	SourceTBCPush = 1 << 8
 )
 
 // SourceNames lists bitmask values in display order.
@@ -32,6 +34,7 @@ var SourceNames = []struct {
 	{SourceTBCSMS, "TBC SMS"},
 	{SourceBOGSMS, "BoG SMS"},
 	{SourceBOGPush, "BoG push"},
+	{SourceTBCPush, "TBC push"},
 	{SourceGWallet, "Google Wallet"},
 	{SourceStatement, "Statement"},
 	{SourceManual, "Manual"},

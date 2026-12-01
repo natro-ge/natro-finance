@@ -30,6 +30,7 @@ type Event struct {
 	// ("Card: ***0847-დან"); if it's one of the owner's cards, it's an own transfer.
 	CounterpartyCard string
 	CardLast4        string
+	CardName         string // the card's name when there are no digits (Google Wallet: "Student Card")
 	AccountIBAN      string // masked, if the message names the account
 	Balance          *int64 // available balance after the transaction, if stated
 	BalanceCcy       string
@@ -73,7 +74,7 @@ func ParserSources() []string {
 
 // MessageParserVersion is bumped whenever a message parser changes, so
 // failed messages are retried with the new code.
-const MessageParserVersion = 1
+const MessageParserVersion = 2
 
 // ParseMessage runs the source's parser. OTPs and similar are recognized for
 // every source before parsing.

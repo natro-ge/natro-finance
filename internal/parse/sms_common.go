@@ -118,10 +118,11 @@ func isMetaLine(l string) bool {
 	return false
 }
 
-// merchantFromLine trims "MERCHANT > City CC" to the merchant.
+// merchantFromLine trims "MERCHANT > City CC" (also written "MERCHANT>City CC")
+// to the merchant.
 func merchantFromLine(l string) string {
-	if before, _, ok := strings.Cut(l, " > "); ok {
-		l = before
+	if i := strings.LastIndex(l, ">"); i > 0 {
+		l = l[:i]
 	}
 	return textutil.CollapseSpaces(strings.Trim(l, " ,;:"))
 }

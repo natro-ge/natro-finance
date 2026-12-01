@@ -337,10 +337,10 @@ func (h *Handler) now() time.Time {
 	return time.Now()
 }
 
-// Well-known Android packages. TODO(samples): confirm the BoG app's package
-// name from the first captured notification.
+// Well-known Android packages (BoG's is ge.bog.mobilebank).
 const (
 	pkgGoogleWallet = "com.google.android.apps.walletnfcrel"
+	pkgTBC          = "com.icomvision.bsc.tbc"
 )
 
 // DetectSource decides which parser a message belongs to; "" means it isn't
@@ -363,6 +363,8 @@ func DetectSource(p Payload) string {
 			return "gwallet"
 		case strings.Contains(pkg, "bog") || strings.Contains(pkg, "bankofgeorgia"):
 			return "bog_push"
+		case pkg == pkgTBC || strings.Contains(pkg, "tbc"):
+			return "tbc_push"
 		}
 	}
 	return ""

@@ -46,7 +46,14 @@ class Prefs(context: Context) {
 
     /** Apps whose notifications are captured (package names). */
     var apps: List<String>
-        get() = list("apps", DEFAULT_APPS)
+        get() {
+            // TBC's app joined the defaults in 1.1: a list saved before then gets it once.
+            if (!p.getBoolean("apps_has_tbc", false)) {
+                if (p.contains("apps")) putList("apps", list("apps", DEFAULT_APPS) + TBC_APP)
+                p.edit { putBoolean("apps_has_tbc", true) }
+            }
+            return list("apps", DEFAULT_APPS)
+        }
         set(v) = putList("apps", v)
 
     /** When the SMS inbox was last checked for messages the receiver missed. */
@@ -95,7 +102,8 @@ class Prefs(context: Context) {
         /** TBC texts as "TBC SMS", Bank of Georgia from the short code 4444. */
         val DEFAULT_SENDERS = listOf("TBC", "4444", "BOG", "Bank of Georgia")
         const val BOG_APP = "ge.bog.mobilebank"
+        const val TBC_APP = "com.icomvision.bsc.tbc"
         const val GOOGLE_WALLET = "com.google.android.apps.walletnfcrel"
-        val DEFAULT_APPS = listOf(BOG_APP, GOOGLE_WALLET)
+        val DEFAULT_APPS = listOf(BOG_APP, TBC_APP, GOOGLE_WALLET)
     }
 }

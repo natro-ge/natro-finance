@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ func SourceBit(source string) int {
 		return store.SourceBOGSMS
 	case "bog_push":
 		return store.SourceBOGPush
+	case "tbc_push":
+		return store.SourceTBCPush
 	case "gwallet":
 		return store.SourceGWallet
 	case "manual":
@@ -227,11 +230,67 @@ func resolveAccount(ctx context.Context, q store.Querier, ev *parse.Event) (int6
 			return ids[0], nil
 		}
 	}
+	if bank == "" && ev.Amount != 0 {
+		if id, err := walletAccount(ctx, q, ev); err != nil || id != 0 {
+			return id, err
+		}
+	}
 	card := ""
-	if ev.CardLast4 != "" {
+	switch {
+	case ev.CardLast4 != "":
 		card = " (card ••••" + ev.CardLast4 + ")"
+	case ev.CardName != "":
+		card = " (" + ev.CardName + ")"
 	}
 	return 0, fmt.Errorf("%w%s: import a statement that shows this card first", ErrUnknownAccount, card)
+}
+
+// walletAccount finds the account behind a Google Wallet card that the
+// notification names only by its name ("Student Card"): the account of the
+// same payment seen by the bank's SMS or app, which is then remembered for
+// that name, or else the account remembered from earlier payments.
+func walletAccount(ctx context.Context, q store.Querier, ev *parse.Event) (int64, error) {
+	key := "wallet_card:" + strings.ToLower(strings.TrimSpace(ev.CardName))
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT account_id FROM transactions
+		WHERE amount_minor = ? AND currency = ? AND occurred_at >= ? AND occurred_at <= ?
+		  AND (sources & ?) = 0 AND (sources & ?) != 0
+		ORDER BY ABS(julianday(occurred_at) - julianday(?)) LIMIT 1`,
+		ev.Amount, firstNonEmpty(ev.Currency, "GEL"),
+		store.FormatTime(ev.At.Add(-mergeWindow)), store.FormatTime(ev.At.Add(mergeWindow)),
+		store.SourceGWallet, store.SourceTBCSMS|store.SourceBOGSMS|store.SourceBOGPush|store.SourceTBCPush|store.SourceStatement,
+		store.FormatTime(ev.At)).Scan(&id)
+	switch {
+	case err == nil:
+		if ev.CardName != "" {
+			if err := store.SetSetting(ctx, q, key, strconv.FormatInt(id, 10)); err != nil {
+				return 0, err
+			}
+		}
+		return id, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return 0, err
+	}
+	if ev.CardName == "" {
+		return 0, nil
+	}
+	v, err := store.Setting(ctx, q, key)
+	if err != nil || v == "" {
+		return 0, err
+	}
+	id, _ = strconv.ParseInt(v, 10, 64)
+	// A multi-currency account has one row per currency: a payment in euros
+	// goes to the same account's EUR row, if it has one.
+	var same int64
+	err = q.QueryRowContext(ctx, `SELECT a2.id FROM accounts a JOIN accounts a2 ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked
+		WHERE a.id = ? AND a2.currency = ?`, id, firstNonEmpty(ev.Currency, "GEL")).Scan(&same)
+	switch {
+	case err == nil:
+		return same, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return 0, err
+	}
+	return id, nil
 }
 
 // findSameEvent finds the transaction another source already created for
