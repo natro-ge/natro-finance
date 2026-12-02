@@ -118,13 +118,59 @@ func statementPast(ctx context.Context, q store.Querier, accID int64, at time.Ti
 	return past, err
 }
 
-// addCaptureTo records on a statement row that a capture saw it too.
-func addCaptureTo(ctx context.Context, q store.Querier, id int64, bits int, merchant, card string) error {
-	_, err := q.ExecContext(ctx, `UPDATE transactions SET sources = sources | ?,
+// addCaptureTo records on a statement row that a capture saw it too. A
+// merchant name only the capture had is linked, and the row categorized
+// again by it (unless the owner chose its category), so a category learned
+// for that merchant reaches it.
+func addCaptureTo(ctx context.Context, q store.Querier, eng *categorize.Engine, id int64, bits int, merchant, card string) error {
+	if _, err := q.ExecContext(ctx, `UPDATE transactions SET sources = sources | ?,
 		merchant_raw = CASE WHEN merchant_raw = '' THEN ? ELSE merchant_raw END,
 		card_last4 = CASE WHEN card_last4 = '' THEN ? ELSE card_last4 END,
-		updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, bits, merchant, card, id)
+		updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, bits, merchant, card, id); err != nil {
+		return err
+	}
+	return linkMerchant(ctx, q, eng, id)
+}
+
+// linkMerchant links a transaction that has a merchant name but no merchant
+// and re-runs its categorization.
+func linkMerchant(ctx context.Context, q store.Querier, eng *categorize.Engine, id int64) error {
+	t, err := store.GetTransaction(ctx, q, id)
+	if err != nil || t.MerchantID.Valid || t.MerchantRaw == "" {
+		return err
+	}
+	if err := applyCategory(ctx, q, eng, &t); err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE transactions SET merchant_id = ?, category_id = ?, category_origin = ?,
+		updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
+		t.MerchantID, t.CategoryID, t.CategoryOrigin, t.ID)
 	return err
+}
+
+// RepairUnlinkedMerchants links rows that got a merchant name from a capture
+// without being linked to the merchant (before addCaptureTo did it), so their
+// category can be learned for the merchant. It returns how many it linked.
+func RepairUnlinkedMerchants(ctx context.Context, db *store.DB) (int, error) {
+	n := 0
+	err := db.InTx(ctx, func(tx *sql.Tx) error {
+		eng, err := categorize.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := store.QueryTransactions(ctx, tx, `merchant_raw != '' AND merchant_id IS NULL`)
+		if err != nil {
+			return err
+		}
+		for _, t := range rows {
+			if err := linkMerchant(ctx, tx, eng, t.ID); err != nil {
+				return err
+			}
+			n++
+		}
+		return nil
+	})
+	return n, err
 }
 
 // RepairLateCaptures folds captures that were booked as new pending
@@ -137,6 +183,10 @@ func addCaptureTo(ctx context.Context, q store.Querier, id int64, bits int, merc
 func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 	n := 0
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
+		eng, err := categorize.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
 		ts, err := store.QueryTransactions(ctx, tx, `status = 'pending' AND (sources & ?) = 0 AND amount_minor != 0
 			AND category_origin != 'user'
 			AND id NOT IN (SELECT transaction_id FROM transaction_tags)
@@ -158,7 +208,7 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 				continue
 			}
 			claimed[id] = true
-			if err := addCaptureTo(ctx, tx, id, t.Sources, t.MerchantRaw, t.CardLast4); err != nil {
+			if err := addCaptureTo(ctx, tx, eng, id, t.Sources, t.MerchantRaw, t.CardLast4); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE raw_events SET transaction_id = ? WHERE transaction_id = ?`, id, t.ID); err != nil {
@@ -203,10 +253,6 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 			return nil
 		}
 		// What a removed capture was paired with may pair with something else now.
-		eng, err := categorize.Load(ctx, tx)
-		if err != nil {
-			return err
-		}
 		from, to := unpaired[0], unpaired[0]
 		for _, at := range unpaired {
 			if at.Before(from) {

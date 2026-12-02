@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 
+	"tuxa.ge/finance/internal/categorize"
+
 	"tuxa.ge/finance/internal/store"
 )
 
@@ -16,6 +18,20 @@ func SetUserCategory(ctx context.Context, db *store.DB, txID int64, categoryID i
 	t, err := store.GetTransaction(ctx, db, txID)
 	if err != nil {
 		return 0, err
+	}
+	// A merchant name a capture added without linking it: link it, so the
+	// category can be learned for the merchant.
+	if !t.MerchantID.Valid && t.MerchantRaw != "" {
+		eng, err := categorize.Load(ctx, db)
+		if err != nil {
+			return 0, err
+		}
+		if err := linkMerchant(ctx, db, eng, txID); err != nil {
+			return 0, err
+		}
+		if t, err = store.GetTransaction(ctx, db, txID); err != nil {
+			return 0, err
+		}
 	}
 	cat := sql.NullInt64{Int64: categoryID, Valid: categoryID > 0}
 	if err := store.SetCategory(ctx, db, txID, cat, "user"); err != nil {

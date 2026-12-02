@@ -160,7 +160,7 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 				return err
 			} else if id != 0 {
 				res.TxID = id
-				if err := addCaptureTo(ctx, tx, id, bit, ev.Merchant, ev.CardLast4); err != nil {
+				if err := addCaptureTo(ctx, tx, eng, id, bit, ev.Merchant, ev.CardLast4); err != nil {
 					return err
 				}
 				return recordBalance(ctx, tx, accID, ev)

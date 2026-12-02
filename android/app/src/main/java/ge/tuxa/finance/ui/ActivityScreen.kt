@@ -160,7 +160,7 @@ fun ActivityScreen(session: DashboardSession, nav: Nav) {
     if (filters) FiltersDialog(session, a.query, onDismiss = { filters = false }) { q -> filters = false; a.reset(q) }
     if (bulkCategory) {
         var cat by remember { mutableStateOf(0L) }
-        var learn by remember { mutableStateOf(false) }
+        var learn by remember { mutableStateOf(true) }
         FormDialog("Category for ${plural(selected.size, "payment")}", "Change", enabled = cat > 0, onDismiss = { bulkCategory = false }, onConfirm = {
             bulkCategory = false
             send("/api/v1/transactions/bulk", selected.map { "ids" to it.toString() } + listOf("bulk_category" to cat.toString()) +
@@ -354,7 +354,7 @@ private fun EditCard(session: DashboardSession, t: TxDetail, onSave: (List<Pair<
     var category by remember(t) { mutableStateOf(t.categoryId) }
     var note by remember(t) { mutableStateOf(t.note) }
     var internal by remember(t) { mutableStateOf(t.internal) }
-    var apply by remember(t) { mutableStateOf(false) }
+    var apply by remember(t) { mutableStateOf(true) } // as on the web: a category is remembered unless switched off
     var amount by remember(t) { mutableStateOf("") }
     val tags = remember(t) { mutableStateListOf<String>().apply { addAll(t.tags.map { it.name }) } }
     var newTag by remember(t) { mutableStateOf("") }
@@ -367,8 +367,9 @@ private fun EditCard(session: DashboardSession, t: TxDetail, onSave: (List<Pair<
         if (!internal) {
             CategoryPicker(session.meta?.categories.orEmpty(), category, { category = it }, none = true)
             if (t.categoryOrigin == "ai") Text("An AI suggestion: saving it confirms it.", color = Palette.text3, fontSize = 12.sp)
-            if (t.merchantId > 0 && category != t.categoryId && category > 0) {
-                SwitchRow("Every payment from ${t.merchant}", "Earlier and later ones get this category too", apply) { apply = it }
+            val payee = if (t.merchantId > 0) t.merchant else t.counterparty
+            if (payee.isNotBlank() && category != t.categoryId && category > 0) {
+                SwitchRow("Every payment from $payee", "Earlier and later ones get this category too", apply) { apply = it }
             }
         }
         TextInput(note, { note = it }, "Note")
