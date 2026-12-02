@@ -118,7 +118,8 @@ numbers are for reference: "remove 5.7", "change 7.4", "add to 2".
 - 6.4 Subscription detection:
   - weekly, monthly, quarterly and yearly rhythms;
   - follows price changes;
-  - catches monthly bills whose amount varies.
+  - catches monthly bills whose amount varies;
+  - a subscription is a plan, not a merchant: once one is confirmed, only charges at its price (old prices included) go under Subscriptions. Anything else bought from the same merchant gets its category from the card network's code or the AI suggestion, or is asked about, even when a rule names the merchant. Dismissing the plan undoes this.
 - 6.5 Shared payments: when someone owes part of a payment, only your part counts as spending (in every total, chart, budget and report). Until it's paid back, their part counts as an asset in net worth. Money they pay back is a repayment: neither income nor spending. Forgiving a share makes the whole payment your spending again.
 - 6.6 Goals measure the linked balances now against the end of the day before the goal started; foreign balances convert at NBG rates.
 - 6.7 Category splits: every total, chart, budget, report and filter reads a split payment as its parts, each in its own category; it still counts as one payment. A payment that's split and also shared counts only your share of each part. When a statement changes the amount (a hold settling lower), the payment's own category takes the difference; parts that no longer fit shrink to fill it. Removing a category moves its parts along when merging, or gives them back to their payment's own category.

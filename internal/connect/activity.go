@@ -467,8 +467,10 @@ func purchase(r *request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		charge, ccy := store.ChargeOf(t.Transaction)
 		for _, s := range subs {
-			if s.MerchantID.Valid && s.MerchantID.Int64 == id && s.Status != store.RecurringDismissed {
+			// The plan's own charge, not anything else bought from the same merchant.
+			if s.MerchantID.Valid && s.MerchantID.Int64 == id && s.Status != store.RecurringDismissed && s.Covers(charge, ccy) {
 				out.Subscription = true
 			}
 		}

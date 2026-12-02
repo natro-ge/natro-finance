@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/money"
-	"tuxa.ge/finance/internal/recurring"
 	"tuxa.ge/finance/internal/store"
 	"tuxa.ge/finance/internal/textutil"
 )
@@ -54,7 +54,7 @@ func inDays(d int) string {
 // buttons to confirm or dismiss them (/subs).
 func (c *Core) Subs(ctx context.Context) (Reply, error) {
 	now := c.now()
-	if _, err := recurring.Detect(ctx, c.DB, now); err != nil {
+	if _, err := ledger.DetectSubscriptions(ctx, c.DB, now); err != nil {
 		return Reply{}, err
 	}
 	return c.subsReply(ctx, "")
@@ -120,7 +120,7 @@ func short(s string, n int) string {
 // SetSubStatus confirms or dismisses a candidate from its button and
 // returns the refreshed list.
 func (c *Core) SetSubStatus(ctx context.Context, id int64, status string) (Reply, string, error) {
-	if err := store.SetRecurringStatus(ctx, c.DB, id, status); err != nil {
+	if err := ledger.SetSubscriptionStatus(ctx, c.DB, id, status); err != nil {
 		return Reply{}, "", err
 	}
 	note := "Dismissed."
@@ -161,7 +161,7 @@ func (c *Core) SubReminders(ctx context.Context) (string, error) {
 // DetectSubs looks for new recurring charges (daily) and describes any new
 // candidates with buttons; an empty Reply means nothing new.
 func (c *Core) DetectSubs(ctx context.Context) (Reply, error) {
-	res, err := recurring.Detect(ctx, c.DB, c.now())
+	res, err := ledger.DetectSubscriptions(ctx, c.DB, c.now())
 	if err != nil || len(res.New) == 0 {
 		return Reply{}, err
 	}

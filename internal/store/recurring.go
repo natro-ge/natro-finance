@@ -20,6 +20,7 @@ type Recurring struct {
 	Currency     string
 	AmountGEL    int64  // typical charge in GEL
 	AmountVaries bool   // a bill whose amount changes; Amount is the typical month
+	Low, High    int64  // lowest and highest price charged (0 = not known yet)
 	Period       string // weekly, monthly, quarterly, yearly
 	Charges      int
 	FirstSeen    string // YYYY-MM-DD
@@ -34,6 +35,53 @@ const (
 	RecurringConfirmed = "confirmed"
 	RecurringDismissed = "dismissed"
 )
+
+// PlanTolerance is how far a charge may be from a plan's price and still be
+// that plan (recurring detection uses the same margin).
+const PlanTolerance = 0.10
+
+// Covers reports whether a charge (positive, in its own currency: for a
+// foreign card payment, the foreign amount) is this plan's rather than
+// something else bought from the same merchant.
+func (r Recurring) Covers(amount int64, currency string) bool {
+	if currency != r.Currency {
+		return false
+	}
+	if r.AmountVaries {
+		return true // a bill: the payee and the rhythm identify it, not the amount
+	}
+	if amount < 0 {
+		amount = -amount
+	}
+	low, high := r.Low, r.High
+	if low <= 0 || high <= 0 {
+		low, high = r.Amount, r.Amount
+	}
+	return float64(amount) >= float64(low)*(1-PlanTolerance) && float64(amount) <= float64(high)*(1+PlanTolerance)
+}
+
+// ChargeOf is a transaction's amount and currency as a plan prices it.
+func ChargeOf(t Transaction) (int64, string) {
+	if t.OriginalCurrency.Valid && t.OriginalCurrency.String != "" && t.OriginalAmountMinor.Valid {
+		return t.OriginalAmountMinor.Int64, t.OriginalCurrency.String
+	}
+	return t.AmountMinor, t.Currency
+}
+
+// ConfirmedPlans returns the confirmed subscriptions and bills by merchant.
+func ConfirmedPlans(ctx context.Context, q Querier) (map[int64][]Recurring, error) {
+	list, err := RecurringList(ctx, q, RecurringConfirmed)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]Recurring{}
+	for _, r := range list {
+		if r.MerchantID.Valid {
+			out[r.MerchantID.Int64] = append(out[r.MerchantID.Int64], r)
+		}
+	}
+	return out, nil
+}
 
 // MonthlyGEL is the charge spread over a month (a yearly one counts 1/12).
 func (r Recurring) MonthlyGEL() int64 {
@@ -62,12 +110,13 @@ func (r Recurring) DaysUntil(now time.Time) int {
 
 const recurringColumns = `r.id, r.match_key, r.name, r.merchant_id, r.category_id, COALESCE(c.name, ''), COALESCE(c.icon, ''),
 	r.typical_amount_minor, r.currency, r.typical_gel_minor, r.period, r.charges, r.first_seen, r.last_seen,
-	r.next_expected, r.status, r.amount_varies`
+	r.next_expected, r.status, r.amount_varies, r.amount_low, r.amount_high`
 
 func scanRecurring(s interface{ Scan(...any) error }) (Recurring, error) {
 	var r Recurring
 	err := s.Scan(&r.ID, &r.MatchKey, &r.Name, &r.MerchantID, &r.CategoryID, &r.CategoryName, &r.CategoryIcon,
-		&r.Amount, &r.Currency, &r.AmountGEL, &r.Period, &r.Charges, &r.FirstSeen, &r.LastSeen, &r.NextExpected, &r.Status, &r.AmountVaries)
+		&r.Amount, &r.Currency, &r.AmountGEL, &r.Period, &r.Charges, &r.FirstSeen, &r.LastSeen, &r.NextExpected, &r.Status, &r.AmountVaries,
+		&r.Low, &r.High)
 	return r, err
 }
 

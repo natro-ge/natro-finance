@@ -22,6 +22,13 @@ type Input struct {
 	MerchantCategoryID int64  // merchant cache (0 = unknown)
 	MCC                string // card merchant category code, if any
 	AICategoryID       int64  // unconfirmed AI suggestion for the merchant (0 = none)
+	// The merchant and the charge as a subscription prices it (store.ChargeOf):
+	// at a merchant with a confirmed subscription, only the plan's charges go
+	// under Subscriptions; anything else bought there is categorized as if
+	// the subscription weren't there.
+	MerchantID     int64
+	ChargeAmount   int64
+	ChargeCurrency string
 }
 
 // Result is the chosen category (CategoryID 0 = uncategorized).
@@ -40,7 +47,8 @@ type compiledRule struct {
 // Engine holds the rules and category lookups. Build a new one after rules change.
 type Engine struct {
 	rules     []compiledRule
-	catByName map[string]int64 // built-in categories by their seeded name
+	catByName map[string]int64            // built-in categories by their seeded name
+	plans     map[int64][]store.Recurring // confirmed subscriptions and bills by merchant
 }
 
 var originRank = map[string]int{"user": 0, "bot": 1, "ai": 2, "seed": 3}
@@ -55,7 +63,11 @@ func Load(ctx context.Context, q store.Querier) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{catByName: map[string]int64{}}
+	plans, err := store.ConfirmedPlans(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{catByName: map[string]int64{}, plans: plans}
 	for _, c := range cats {
 		if c.Builtin != "" {
 			e.catByName[c.Builtin] = c.ID
@@ -101,14 +113,36 @@ var typeCategory = map[string]string{
 	store.TypeFX:       store.CatInternal,
 }
 
+// notThePlan reports whether the charge is at a merchant with a confirmed
+// subscription but isn't one of its charges (another service, a one-off
+// purchase), so it mustn't be put under Subscriptions on the merchant's name.
+func (e *Engine) notThePlan(in Input) bool {
+	plans := e.plans[in.MerchantID]
+	if in.MerchantID == 0 || len(plans) == 0 || in.ChargeCurrency == "" {
+		return false
+	}
+	for _, p := range plans {
+		if p.Covers(in.ChargeAmount, in.ChargeCurrency) {
+			return false
+		}
+	}
+	return true
+}
+
 // Categorize runs the pipeline: user rules, type defaults, other rules,
 // merchant cache, then type fallbacks.
 func (e *Engine) Categorize(in Input) Result {
+	// Every step below that would say Subscriptions is passed over for a
+	// charge that isn't the merchant's plan.
+	skip := func(id int64) bool { return false }
+	if subs := e.catByName[store.CatSubscriptions]; subs != 0 && e.notThePlan(in) {
+		skip = func(id int64) bool { return id == subs }
+	}
 	for _, r := range e.rules {
 		if r.Origin != "user" {
 			break // rules are sorted with user rules first
 		}
-		if e.matches(r, in) {
+		if !skip(r.CategoryID) && e.matches(r, in) {
 			return Result{CategoryID: r.CategoryID, Origin: "rule", RuleID: r.ID}
 		}
 	}
@@ -124,19 +158,19 @@ func (e *Engine) Categorize(in Input) Result {
 		if r.Origin == "user" {
 			continue
 		}
-		if e.matches(r, in) {
+		if !skip(r.CategoryID) && e.matches(r, in) {
 			return Result{CategoryID: r.CategoryID, Origin: "rule", RuleID: r.ID}
 		}
 	}
-	if in.MerchantCategoryID != 0 {
+	if in.MerchantCategoryID != 0 && !skip(in.MerchantCategoryID) {
 		return Result{CategoryID: in.MerchantCategoryID, Origin: "merchant"}
 	}
 	if name := MCCCategory(in.MCC); name != "" && in.Type != store.TypeTransferIn && in.Type != store.TypeTransferOut {
-		if id := e.catByName[name]; id != 0 {
+		if id := e.catByName[name]; id != 0 && !skip(id) {
 			return Result{CategoryID: id, Origin: "rule"}
 		}
 	}
-	if in.AICategoryID != 0 && in.Type != store.TypeTransferIn && in.Type != store.TypeTransferOut {
+	if in.AICategoryID != 0 && !skip(in.AICategoryID) && in.Type != store.TypeTransferIn && in.Type != store.TypeTransferOut {
 		return Result{CategoryID: in.AICategoryID, Origin: "ai"}
 	}
 	switch in.Type {

@@ -221,6 +221,43 @@ func TestPriceChangeKeepsConfirmation(t *testing.T) {
 	if r.Status != store.RecurringConfirmed || r.Amount != 1199 || r.NextExpected != "2026-11-15" {
 		t.Errorf("spotify = %+v", r)
 	}
+	// The old price stays in the plan's range, so its charges are still the plan's.
+	if r.Low != 999 || r.High != 1199 || !res.PlansChanged {
+		t.Errorf("range = %d..%d, plans changed = %v", r.Low, r.High, res.PlansChanged)
+	}
+	if !r.Covers(-999, "GEL") || !r.Covers(-1199, "GEL") || r.Covers(-2500, "GEL") || r.Covers(-1199, "USD") {
+		t.Error("Covers")
+	}
+	// Once the old charges leave the lookback, the range doesn't narrow.
+	for m := day("2026-11-15"); !m.After(day("2028-09-15")); m = m.AddDate(0, 1, 0) {
+		l.pay(m.Format(store.DateLayout), "SPOTIFY", 1199, 0)
+	}
+	now := day("2028-09-20")
+	if !now.AddDate(0, 0, -lookback).After(day("2026-08-15")) {
+		t.Fatal("the 9.99 charges are still in the lookback")
+	}
+	if res, _ := Detect(ctx, l.db, now); res.PlansChanged {
+		t.Error("an unchanged plan reported a change")
+	}
+	if r, _ = store.GetRecurring(ctx, l.db, list[0].ID); r.Low != 999 || r.High != 1199 || r.NextExpected != "2028-10-15" {
+		t.Errorf("after the lookback: %+v", r)
+	}
+}
+
+func TestPlanAmongOtherPurchases(t *testing.T) {
+	l := newLedger(t)
+	// A 9.99 plan; the same merchant also sells things at other prices.
+	for i, d := range []string{"2026-06-10", "2026-07-10", "2026-08-10", "2026-09-10", "2026-10-10"} {
+		l.pay(d, "GOOGLE", 999, 0)
+		l.pay(d[:8]+"2"+string(rune('0'+i)), "GOOGLE", int64(3000+700*i), 0)
+	}
+	found, err := Find(context.Background(), l.db, day("2026-10-20"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].Amount != 999 || found[0].Low != 999 || found[0].High != 999 || found[0].Varies {
+		t.Fatalf("found = %+v", found)
+	}
 }
 
 func TestMonthlyBills(t *testing.T) {

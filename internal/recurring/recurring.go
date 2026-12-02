@@ -7,6 +7,7 @@ package recurring
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -84,7 +85,8 @@ type Found struct {
 	First      time.Time
 	Last       time.Time
 	Next       time.Time
-	Varies     bool // a monthly bill whose amount changes
+	Varies     bool  // a monthly bill whose amount changes
+	Low, High  int64 // lowest and highest price of the plan's charges, old prices included
 }
 
 // Find returns the recurring charges in the ledger as of now.
@@ -115,7 +117,7 @@ func Find(ctx context.Context, q store.Querier, now time.Time) ([]Found, error) 
 
 // dropOldPrices keeps only the newest of one payee's charges in the same
 // rhythm that follow each other without overlapping: that's a price change,
-// not two plans.
+// not two plans. The newest keeps the old prices in its range.
 func dropOldPrices(fs []Found) []Found {
 	var out []Found
 	for i, f := range fs {
@@ -126,9 +128,15 @@ func dropOldPrices(fs []Found) []Found {
 				break
 			}
 		}
-		if !superseded {
-			out = append(out, f)
+		if superseded {
+			continue
 		}
+		for j, g := range fs {
+			if i != j && g.Period == f.Period && f.First.After(g.Last) {
+				f.Low, f.High = min(f.Low, g.Low), max(f.High, g.High)
+			}
+		}
+		out = append(out, f)
 	}
 	return out
 }
@@ -276,7 +284,8 @@ func detect(g *group, all []charge, now time.Time) (Found, bool) {
 			continue
 		}
 		f := Found{Key: g.key, Name: g.name, MerchantID: g.merchantID, CategoryID: last.category, Currency: g.currency,
-			Amount: med, Period: p.name, Charges: len(cs), First: cs[0].date, Last: last.date, Next: p.next(last.date)}
+			Amount: med, Period: p.name, Charges: len(cs), First: cs[0].date, Last: last.date, Next: p.next(last.date),
+			Low: slices.Min(amounts), High: slices.Max(amounts)}
 		if g.currency == "GEL" {
 			f.AmountGEL = med
 		} else if len(gels) > 0 {
@@ -373,6 +382,18 @@ type Result struct {
 	New     []int64 // ids of new candidates
 	Updated int
 	Removed int // candidates that no longer qualify
+	// PlansChanged: a confirmed plan's price, range or kind moved, so which
+	// charges belong to it may have changed (recategorize).
+	PlansChanged bool
+}
+
+func byID(list []store.Recurring, id int64) *store.Recurring {
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
 }
 
 // Detect refreshes the recurring table from the ledger: new charges become
@@ -392,13 +413,26 @@ func Detect(ctx context.Context, db *store.DB, now time.Time) (Result, error) {
 		seen := map[int64]bool{}
 		for _, f := range found {
 			id := match(existing, f, seen)
+			low, high := f.Low, f.High
+			if e := byID(existing, id); e != nil {
+				// Widen, never narrow: old charges leave the lookback but stay the plan's.
+				if e.Low > 0 && (low == 0 || e.Low < low) {
+					low = e.Low
+				}
+				high = max(high, e.High)
+				if e.Status == store.RecurringConfirmed && (e.Low != low || e.High != high || e.Amount != f.Amount ||
+					e.AmountVaries != f.Varies || e.Currency != f.Currency) {
+					res.PlansChanged = true
+				}
+			}
 			args := []any{f.Name, f.MerchantID, f.CategoryID, f.Amount, f.AmountGEL, f.Period, f.Charges,
-				f.First.Format(store.DateLayout), f.Last.Format(store.DateLayout), f.Next.Format(store.DateLayout), f.Varies}
+				f.First.Format(store.DateLayout), f.Last.Format(store.DateLayout), f.Next.Format(store.DateLayout), f.Varies, low, high}
 			if id != 0 {
 				seen[id] = true
 				if _, err := tx.ExecContext(ctx, `UPDATE recurring SET name = ?, merchant_id = ?, category_id = ?,
 					typical_amount_minor = ?, typical_gel_minor = ?, period = ?, charges = ?, first_seen = ?, last_seen = ?,
-					next_expected = ?, amount_varies = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
+					next_expected = ?, amount_varies = ?, amount_low = ?, amount_high = ?,
+					updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`,
 					append(args, id)...); err != nil {
 					return err
 				}
@@ -406,8 +440,9 @@ func Detect(ctx context.Context, db *store.DB, now time.Time) (Result, error) {
 				continue
 			}
 			r, err := tx.ExecContext(ctx, `INSERT INTO recurring (name, merchant_id, category_id, typical_amount_minor,
-				typical_gel_minor, period, charges, first_seen, last_seen, next_expected, amount_varies, match_key, currency)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(args, f.Key, f.Currency)...)
+				typical_gel_minor, period, charges, first_seen, last_seen, next_expected, amount_varies, amount_low, amount_high,
+				match_key, currency)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(args, f.Key, f.Currency)...)
 			if err != nil {
 				return err
 			}

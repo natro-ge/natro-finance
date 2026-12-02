@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"tuxa.ge/finance/internal/recurring"
+	"tuxa.ge/finance/internal/ledger"
 	"tuxa.ge/finance/internal/store"
 )
 
@@ -21,7 +21,7 @@ func (s *Server) subscriptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := s.Now().In(store.Tbilisi)
 	// Detection is cheap, so the page always reflects the latest imports.
-	if _, err := recurring.Detect(ctx, s.DB, now); err != nil {
+	if _, err := ledger.DetectSubscriptions(ctx, s.DB, now); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -55,7 +55,7 @@ func (s *Server) subscriptionStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := r.FormValue("status")
-	if err := store.SetRecurringStatus(r.Context(), s.DB, id, status); err != nil {
+	if err := ledger.SetSubscriptionStatus(r.Context(), s.DB, id, status); err != nil {
 		redirectFlash(w, r, "/subscriptions", err.Error())
 		return
 	}

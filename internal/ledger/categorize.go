@@ -41,7 +41,11 @@ func applyCategory(ctx context.Context, q store.Querier, eng *categorize.Engine,
 		}
 		return nil
 	}
+	charge, ccy := store.ChargeOf(*t)
 	res := eng.Categorize(categorize.Input{
+		MerchantID:         t.MerchantID.Int64,
+		ChargeAmount:       charge,
+		ChargeCurrency:     ccy,
 		Merchant:           normalized,
 		Description:        t.Description,
 		Counterparty:       t.Counterparty,
