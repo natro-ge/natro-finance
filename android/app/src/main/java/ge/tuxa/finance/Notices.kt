@@ -15,18 +15,29 @@ import ge.tuxa.finance.ui.MainActivity
 import ge.tuxa.finance.ui.SettingsActivity
 import java.time.LocalDate
 
-/** The app's own notifications: only when capturing stops working. */
+/** The app's own notifications: when capturing stops working, and new versions. */
 object Notices {
     private const val CHANNEL = "problems"
     private const val ID_REVOKED = 1
     private const val ID_CAPTURE = 2
+    private const val ID_UPDATE = 3
+    private const val UPDATES = "updates"
 
     fun createChannel(context: Context) {
         val ch = NotificationChannel(CHANNEL, "Capture problems", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "When the app can't read bank messages or send them to the server"
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        val updates = NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "When a new version of the app is on your server"
+        }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, updates))
     }
+
+    fun update(context: Context, version: String) = show(
+        context, ID_UPDATE, "Finance $version is available",
+        "Tap to install it from your server.",
+        Intent(context, SettingsActivity::class.java), UPDATES
+    )
 
     fun revoked(context: Context) = show(
         context, ID_REVOKED, "Phone removed from the dashboard",
@@ -56,11 +67,11 @@ object Notices {
     private fun canNotify(context: Context) =
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun show(context: Context, id: Int, title: String, text: String, open: Intent) {
+    private fun show(context: Context, id: Int, title: String, text: String, open: Intent, channel: String = CHANNEL) {
         if (!canNotify(context)) return
         val pi = PendingIntent.getActivity(context, id, open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val n = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)

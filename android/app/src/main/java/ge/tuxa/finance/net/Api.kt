@@ -7,6 +7,7 @@ import ge.tuxa.finance.data.Event
 import ge.tuxa.finance.data.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -86,6 +87,49 @@ class Api(context: Context) {
         return ok(status to text)
     }
 
+    /** The app version the server publishes (version_code 0 = none). */
+    fun latestRelease(): JSONObject = ok(signedPost("/api/app/update", "{}"))
+
+    /** Downloads the published APK into [to]; [progress] gets bytes so far. */
+    fun downloadApk(to: File, progress: (Long) -> Unit) {
+        if (!prefs.paired) throw ApiException(ApiException.Kind.REFUSED, "This phone isn't paired.")
+        val url = URL(prefs.server.trimEnd('/') + "/api/app/update/apk")
+        val bytes = "{}".toByteArray(Charsets.UTF_8)
+        val conn = try {
+            url.openConnection() as HttpURLConnection
+        } catch (e: IOException) {
+            throw ApiException(ApiException.Kind.NETWORK, e.message ?: "Can't reach the server.")
+        }
+        try {
+            prepare(conn, url, bytes, signed = true)
+            conn.readTimeout = 60_000
+            conn.outputStream.use { it.write(bytes) }
+            val status = conn.responseCode
+            if (status != 200) {
+                val text = conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                ok(status to text) // throws the right kind
+                throw ApiException(ApiException.Kind.SERVER, "Download failed ($status).")
+            }
+            conn.inputStream.use { input ->
+                to.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        total += n
+                        progress(total)
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            throw ApiException(ApiException.Kind.NETWORK, e.message ?: "Download interrupted.")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun ok(res: Pair<Int, String>): JSONObject {
         val (status, text) = res
         val json = parse(text)
@@ -113,23 +157,7 @@ class Api(context: Context) {
             throw ApiException(ApiException.Kind.NETWORK, e.message ?: "Can't reach the server.")
         }
         try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
-            conn.instanceFollowRedirects = false
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(bytes.size)
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("User-Agent", userAgent)
-            if (signed) {
-                val ts = System.currentTimeMillis().toString()
-                val nonce = Signer.nonce()
-                val text = Signer.canonical("POST", url.path, ts, nonce, bytes)
-                conn.setRequestProperty("X-Device", prefs.deviceId.toString())
-                conn.setRequestProperty("X-Timestamp", ts)
-                conn.setRequestProperty("X-Nonce", nonce)
-                conn.setRequestProperty("X-Signature", Signer.b64(Keys.signUpload(text.toByteArray(Charsets.UTF_8))))
-            }
+            prepare(conn, url, bytes, signed)
             conn.outputStream.use { it.write(bytes) }
             val status = conn.responseCode
             val text = (if (status < 400) conn.inputStream else conn.errorStream)
@@ -143,6 +171,26 @@ class Api(context: Context) {
             throw ApiException(ApiException.Kind.NETWORK, e.message ?: "Can't reach the server.")
         } finally {
             conn.disconnect()
+        }
+    }
+
+    private fun prepare(conn: HttpURLConnection, url: URL, bytes: ByteArray, signed: Boolean) {
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.instanceFollowRedirects = false
+        conn.doOutput = true
+        conn.setFixedLengthStreamingMode(bytes.size)
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("User-Agent", userAgent)
+        if (signed) {
+            val ts = System.currentTimeMillis().toString()
+            val nonce = Signer.nonce()
+            val text = Signer.canonical("POST", url.path, ts, nonce, bytes)
+            conn.setRequestProperty("X-Device", prefs.deviceId.toString())
+            conn.setRequestProperty("X-Timestamp", ts)
+            conn.setRequestProperty("X-Nonce", nonce)
+            conn.setRequestProperty("X-Signature", Signer.b64(Keys.signUpload(text.toByteArray(Charsets.UTF_8))))
         }
     }
 

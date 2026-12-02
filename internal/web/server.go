@@ -53,6 +53,8 @@ type Server struct {
 	IngestTokenOn bool
 	// Devices pairs and checks the own Android app.
 	Devices *device.Registry
+	// AppDir holds the app's published release (appupdate.go); "" = none.
+	AppDir string
 	// PublicURL is the dashboard's address as phones reach it ("" = the
 	// address a page was opened on).
 	PublicURL string
@@ -65,6 +67,9 @@ type Server struct {
 	pages map[string]*template.Template
 
 	mu       sync.Mutex
+	apkSum   string // the published APK's SHA-256, for the file seen at apkTime/apkSize
+	apkTime  time.Time
+	apkSize  int64
 	previews map[string]*pendingImport
 }
 
@@ -345,6 +350,8 @@ func (s *Server) Handler(allowedHosts []string) http.Handler {
 	root.HandleFunc("POST /api/app/login", s.appSigned(s.appLogin))
 	root.HandleFunc("POST /api/app/summary", s.appSigned(s.appSummary))
 	root.HandleFunc("POST /api/app/cash", s.appSigned(s.appCash))
+	root.HandleFunc("POST /api/app/update", s.appSigned(s.appUpdate))
+	root.HandleFunc("POST /api/app/update/apk", s.appSigned(s.appUpdateAPK))
 	root.Handle("/api/v1/", s.apiV1())
 	if s.Ingest != nil {
 		root.Handle("/ingest", s.Ingest)

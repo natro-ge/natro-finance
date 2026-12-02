@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -9,8 +10,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -153,6 +157,30 @@ func TestAppAPI(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE amount_minor = -1500`).Scan(&count)
 	if count != 1 {
 		t.Errorf("%d cash transactions", count)
+	}
+
+	// App updates: nothing published, then a release.
+	srv.AppDir = t.TempDir()
+	if rec := signed("/api/app/update", "{}"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"version_code":0`) {
+		t.Errorf("no release = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := signed("/api/app/update/apk", "{}"); rec.Code != 404 {
+		t.Errorf("apk without a release = %d", rec.Code)
+	}
+	apk := []byte("PK fake apk bytes")
+	os.WriteFile(filepath.Join(srv.AppDir, "finance.apk"), apk, 0o644)
+	os.WriteFile(filepath.Join(srv.AppDir, "output-metadata.json"),
+		[]byte(`{"applicationId":"ge.tuxa.finance","elements":[{"versionCode":7,"versionName":"1.4"}]}`), 0o644)
+	var rel appRelease
+	if rec := signed("/api/app/update", "{}"); json.Unmarshal(rec.Body.Bytes(), &rel) != nil || rel.VersionCode != 7 ||
+		rel.VersionName != "1.4" || rel.Size != int64(len(apk)) || rel.SHA256 != fmt.Sprintf("%x", sha256.Sum256(apk)) {
+		t.Errorf("release = %+v", rel)
+	}
+	if rec := signed("/api/app/update/apk", "{}"); rec.Code != 200 || !bytes.Equal(rec.Body.Bytes(), apk) {
+		t.Errorf("apk = %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do(httptest.NewRequest("POST", "/api/app/update/apk", strings.NewReader("{}"))); rec.Code != 404 {
+		t.Errorf("unsigned apk = %d", rec.Code)
 	}
 
 	// Removed on the Devices page: the app is told, and its open dashboard

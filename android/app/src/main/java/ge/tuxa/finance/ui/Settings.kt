@@ -63,13 +63,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import ge.tuxa.finance.BuildConfig
 import ge.tuxa.finance.capture.InboxScanner
 import ge.tuxa.finance.capture.NotificationCapture
 import ge.tuxa.finance.data.Event
 import ge.tuxa.finance.data.Outbox
 import ge.tuxa.finance.data.Prefs
+import ge.tuxa.finance.net.ApiException
 import ge.tuxa.finance.net.Keys
 import ge.tuxa.finance.work.Sync
+import ge.tuxa.finance.work.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -249,6 +252,8 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
         }
         items(recent, key = { it.id }) { e -> EventRow(context, e) { outbox.retry(e.id); Sync.uploadNow(context) } }
 
+        if (Updater.enabled) item { UpdateCard() }
+
         item {
             Glass {
                 Eyebrow("This phone")
@@ -281,6 +286,69 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
             },
             dismissButton = { TextButton({ confirmUnpair = false }) { Text("Keep") } },
         )
+    }
+}
+
+/** The app's version, and updates from the server (work/Updater.kt). */
+@Composable
+private fun UpdateCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var release by remember { mutableStateOf<Updater.Release?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(-1f) }
+    var note by remember { mutableStateOf(Updater.lastError(context)) }
+    var canInstall by remember { mutableStateOf(Updater.canInstall(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        canInstall = Updater.canInstall(context)
+        val err = Updater.lastError(context)
+        if (err.isNotEmpty()) note = err
+    }
+    fun check() {
+        busy = true
+        note = ""
+        scope.launch {
+            try {
+                release = withContext(Dispatchers.IO) { Updater.check(context) }
+                if (release == null) note = "This is the latest version."
+            } catch (e: ApiException) {
+                note = e.message.orEmpty()
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { check() }
+
+    Glass {
+        Eyebrow("App version")
+        val r = release
+        InfoRow("Finance ${BuildConfig.VERSION_NAME}",
+            if (r != null) "Version ${r.name} is on your server" else "Updates come from your server",
+            leading = { StatusDot(if (r != null) Palette.orange else Palette.green) })
+        when {
+            progress >= 0f -> Text(if (progress < 1f) "Downloading… ${(progress * 100).toInt()}%" else "Installing…",
+                color = Palette.text2, fontSize = 13.sp)
+            r != null && !canInstall -> {
+                Text("Android asks once: allow Finance to install apps, then come back.", color = Palette.text2, fontSize = 13.sp)
+                PrimaryButton("Allow updates", { context.startActivity(Updater.allowIntent(context)) }, Modifier.fillMaxWidth())
+            }
+            r != null -> PrimaryButton("Update to ${r.name}", {
+                progress = 0f
+                note = ""
+                Updater.setError(context, "")
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { Updater.install(context, r) { p -> progress = p.coerceIn(0f, 1f) } }
+                        progress = 1f
+                    } catch (e: Exception) {
+                        progress = -1f
+                        note = e.message ?: "The update failed."
+                    }
+                }
+            }, Modifier.fillMaxWidth())
+            else -> GhostButton(if (busy) "Checking…" else "Check for updates", { check() }, enabled = !busy)
+        }
+        if (note.isNotEmpty()) Text(note, color = Palette.text2, fontSize = 13.sp)
     }
 }
 

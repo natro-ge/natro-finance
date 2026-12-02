@@ -193,6 +193,7 @@ How to build, install and pair it: [ANDROID.md](ANDROID.md).
 - 12.8 Log cash from a Quick Settings tile or the app icon's shortcut, offline too.
 - 12.9 Next to MacroDroid: the copy that arrives second is kept aside, and Health compares what each one caught (both, app only, MacroDroid only).
 - 12.10 A notification if capturing stops working (SMS permission or notification access taken away), once a day.
+- 12.11 Updates over the network: the server hosts the signed release, the app checks daily (a notification per new version) and in Settings → App version, downloads it with a signed request, checks its SHA-256 and installs it. No USB after the first install of 1.4.
 
 ## 13. The connector and Natro
 

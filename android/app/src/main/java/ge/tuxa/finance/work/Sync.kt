@@ -117,6 +117,7 @@ class PeriodicWorker(context: Context, params: WorkerParameters) : CoroutineWork
         SummaryWorker.refresh(ctx)
         Outbox.get(ctx).prune(System.currentTimeMillis())
         Notices.checkCapture(ctx)
+        Updater.checkInBackground(ctx)
         Result.success()
     }
 }

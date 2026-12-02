@@ -235,6 +235,8 @@ func serve(ctx context.Context, args []string) error {
 		return t, err == nil
 	}
 	srv.LastBackup = lastBackup
+	// deploy/deploy-app.ps1 publishes the app's release next to the database.
+	srv.AppDir = filepath.Join(filepath.Dir(*dbPath), "app")
 
 	// Phone capture: /ingest takes messages from paired phones (the app signs
 	// them) and, when FINANCE_INGEST_TOKEN is set, from MacroDroid.

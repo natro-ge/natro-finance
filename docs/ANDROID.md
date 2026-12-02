@@ -57,6 +57,19 @@ The APK is `android/app/build/outputs/apk/release/app-release.apk`.
 
 Updating later is the same `adb install -r` with a newer APK; pairing and settings stay.
 
+## Updates over the network (from 1.4)
+
+1. Raise `versionCode` (and `versionName`) in `android/app/build.gradle.kts`.
+2. `.\deploy\deploy-app.ps1 -Server root@SERVER`: builds the release and puts
+   `finance.apk` and `output-metadata.json` in `/var/lib/finance/app/`.
+3. On the phone, Settings → App version → Update (or tap the daily "Finance x.y is
+   available" notification). The first time, Android asks to allow Finance to
+   install apps and to confirm. After that, updates may install without asking.
+
+Only paired phones can download it (`POST /api/app/update` and `/api/app/update/apk`
+are signed like uploads). Android refuses an APK not signed with the release key.
+The debug app never updates itself.
+
 ## Running next to MacroDroid
 
 Keep MacroDroid's macros for two weeks. Each message is booked once: whichever copy reaches the server second is kept aside (`raw_events.duplicate_of`). The Health page then shows **Phone app and MacroDroid**: messages both sent, the app only, MacroDroid only. When "MacroDroid only" stays at 0 for two weeks:
