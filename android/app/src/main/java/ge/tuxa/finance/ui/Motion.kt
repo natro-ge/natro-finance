@@ -72,6 +72,9 @@ object Motion {
 fun Modifier.pressable(
     enabled: Boolean = true,
     pressedScale: Float = 0.96f,
+    // false: only the press scale, no ripple (where a ripple would show the
+    // item's bare rectangle, as in the tab bar).
+    ripple: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
@@ -84,7 +87,7 @@ fun Modifier.pressable(
     )
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .combinedClickable(source, ripple(color = Color.White), enabled = enabled, onLongClick = onLongClick, onClick = onClick)
+        .combinedClickable(source, if (ripple) ripple(color = Color.White) else null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
 }
 
 // ---------- A page appearing ----------

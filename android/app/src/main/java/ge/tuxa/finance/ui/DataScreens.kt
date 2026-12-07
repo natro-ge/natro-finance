@@ -47,6 +47,7 @@ import ge.tuxa.finance.net.ApiException
 import ge.tuxa.finance.net.CategoriesPage
 import ge.tuxa.finance.net.CategoryRow
 import ge.tuxa.finance.net.DevicesPage
+import ge.tuxa.finance.work.Updater
 import ge.tuxa.finance.net.HealthPage
 import ge.tuxa.finance.net.ImportPage
 import ge.tuxa.finance.net.RecoveryCodes
@@ -530,6 +531,7 @@ fun SettingsPageScreen(session: DashboardSession, nav: Nav) {
     var codes by remember { mutableStateOf<List<String>?>(null) }
     var logoutAll by remember { mutableStateOf(false) }
     PageScreen(state, "System", "Settings", onBack = nav.back) { s ->
+        if (Updater.enabled) item { UpdateCard() }
         item {
             Glass {
                 CardHead("Your names")

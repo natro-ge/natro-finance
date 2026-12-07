@@ -252,7 +252,6 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
         }
         items(recent, key = { it.id }) { e -> EventRow(context, e) { outbox.retry(e.id); Sync.uploadNow(context) } }
 
-        if (Updater.enabled) item { UpdateCard() }
 
         item {
             Glass {
@@ -289,9 +288,9 @@ fun SettingsScreen(firstRun: Boolean, onDone: () -> Unit, onUnpaired: () -> Unit
     }
 }
 
-/** The app's version, and updates from the server (work/Updater.kt). */
+/** The app's version, and updates from the server (work/Updater.kt). Shown first on the Settings page. */
 @Composable
-private fun UpdateCard() {
+fun UpdateCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var release by remember { mutableStateOf<Updater.Release?>(null) }

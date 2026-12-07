@@ -20,7 +20,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +35,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -323,46 +325,46 @@ fun screenPadding(tabBar: Boolean = true): PaddingValues {
 
 /**
  * The tab bar, fixed to the bottom edge: full width over the gesture area,
- * frosted glass with a hairline on top. The current tab's icon sits in a
- * small white pill that grows in from the middle.
+ * frosted glass with a hairline on top. A small white pill behind the
+ * current tab's icon glides to the tab picked.
  */
 @Composable
 private fun TabBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current
     Column(modifier.fillMaxWidth().background(Palette.barGlass)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.edge))
-        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(top = 8.dp, bottom = 6.dp)) {
-            for (t in Tab.entries) {
-                val on = t == current
-                val shown by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 520f), label = "pill")
-                val ink by animateColorAsState(if (on) Palette.text else Palette.text2, tween(220), label = "ink")
-                val icon by animateColorAsState(if (on) Palette.blue else Palette.text2, tween(220), label = "icon")
-                Column(
-                    Modifier.weight(1f)
-                        .pressable(pressedScale = 0.9f) {
-                            if (t != current) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            onSelect(t)
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(Modifier.size(width = 60.dp, height = 32.dp), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier.fillMaxHeight().width(60.dp * shown.coerceAtLeast(0f))
-                                .graphicsLayer { alpha = shown.coerceIn(0f, 1f) }
-                                .clip(CircleShape).background(Color.White)
-                        )
-                        Glyph(
-                            when (t) {
-                                Tab.Overview -> Glyphs.overview
-                                Tab.Activity -> Glyphs.receipt
-                                Tab.Trends -> Glyphs.trends
-                                Tab.Budgets -> Glyphs.target
-                                Tab.More -> Glyphs.more
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(top = 8.dp, bottom = 6.dp)) {
+            val w = maxWidth / Tab.entries.size
+            val pill = 60.dp
+            val x by animateDpAsState(w * current.ordinal + (w - pill) / 2, spring(dampingRatio = 0.72f, stiffness = 520f), label = "pill")
+            Box(Modifier.offset(x = x).size(width = pill, height = 32.dp).clip(CircleShape).background(Color.White))
+            Row(Modifier.fillMaxWidth()) {
+                for (t in Tab.entries) {
+                    val on = t == current
+                    val ink by animateColorAsState(if (on) Palette.text else Palette.text2, tween(220), label = "ink")
+                    val icon by animateColorAsState(if (on) Palette.blue else Palette.text2, tween(220), label = "icon")
+                    Column(
+                        Modifier.weight(1f)
+                            .pressable(pressedScale = 0.9f, ripple = false) {
+                                if (t != current) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                onSelect(t)
                             },
-                            tint = icon, size = 22.dp,
-                        )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
+                            Glyph(
+                                when (t) {
+                                    Tab.Overview -> Glyphs.overview
+                                    Tab.Activity -> Glyphs.receipt
+                                    Tab.Trends -> Glyphs.trends
+                                    Tab.Budgets -> Glyphs.target
+                                    Tab.More -> Glyphs.more
+                                },
+                                tint = icon, size = 22.dp,
+                            )
+                        }
+                        Text(t.label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                     }
-                    Text(t.label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -427,7 +429,7 @@ private fun MoreScreen(nav: Nav, onCaptureSettings: () -> Unit, onLock: () -> Un
                 Eyebrow("System")
                 MoreRow(Glyphs.pulse, "Health", "Capture, failed messages, backups") { nav.open(Route.Health) }
                 MoreRow(Glyphs.phone, "Devices", "Paired phones") { nav.open(Route.Devices) }
-                MoreRow(Glyphs.settings, "Settings", "Accounts, salary, security") { nav.open(Route.Settings) }
+                MoreRow(Glyphs.settings, "Settings", "App updates, accounts, salary, security") { nav.open(Route.Settings) }
                 MoreRow(Glyphs.sliders, "Capture settings", "This phone: bank SMS and notifications", onCaptureSettings)
                 MoreRow(Glyphs.lock, "Lock now", "Unlock again with your fingerprint", onLock)
             }

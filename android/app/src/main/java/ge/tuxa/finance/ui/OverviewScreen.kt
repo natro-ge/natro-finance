@@ -94,8 +94,8 @@ fun OverviewScreen(session: DashboardSession, openTx: (Long) -> Unit, openActivi
             if (o.thisMonth.unconverted > 0) {
                 item { Notice("${o.thisMonth.unconverted} foreign-currency payments this month have no GEL amount yet and are left out of the totals.") }
             }
-            item { WhereItWent(o.spent, session.meta, { session.spentRange = it }, openActivity) }
             item { NetWorthCard(o, openCard) }
+            item { WhereItWent(o.spent, session.meta, { session.spentRange = it }, openActivity) }
             item { FlowCard(o, session.meta, { session.flowRange = it }, openActivity) }
             item { BudgetsCard(o, openActivity) }
             item {
