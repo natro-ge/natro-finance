@@ -106,6 +106,18 @@ func (a *account) balanceBefore(cutoff string) (bal int64, an anchor, ok bool) {
 	return bal, an, true
 }
 
+// Balance is an account's current balance in its own currency; false when
+// no bank or count ever stated one.
+func (b *Book) Balance(accID int64) (int64, bool) {
+	for _, a := range b.accounts {
+		if a.ID == accID {
+			bal, _, ok := a.balanceBefore("9999")
+			return bal, ok
+		}
+	}
+	return 0, false
+}
+
 // Book is everything loaded once to answer balance questions.
 type Book struct {
 	accounts []*account

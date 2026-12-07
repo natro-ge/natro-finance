@@ -1,4 +1,4 @@
-package networth
+package networth_test
 
 import (
 	"context"

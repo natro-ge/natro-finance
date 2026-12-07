@@ -209,6 +209,11 @@ func serve(ctx context.Context, args []string) error {
 	} else if n > 0 {
 		log.Printf("unknown accounts: %d captures queued again to book on a likely account", n)
 	}
+	if merged, moved, err := ledger.RepairForeignCaptures(ctx, db); err != nil {
+		return fmt.Errorf("foreign captures: %w", err)
+	} else if merged+moved > 0 {
+		log.Printf("captures: %d SMS/push doubles merged, %d foreign-currency payments moved to the GEL account", merged, moved)
+	}
 	if n, err := ledger.RepairUnlinkedMerchants(ctx, db); err != nil {
 		return fmt.Errorf("unlinked merchants: %w", err)
 	} else if n > 0 {

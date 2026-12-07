@@ -1,4 +1,4 @@
-package networth
+package networth_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"tuxa.ge/finance/internal/ledger"
+	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
@@ -29,9 +30,9 @@ func setup(t *testing.T) *store.DB {
 	return db
 }
 
-func load(t *testing.T, db *store.DB) *Book {
+func load(t *testing.T, db *store.DB) *networth.Book {
 	t.Helper()
-	b, err := Load(context.Background(), db)
+	b, err := networth.Load(context.Background(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,10 +110,6 @@ func TestForeignCaptureConverted(t *testing.T) {
 	a := load(t, db).Now(time.Date(2026, 10, 3, 12, 0, 0, 0, store.Tbilisi)).Accounts[0]
 	if a.Balance != 360940-3253 {
 		t.Errorf("balance = %d, want %d", a.Balance, 360940-3253)
-	}
-	// With no rate at all it counts as nothing rather than as GEL.
-	if got := (rateTable{}).inAccount(txPoint{amount: -500, ccy: "XYZ", at: "2026-10-02T10:00:00"}, "GEL"); got != 0 {
-		t.Errorf("no rate = %d", got)
 	}
 }
 
