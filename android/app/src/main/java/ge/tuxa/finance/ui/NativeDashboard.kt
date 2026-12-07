@@ -8,7 +8,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -21,9 +20,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableLongStateOf
@@ -307,8 +306,8 @@ private fun RouteScreen(r: Route, session: DashboardSession, nav: Nav) {
     }
 }
 
-/** Room the floating tab bar takes at the bottom of a screen. */
-val TabBarSpace = 96.dp
+/** Room the fixed tab bar takes at the bottom of a screen (above the gesture area). */
+val TabBarSpace = 80.dp
 
 /** The padding a screen's list needs: the system bars, and the tab bar at the bottom. */
 @Composable
@@ -322,44 +321,48 @@ fun screenPadding(tabBar: Boolean = true): PaddingValues {
     )
 }
 
-/** The floating glass tab bar (.tabbar): a white pill glides to the current tab, whose icon turns blue. */
+/**
+ * The tab bar, fixed to the bottom edge: full width over the gesture area,
+ * frosted glass with a hairline on top. The current tab's icon sits in a
+ * small white pill that grows in from the middle.
+ */
 @Composable
 private fun TabBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current
-    BoxWithConstraints(
-        modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth()
-            .clip(CircleShape).background(Palette.barGlass).border(1.dp, Palette.edge, CircleShape).padding(6.dp),
-    ) {
-        val n = Tab.entries.size
-        val w = maxWidth / n
-        val x by animateDpAsState(w * current.ordinal, spring(dampingRatio = 0.72f, stiffness = 520f), label = "pill")
-        Box(Modifier.offset(x = x).width(w).height(52.dp).clip(CircleShape).background(Color.White))
-        Row(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().background(Palette.barGlass)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.edge))
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(top = 8.dp, bottom = 6.dp)) {
             for (t in Tab.entries) {
                 val on = t == current
-                val ink by animateColorAsState(if (on) Color.Black else Palette.text2, tween(220), label = "ink")
+                val shown by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 520f), label = "pill")
+                val ink by animateColorAsState(if (on) Palette.text else Palette.text2, tween(220), label = "ink")
                 val icon by animateColorAsState(if (on) Palette.blue else Palette.text2, tween(220), label = "icon")
-                val lift by animateFloatAsState(if (on) 1f else 0f, Motion.bouncy(), label = "lift")
                 Column(
-                    Modifier.weight(1f).height(52.dp).clip(CircleShape)
+                    Modifier.weight(1f)
                         .pressable(pressedScale = 0.9f) {
                             if (t != current) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             onSelect(t)
-                        }.padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                ) {
-                    Glyph(
-                        when (t) {
-                            Tab.Overview -> Glyphs.overview
-                            Tab.Activity -> Glyphs.receipt
-                            Tab.Trends -> Glyphs.trends
-                            Tab.Budgets -> Glyphs.target
-                            Tab.More -> Glyphs.more
                         },
-                        Modifier.graphicsLayer { val s = 1f + 0.08f * lift; scaleX = s; scaleY = s },
-                        tint = icon, size = 22.dp,
-                    )
-                    Text(t.label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(width = 60.dp, height = 32.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.fillMaxHeight().width(60.dp * shown.coerceAtLeast(0f))
+                                .graphicsLayer { alpha = shown.coerceIn(0f, 1f) }
+                                .clip(CircleShape).background(Color.White)
+                        )
+                        Glyph(
+                            when (t) {
+                                Tab.Overview -> Glyphs.overview
+                                Tab.Activity -> Glyphs.receipt
+                                Tab.Trends -> Glyphs.trends
+                                Tab.Budgets -> Glyphs.target
+                                Tab.More -> Glyphs.more
+                            },
+                            tint = icon, size = 22.dp,
+                        )
+                    }
+                    Text(t.label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
