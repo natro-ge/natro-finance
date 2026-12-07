@@ -204,6 +204,11 @@ func serve(ctx context.Context, args []string) error {
 	} else if n > 0 {
 		log.Printf("late captures: %d folded into their statement rows or marked not in the statement", n)
 	}
+	if n, err := ledger.RetryUnknownAccounts(ctx, db); err != nil {
+		return fmt.Errorf("unknown accounts: %w", err)
+	} else if n > 0 {
+		log.Printf("unknown accounts: %d captures queued again to book on a likely account", n)
+	}
 	if n, err := ledger.RepairUnlinkedMerchants(ctx, db); err != nil {
 		return fmt.Errorf("unlinked merchants: %w", err)
 	} else if n > 0 {

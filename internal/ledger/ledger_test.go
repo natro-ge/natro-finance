@@ -308,10 +308,58 @@ func TestWalletCardByName(t *testing.T) {
 	if err != nil || sms.Created || sms.TxID != later.TxID {
 		t.Fatalf("push after wallet = %+v, %v", sms, err)
 	}
-	// An unknown card name can't be booked.
-	if _, err := AddRealtime(ctx, db, &parse.Event{Source: "gwallet", At: at.Add(2 * time.Hour), Amount: -100,
-		Currency: "GEL", Type: store.TypePurchase, CardName: "Other Card"}); !errors.Is(err, ErrUnknownAccount) {
-		t.Errorf("unknown card: %v", err)
+	// An unknown card name is booked on a guessed account right away…
+	other, err := AddRealtime(ctx, db, &parse.Event{Source: "gwallet", At: at.Add(2 * time.Hour), Amount: -100,
+		Currency: "GEL", Type: store.TypePurchase, CardName: "Other Card"})
+	if err != nil || !other.Created {
+		t.Fatalf("unknown card: %+v, %v", other, err)
+	}
+	// …and the bank's own message for it, naming another account, moves it
+	// there instead of booking the payment twice.
+	var tbc int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM accounts WHERE bank = 'TBC' AND currency = 'GEL'`).Scan(&tbc); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := store.GetTransaction(ctx, db, other.TxID); o.AccountID == tbc {
+		if err := db.QueryRowContext(ctx, `SELECT id FROM accounts WHERE bank = 'BOG' AND currency = 'GEL'`).Scan(&tbc); err != nil {
+			t.Fatal(err) // the guess was TBC: let BoG's message claim it instead
+		}
+	}
+	var iban, bank string
+	db.QueryRowContext(ctx, `SELECT iban_masked, bank FROM accounts WHERE id = ?`, tbc).Scan(&iban, &bank)
+	src := map[string]string{"TBC": "tbc_sms", "BOG": "bog_push"}[bank]
+	claim, err := AddRealtime(ctx, db, &parse.Event{Source: src, At: at.Add(2*time.Hour + 30*time.Second), Amount: -100,
+		Currency: "GEL", Type: store.TypePurchase, AccountIBAN: iban})
+	if err != nil || claim.Created || claim.TxID != other.TxID {
+		t.Fatalf("bank message after a guessed wallet capture = %+v, %v", claim, err)
+	}
+	if o, _ := store.GetTransaction(ctx, db, other.TxID); o.AccountID != tbc {
+		t.Errorf("moved to account %d, want %d", o.AccountID, tbc)
+	}
+}
+
+func TestUnknownCardGuessesAccount(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	if _, err := Import(ctx, db, mustParse(t, parse.FixtureBOG())); err != nil {
+		t.Fatal(err)
+	}
+	// A card no statement has shown: booked on the bank's GEL account, pending.
+	res, err := AddRealtime(ctx, db, &parse.Event{Source: "bog_sms", At: time.Date(2026, 12, 6, 12, 0, 0, 0, store.Tbilisi),
+		Amount: -1234, Currency: "GEL", Type: store.TypePurchase, Merchant: "SHOP", CardLast4: "9999"})
+	if err != nil || !res.Created {
+		t.Fatalf("unknown card = %+v, %v", res, err)
+	}
+	tx, _ := store.GetTransaction(ctx, db, res.TxID)
+	var bank, ccy string
+	db.QueryRowContext(ctx, `SELECT bank, currency FROM accounts WHERE id = ?`, tx.AccountID).Scan(&bank, &ccy)
+	if bank != "BOG" || ccy != "GEL" || tx.Status != store.StatusPending {
+		t.Errorf("booked on %s %s as %s", bank, ccy, tx.Status)
+	}
+	// A bank with no account at all still can't be booked.
+	if _, err := AddRealtime(ctx, db, &parse.Event{Source: "tbc_sms", At: time.Date(2026, 12, 6, 13, 0, 0, 0, store.Tbilisi),
+		Amount: -100, Currency: "GEL", Type: store.TypePurchase, CardLast4: "1111"}); !errors.Is(err, ErrUnknownAccount) {
+		t.Errorf("no TBC account: %v", err)
 	}
 }
 

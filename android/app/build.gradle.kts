@@ -22,8 +22,8 @@ android {
         applicationId = "ge.tuxa.finance"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.4"
+        versionCode = 8
+        versionName = "1.4.1"
         buildConfigField("String", "DEFAULT_SERVER", "\"https://fin.tuxa.ge\"")
     }
 

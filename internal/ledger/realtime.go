@@ -73,6 +73,9 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			return err
 		}
 		bit := SourceBit(ev.Source)
+		if err := adoptWalletCapture(ctx, tx, accID, ev, bit); err != nil {
+			return err
+		}
 
 		if id, err := findSameEvent(ctx, tx, accID, ev, bit); err != nil {
 			return err
@@ -245,6 +248,12 @@ func resolveAccount(ctx context.Context, q store.Querier, ev *parse.Event) (int6
 			return id, err
 		}
 	}
+	// No statement has shown this card yet: rather than wait for one, book it
+	// on the likeliest account so the money shows now. A statement that
+	// covers it later confirms it (or the owner moves it).
+	if id, err := guessAccount(ctx, q, bank, firstNonEmpty(ev.Currency, "GEL")); err != nil || id != 0 {
+		return id, err
+	}
 	card := ""
 	switch {
 	case ev.CardLast4 != "":
@@ -253,6 +262,65 @@ func resolveAccount(ctx context.Context, q store.Querier, ev *parse.Event) (int6
 		card = " (" + ev.CardName + ")"
 	}
 	return 0, fmt.Errorf("%w%s: import a statement that shows this card first", ErrUnknownAccount, card)
+}
+
+// guessAccount picks the account a capture most likely belongs to when
+// nothing names it: the bank's (any bank's, for Google Wallet) account in the
+// payment's currency, else in any currency, the one used most recently first.
+// Cash wallets are never guessed. 0 means the bank has no account at all.
+func guessAccount(ctx context.Context, q store.Querier, bank, currency string) (int64, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT a.id FROM accounts a
+		WHERE a.bank != 'CASH' AND (? = '' OR a.bank = ?)
+		ORDER BY a.currency = ? DESC,
+		         (SELECT MAX(t.occurred_at) FROM transactions t WHERE t.account_id = a.id) DESC,
+		         a.id
+		LIMIT 1`, bank, bank, currency).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+// adoptWalletCapture moves a Google Wallet capture of this payment that was
+// booked on another account (its card wasn't known, so the account was a
+// guess) to the account the bank's own message names. findSameEvent and
+// findPlaceholder then merge them, so the payment counts once.
+func adoptWalletCapture(ctx context.Context, q store.Querier, accID int64, ev *parse.Event, bit int) error {
+	if bit == store.SourceGWallet || ev.Amount == 0 || ev.Declined {
+		return nil
+	}
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT id FROM transactions
+		WHERE account_id != ? AND sources = ? AND status IN ('pending', 'missing')
+		  AND ((amount_minor = ? AND currency = ? AND occurred_at >= ? AND occurred_at <= ?)
+		    OR (amount_minor = 0 AND status = 'missing' AND occurred_at >= ? AND occurred_at <= ?))
+		ORDER BY amount_minor = 0, ABS(julianday(occurred_at) - julianday(?)) LIMIT 1`,
+		accID, store.SourceGWallet, ev.Amount, firstNonEmpty(ev.Currency, "GEL"),
+		store.FormatTime(ev.At.Add(-mergeWindow)), store.FormatTime(ev.At.Add(mergeWindow)),
+		store.FormatTime(ev.At.Add(-walletMatchWindow)), store.FormatTime(ev.At.Add(walletMatchWindow)),
+		store.FormatTime(ev.At)).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	}
+	_, err = q.ExecContext(ctx, `UPDATE transactions SET account_id = ?,
+		updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, accID, id)
+	return err
+}
+
+// RetryUnknownAccounts puts captures that failed only because their card
+// wasn't known yet back in the queue: they're booked on a likely account now.
+func RetryUnknownAccounts(ctx context.Context, db *store.DB) (int, error) {
+	res, err := db.ExecContext(ctx, `UPDATE raw_events SET parse_status = 'pending', error = ''
+		WHERE parse_status = 'failed' AND error LIKE ?`, "%"+ErrUnknownAccount.Error()+"%")
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // walletAccount finds the account behind a Google Wallet card that the

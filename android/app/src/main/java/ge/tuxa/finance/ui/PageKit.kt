@@ -78,10 +78,17 @@ class PageState<T> {
  * Loads a page when the screen opens, when [keys] change, and on
  * [PageState.reload]. What it last loaded for the same keys this session
  * shows at once (coming back to a screen), and is refreshed behind it.
+ *
+ * The cache is keyed by the page's type, not the lambda's class: R8 merges
+ * lambdas into shared classes in release builds, so two screens' loaders can
+ * have the same class name and one screen got the other's page (a crash).
  */
 @Composable
-fun <T> rememberPage(session: DashboardSession, vararg keys: Any?, load: DashboardApi.() -> T): PageState<T> {
-    val cacheKey = load.javaClass.name + keys.contentDeepToString()
+inline fun <reified T> rememberPage(session: DashboardSession, vararg keys: Any?, noinline load: DashboardApi.() -> T): PageState<T> =
+    rememberPageKeyed(session, T::class.java.name + keys.contentDeepToString(), keys, load)
+
+@Composable
+fun <T> rememberPageKeyed(session: DashboardSession, cacheKey: String, keys: Array<out Any?>, load: DashboardApi.() -> T): PageState<T> {
     val state = remember { PageState<T>() }
     @Suppress("UNCHECKED_CAST")
     remember(cacheKey) { (session.pages[cacheKey] as T?)?.let { state.data = it } }
