@@ -29,6 +29,7 @@ type txPoint struct {
 	at     string // statement rows: when booked, which is the order a statement's balance follows
 	amount int64  // in the account's currency (see Load)
 	stmt   bool   // booked by a statement
+	manual bool   // a balance correction you made: never a hold the bank hasn't booked
 	// A capture in another currency than the account's ("4,337 HUF" paid
 	// from a GEL card) until Load converts it.
 	ccy string
@@ -70,7 +71,7 @@ func (a anchor) in(t txPoint) bool {
 // it: the result is the available balance.
 func (a anchor) after(t txPoint) bool {
 	if a.source == "statement" {
-		if t.stmt {
+		if t.stmt || t.manual {
 			return t.at > a.at
 		}
 		return t.at > a.holdsFrom
@@ -166,17 +167,17 @@ func Load(ctx context.Context, q store.Querier) (*Book, error) {
 	}
 	rows, err = q.QueryContext(ctx, `SELECT account_id,
 			CASE WHEN (sources & ?) != 0 THEN COALESCE(posted_at, occurred_at) ELSE occurred_at END AS at,
-			amount_minor, (sources & ?) != 0, currency, amount_gel_minor
+			amount_minor, (sources & ?) != 0, (sources & ?) != 0, currency, amount_gel_minor
 		FROM transactions
 		WHERE status IN ('pending', 'confirmed', 'missing') AND amount_minor != 0
-		ORDER BY account_id, at, id`, store.SourceStatement, store.SourceStatement)
+		ORDER BY account_id, at, id`, store.SourceStatement, store.SourceStatement, store.SourceManual)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var id int64
 		var t txPoint
-		if err := rows.Scan(&id, &t.at, &t.amount, &t.stmt, &t.ccy, &t.gel); err != nil {
+		if err := rows.Scan(&id, &t.at, &t.amount, &t.stmt, &t.manual, &t.ccy, &t.gel); err != nil {
 			rows.Close()
 			return nil, err
 		}

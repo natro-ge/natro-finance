@@ -73,24 +73,9 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 			return err
 		}
 		bit := SourceBit(ev.Source)
-		// A foreign-currency payment the sub-account can't cover was paid from
-		// GEL — unless this payment is already booked where it was resolved.
-		if fund, err := fundingAccount(ctx, tx, accID, ev); err != nil {
-			return err
-		} else if fund != accID {
-			same, err := findSameEvent(ctx, tx, accID, ev, bit)
-			if err != nil {
-				return err
-			}
-			if same == 0 {
-				if same, err = findOtherChannel(ctx, tx, accID, ev, bit); err != nil {
-					return err
-				}
-			}
-			if same == 0 {
-				accID = fund
-			}
-		}
+		// A EUR card payment stays on the EUR sub-account, even below zero:
+		// that's how BoG shows it until it settles and converts it from GEL
+		// (the statement then has the conversion).
 		if err := adoptWalletCapture(ctx, tx, accID, ev, bit); err != nil {
 			return err
 		}

@@ -48,26 +48,28 @@ func usdPayment(src string, at time.Time, amount int64) *parse.Event {
 	return &parse.Event{Source: src, At: at, Amount: amount, Currency: "USD", Type: store.TypePurchase, Merchant: "SHOP", CardLast4: "2567"}
 }
 
-func TestForeignPaymentFundedFromGEL(t *testing.T) {
+// A USD card payment stays on the USD sub-account even when that goes
+// below zero: BoG shows it there until it settles.
+func TestForeignPaymentOnSubAccount(t *testing.T) {
 	ctx := context.Background()
-	db, gel, usd := bogUSD(t)
+	db, _, usd := bogUSD(t)
 	at := time.Date(2026, 12, 3, 18, 0, 0, 0, store.Tbilisi)
 	// 0.15 fits in the 9.00 the USD row holds.
 	small, err := AddRealtime(ctx, db, usdPayment("bog_sms", at, -15))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 23.60 doesn't: the bank paid it from GEL.
+	// 23.60 doesn't fit; BoG still holds it on USD.
 	big, err := AddRealtime(ctx, db, usdPayment("bog_sms", at.Add(time.Hour), -2360))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, _ := store.GetTransaction(ctx, db, small.TxID)
 	b, _ := store.GetTransaction(ctx, db, big.TxID)
-	if s.AccountID != usd || b.AccountID != gel {
-		t.Fatalf("small on %d (want USD %d), big on %d (want GEL %d)", s.AccountID, usd, b.AccountID, gel)
+	if s.AccountID != usd || b.AccountID != usd {
+		t.Fatalf("small on %d, big on %d (want USD %d)", s.AccountID, b.AccountID, usd)
 	}
-	// The push of the big one, 6 minutes later, joins it on GEL.
+	// The push of the big one, 6 minutes later, joins it.
 	push, err := AddRealtime(ctx, db, usdPayment("bog_push", at.Add(time.Hour+6*time.Minute), -2360))
 	if err != nil || push.Created || push.TxID != big.TxID {
 		t.Fatalf("push 6 min later = %+v, %v", push, err)
@@ -83,9 +85,13 @@ func TestRepairForeignCaptures(t *testing.T) {
 	ctx := context.Background()
 	db, gel, usd := bogUSD(t)
 	at := time.Date(2026, 12, 3, 18, 0, 0, 0, store.Tbilisi)
-	// Booked the old way: all on USD, SMS and push as two rows.
+	// Booked the old way: SMS and push as two rows, and big ones on GEL.
 	ins := func(at time.Time, amount int64, bits int) int64 {
-		tx := store.Transaction{AccountID: usd, OccurredAt: store.FormatTime(at), AmountMinor: amount, Currency: "USD",
+		acc := usd
+		if amount < -1000 {
+			acc = gel
+		}
+		tx := store.Transaction{AccountID: acc, OccurredAt: store.FormatTime(at), AmountMinor: amount, Currency: "USD",
 			Type: store.TypePurchase, Status: store.StatusPending, Sources: bits}
 		if err := store.InsertTransaction(ctx, db, &tx); err != nil {
 			t.Fatal(err)
@@ -109,7 +115,7 @@ func TestRepairForeignCaptures(t *testing.T) {
 	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transactions WHERE account_id = ? AND status = 'pending'`, usd).Scan(&n)
 	s, _ := store.GetTransaction(ctx, db, smallSMS)
 	b, _ := store.GetTransaction(ctx, db, bigSMS)
-	if n != 1 || s.AccountID != usd || s.Sources != store.SourceBOGSMS|store.SourceBOGPush || b.AccountID != gel {
+	if n != 3 || s.AccountID != usd || s.Sources != store.SourceBOGSMS|store.SourceBOGPush || b.AccountID != usd {
 		t.Errorf("after repair: %d on USD, small %+v, big on %d", n, s, b.AccountID)
 	}
 	// Running it again changes nothing.

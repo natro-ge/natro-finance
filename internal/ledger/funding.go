@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"tuxa.ge/finance/internal/networth"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
@@ -78,32 +77,10 @@ func currencySibling(ctx context.Context, q store.Querier, accID int64, ccy stri
 	return id, err
 }
 
-// fundingAccount is the account a card payment is really charged to. A
-// payment in USD goes to the USD sub-account only while that holds enough:
-// otherwise the bank converts it from the GEL account, and booking it on the
-// sub-account would drive that negative while GEL never drops.
-func fundingAccount(ctx context.Context, q store.Querier, accID int64, ev *parse.Event) (int64, error) {
-	if ev.Amount >= 0 || ev.Declined {
-		return accID, nil
-	}
-	gel, err := gelSibling(ctx, q, accID)
-	if err != nil || gel == 0 {
-		return accID, err
-	}
-	b, err := networth.Load(ctx, q)
-	if err != nil {
-		return 0, err
-	}
-	if bal, ok := b.Balance(accID); ok && bal+ev.Amount >= 0 {
-		return accID, nil
-	}
-	return gel, nil
-}
-
-// RepairForeignCaptures fixes captures booked before fundingAccount and
-// channelWindow existed: the same payment from SMS and push an hour apart
-// becomes one, and card payments that drove a currency sub-account below
-// zero move to the GEL account that paid them.
+// RepairForeignCaptures fixes captures booked before channelWindow existed
+// (the same payment from SMS and push an hour apart becomes one), and moves
+// foreign-currency card payments that were booked on the GEL account back to
+// their currency's sub-account, where the bank holds them until they settle.
 func RepairForeignCaptures(ctx context.Context, db *store.DB) (merged, moved int, err error) {
 	err = db.InTx(ctx, func(tx *sql.Tx) error {
 		// 1. One payment, two channels.
@@ -160,49 +137,28 @@ func RepairForeignCaptures(ctx context.Context, db *store.DB) (merged, moved int
 			merged++
 		}
 
-		// 2. Sub-accounts below zero: the latest capture-only payments move
-		// to GEL until the sub-account isn't negative.
-		accs, err := store.Accounts(ctx, tx)
+		// 2. Foreign-currency captures on the GEL account go to the sub-account
+		// in their currency.
+		ts, err := store.QueryTransactions(ctx, tx, `status IN ('pending', 'missing') AND currency != 'GEL'
+			AND (sources & ?) = 0 AND transfer_pair_id IS NULL
+			AND account_id IN (SELECT id FROM accounts WHERE currency = 'GEL' AND bank != 'CASH')`,
+			store.SourceStatement|store.SourceManual|store.SourceCash)
 		if err != nil {
 			return err
 		}
-		for _, a := range accs {
-			gel, err := gelSibling(ctx, tx, a.ID)
+		for _, t := range ts {
+			sib, err := currencySibling(ctx, tx, t.AccountID, t.Currency)
 			if err != nil {
 				return err
 			}
-			if gel == 0 {
+			if sib == 0 || sib == t.AccountID {
 				continue
 			}
-			for {
-				b, err := networth.Load(ctx, tx)
-				if err != nil {
-					return err
-				}
-				bal, ok := b.Balance(a.ID)
-				if !ok || bal >= 0 {
-					break
-				}
-				var id int64
-				err = tx.QueryRowContext(ctx, `SELECT id FROM transactions
-					WHERE account_id = ? AND status IN ('pending', 'missing') AND amount_minor < 0
-					  AND (sources & ?) = 0 AND (sources & ?) != 0 AND type = ? AND transfer_pair_id IS NULL
-					ORDER BY occurred_at DESC, id DESC LIMIT 1`,
-					a.ID, store.SourceStatement|store.SourceManual|store.SourceCash,
-					store.SourceTBCSMS|store.SourceBOGSMS|store.SourceBOGPush|store.SourceTBCPush|store.SourceGWallet,
-					store.TypePurchase).Scan(&id)
-				if errors.Is(err, sql.ErrNoRows) {
-					break
-				}
-				if err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE transactions SET account_id = ?,
-					updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, gel, id); err != nil {
-					return err
-				}
-				moved++
+			if _, err := tx.ExecContext(ctx, `UPDATE transactions SET account_id = ?,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime') WHERE id = ?`, sib, t.ID); err != nil {
+				return err
 			}
+			moved++
 		}
 		return nil
 	})

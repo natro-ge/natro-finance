@@ -247,3 +247,20 @@ func TestBetweenStatementBalances(t *testing.T) {
 		t.Errorf("30 Sep = %d", got)
 	}
 }
+
+// A balance correction you made before a statement's closing balance is in
+// that balance: it isn't added again like a card hold the bank hasn't booked.
+func TestCorrectionBeforeStatementNotCountedTwice(t *testing.T) {
+	ctx := context.Background()
+	db := setup(t)
+	var accID int64
+	db.QueryRow(`SELECT id FROM accounts LIMIT 1`).Scan(&accID)
+	fix := store.Transaction{AccountID: accID, OccurredAt: "2026-09-28T13:20:04", AmountMinor: 1550, Currency: "GEL",
+		Type: store.TypeOther, Status: store.StatusConfirmed, Sources: store.SourceManual, IsInternalTransfer: true}
+	if err := store.InsertTransaction(ctx, db, &fix); err != nil {
+		t.Fatal(err)
+	}
+	if a := load(t, db).Now(time.Date(2026, 10, 1, 12, 0, 0, 0, store.Tbilisi)).Accounts[0]; a.Balance != 360940 {
+		t.Errorf("balance = %d, want the statement's 360940", a.Balance)
+	}
+}
