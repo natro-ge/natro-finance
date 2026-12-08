@@ -328,6 +328,12 @@ func Import(ctx context.Context, db *store.DB, st *parse.Statement) (ImportResul
 			}
 			res.GapsDropped += n
 		}
+		// Captures no row confirmed (a payment seen by SMS, push and Google
+		// Wallet, a USD payment captured on the GEL account) but that a row
+		// describes become that row.
+		if _, err := foldLateCaptures(ctx, tx, eng); err != nil {
+			return err
+		}
 
 		if !st.PeriodFrom.IsZero() {
 			n, err := detectTransfers(ctx, tx, eng, st.PeriodFrom, st.PeriodTo)

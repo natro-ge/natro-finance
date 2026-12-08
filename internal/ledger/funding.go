@@ -65,6 +65,19 @@ func gelSibling(ctx context.Context, q store.Querier, accID int64) (int64, error
 	return id, err
 }
 
+// currencySibling is the row of the same bank account as accID in currency
+// ccy (accID itself when that is its currency), or 0.
+func currencySibling(ctx context.Context, q store.Querier, accID int64, ccy string) (int64, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT a2.id FROM accounts a
+		JOIN accounts a2 ON a2.bank = a.bank AND a2.iban_masked = a.iban_masked AND a2.currency = ?
+		WHERE a.id = ? AND a.bank != 'CASH' AND (a.iban_masked != '' OR a2.id = a.id)`, ccy, accID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 // fundingAccount is the account a card payment is really charged to. A
 // payment in USD goes to the USD sub-account only while that holds enough:
 // otherwise the bank converts it from the GEL account, and booking it on the

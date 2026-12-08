@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+	"unicode"
 
 	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/store"
@@ -27,11 +28,18 @@ func findPendingMatch(ctx context.Context, q store.Querier, t *store.Transaction
 	}
 	from := store.FormatTime(at.AddDate(0, 0, -matchDays))
 	to := store.FormatTime(at.AddDate(0, 0, matchDays+1))
+	// A card payment in USD the statement books on the USD sub-account may
+	// have been captured on the GEL account that funded it (fundingAccount).
+	gel, err := gelSibling(ctx, q, t.AccountID)
+	if err != nil {
+		return 0, err
+	}
 	// Real-time captures, and balance-check placeholders for payments no
 	// message mentioned.
-	cands, err := store.QueryTransactions(ctx, q, `account_id = ? AND occurred_at >= ? AND occurred_at < ?
+	cands, err := store.QueryTransactions(ctx, q, `(account_id = ? OR (account_id = ? AND currency = ?))
+		AND occurred_at >= ? AND occurred_at < ?
 		AND (status = 'pending' OR (status = 'missing' AND amount_minor != 0 AND (sources & ?) != 0))
-		ORDER BY occurred_at`, t.AccountID, from, to, store.SourceGap)
+		ORDER BY occurred_at`, t.AccountID, gel, t.Currency, from, to, store.SourceGap)
 	if err != nil {
 		return 0, err
 	}
@@ -72,15 +80,25 @@ func findStatementRow(ctx context.Context, q store.Querier, t *store.Transaction
 	if err != nil {
 		return 0, err
 	}
+	// A USD payment captured on the GEL account that funded it is booked by
+	// the statement on the USD sub-account.
+	accID := t.AccountID
+	if sib, err := currencySibling(ctx, q, accID, t.Currency); err != nil {
+		return 0, err
+	} else if sib != 0 {
+		accID = sib
+	}
+	// Covered: a statement row or the statement's closing balance is later.
 	var covered bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM transactions WHERE account_id = ?
-		AND (sources & ?) != 0 AND COALESCE(posted_at, occurred_at) >= ?)`,
-		t.AccountID, store.SourceStatement, t.OccurredAt).Scan(&covered); err != nil || !covered {
+		AND (sources & ?) != 0 AND COALESCE(posted_at, occurred_at) >= ?)
+		OR EXISTS (SELECT 1 FROM balance_snapshots WHERE account_id = ? AND source = 'statement' AND at >= ?)`,
+		accID, store.SourceStatement, t.OccurredAt, accID, t.OccurredAt).Scan(&covered); err != nil || !covered {
 		return 0, err
 	}
 	cands, err := store.QueryTransactions(ctx, q, `account_id = ? AND occurred_at >= ? AND occurred_at < ?
 		AND status = 'confirmed' AND (sources & ?) != 0 AND (sources & ?) = 0
-		ORDER BY occurred_at`, t.AccountID, store.FormatTime(at.AddDate(0, 0, -matchDays)),
+		ORDER BY occurred_at`, accID, store.FormatTime(at.AddDate(0, 0, -matchDays)),
 		store.FormatTime(at.AddDate(0, 0, matchDays+1)), store.SourceStatement, seen)
 	if err != nil {
 		return 0, err
@@ -177,9 +195,9 @@ func RepairUnlinkedMerchants(ctx context.Context, db *store.DB) (int, error) {
 // transactions although their statement was already in (see
 // findStatementRow) into the statement rows they duplicate, and marks those
 // their statement is well past without having them as not in the
-// statement. Captures the owner categorized, tagged, split or shared by
-// hand are left alone. It returns how many it changed; running it again
-// changes nothing.
+// statement. A category the owner gave the capture moves to the statement
+// row; captures tagged, split or shared by hand are left alone. It returns
+// how many it changed; running it again changes nothing.
 func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 	n := 0
 	err := db.InTx(ctx, func(tx *sql.Tx) error {
@@ -187,8 +205,19 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 		if err != nil {
 			return err
 		}
+		n, err = foldLateCaptures(ctx, tx, eng)
+		return err
+	})
+	return n, err
+}
+
+// foldLateCaptures is RepairLateCaptures inside a database transaction. An
+// import runs it too, for captures its rows didn't confirm because a closer
+// capture of the same payment (another channel) took the row.
+func foldLateCaptures(ctx context.Context, tx *sql.Tx, eng *categorize.Engine) (int, error) {
+	n := 0
+	err := func() error {
 		ts, err := store.QueryTransactions(ctx, tx, `status = 'pending' AND (sources & ?) = 0 AND amount_minor != 0
-			AND category_origin != 'user'
 			AND id NOT IN (SELECT transaction_id FROM transaction_tags)
 			AND id NOT IN (SELECT transaction_id FROM splits)
 			AND id NOT IN (SELECT transaction_id FROM shares)
@@ -210,6 +239,12 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 			claimed[id] = true
 			if err := addCaptureTo(ctx, tx, eng, id, t.Sources, t.MerchantRaw, t.CardLast4); err != nil {
 				return err
+			}
+			if t.CategoryOrigin == "user" {
+				if _, err := tx.ExecContext(ctx, `UPDATE transactions SET category_id = ?, category_origin = 'user'
+					WHERE id = ? AND category_origin != 'user'`, t.CategoryID, id); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE raw_events SET transaction_id = ? WHERE transaction_id = ?`, id, t.ID); err != nil {
 				return err
@@ -264,7 +299,7 @@ func RepairLateCaptures(ctx context.Context, db *store.DB) (int, error) {
 		}
 		_, err = detectTransfers(ctx, tx, eng, from, to)
 		return err
-	})
+	}()
 	return n, err
 }
 
@@ -293,20 +328,39 @@ func amountsMatch(pending, row store.Transaction) bool {
 	return false
 }
 
-// merchantsCompatible is lenient: unknown on either side is fine, otherwise
-// one normalized name must contain the other's first word.
+// merchantsCompatible is lenient: unknown on either side is fine, and so are
+// names in different scripts (BoG's SMS says "Rustavi, BUS: N1", its
+// statement "რუსთავის ავტობუსი"); otherwise one normalized name must contain
+// the other's first word.
 func merchantsCompatible(a, b string) bool {
-	if a == "" || b == "" || a == b {
+	if a == "" || b == "" || a == b || isGeorgian(a) != isGeorgian(b) {
 		return true
 	}
 	fa, fb := strings.Fields(a)[0], strings.Fields(b)[0]
-	return categorize.ContainsWord(b, fa) || categorize.ContainsWord(a, fb)
+	if categorize.ContainsWord(b, fa) || categorize.ContainsWord(a, fb) {
+		return true
+	}
+	// Punctuation aside: "MCDONALD'S" and "MCDONALDS.GE".
+	sa, sb := lettersOnly(fa), lettersOnly(fb)
+	if len(sa) > len(sb) {
+		sa, sb = sb, sa
+	}
+	return len(sa) >= 4 && strings.HasPrefix(sb, sa)
+}
+
+func lettersOnly(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // confirmPending upgrades a pending transaction with the statement's final data.
 func confirmPending(ctx context.Context, q store.Querier, id int64, row *store.Transaction) error {
 	_, err := q.ExecContext(ctx, `UPDATE transactions SET
-			status = 'confirmed',
+			status = 'confirmed', account_id = ?,
 			amount_minor = ?, currency = ?,
 			amount_gel_minor = CASE WHEN ? = 'GEL' THEN ? ELSE NULL END,
 			fx_rate = CASE WHEN ? = 'GEL' THEN 1 ELSE NULL END,
@@ -325,7 +379,7 @@ func confirmPending(ctx context.Context, q store.Querier, id int64, row *store.T
 			sources = (sources & ~?) | ?,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime')
 		WHERE id = ?`,
-		row.AmountMinor, row.Currency, row.Currency, row.AmountMinor, row.Currency,
+		row.AccountID, row.AmountMinor, row.Currency, row.Currency, row.AmountMinor, row.Currency,
 		row.OriginalAmountMinor, row.OriginalCurrency,
 		sql.NullString{String: postedOrOccurred(row), Valid: true},
 		store.SourceGap, row.OccurredAt, store.SourceGap, row.Description, store.SourceGap, row.Type, row.MerchantRaw, row.Counterparty, row.CounterpartyAccount,
@@ -375,6 +429,11 @@ func flagStalePending(ctx context.Context, q store.Querier, accountID int64, fro
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// isGeorgian says whether s has any letter in Georgian script.
+func isGeorgian(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Georgian, r) })
 }
 
 func abs(v int64) int64 {

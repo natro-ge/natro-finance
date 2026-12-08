@@ -2,9 +2,11 @@ package ledger
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
+	"tuxa.ge/finance/internal/categorize"
 	"tuxa.ge/finance/internal/parse"
 	"tuxa.ge/finance/internal/store"
 )
@@ -113,5 +115,85 @@ func TestRepairForeignCaptures(t *testing.T) {
 	// Running it again changes nothing.
 	if merged, moved, err := RepairForeignCaptures(ctx, db); err != nil || merged+moved != 0 {
 		t.Errorf("second run: %d %d %v", merged, moved, err)
+	}
+}
+
+// A statement row books a USD payment on the USD sub-account and a bus fare
+// under its Georgian name; the captures of them (the USD one on the GEL
+// account that funded it, the fare under BoG's Latin SMS name) are those
+// rows, not more spending.
+func TestStatementRowsAbsorbCaptures(t *testing.T) {
+	ctx := context.Background()
+	db, gel, usd := bogUSD(t)
+	shopping, _ := store.CategoryIDByName(ctx, db, "Shopping")
+	ins := func(tr store.Transaction) int64 {
+		if err := store.InsertTransaction(ctx, db, &tr); err != nil {
+			t.Fatal(err)
+		}
+		return tr.ID
+	}
+	capUSD := ins(store.Transaction{AccountID: gel, OccurredAt: "2026-12-03T17:49:25", AmountMinor: -5399, Currency: "USD",
+		Type: store.TypePurchase, MerchantRaw: "SHOP", Status: store.StatusPending, Sources: store.SourceBOGSMS | store.SourceBOGPush,
+		CategoryID: sql.NullInt64{Int64: shopping, Valid: true}, CategoryOrigin: "user"})
+	capBus := ins(store.Transaction{AccountID: gel, OccurredAt: "2026-12-03T08:23:52", AmountMinor: -50, Currency: "GEL",
+		Type: store.TypePurchase, MerchantRaw: "Rustavi, BUS: N1", Status: store.StatusPending, Sources: store.SourceBOGSMS})
+	rowUSD := ins(store.Transaction{AccountID: usd, OccurredAt: "2026-12-03T21:49:00", AmountMinor: -5399, Currency: "USD",
+		Type: store.TypePurchase, MerchantRaw: "მაღაზია", Status: store.StatusConfirmed, Sources: store.SourceStatement})
+	rowBus := ins(store.Transaction{AccountID: gel, OccurredAt: "2026-12-03T08:22:57", AmountMinor: -50, Currency: "GEL",
+		Type: store.TypePurchase, MerchantRaw: "რუსთავის ავტობუსი", Status: store.StatusConfirmed, Sources: store.SourceStatement})
+
+	// The fare is the GEL statement's last row, a minute before its capture:
+	// the statement's closing balance says it reaches past it.
+	if _, err := db.ExecContext(ctx, `INSERT INTO balance_snapshots (account_id, at, balance_minor, source)
+		VALUES (?, '2026-12-03T23:59:59', 0, 'statement')`, gel); err != nil {
+		t.Fatal(err)
+	}
+	n, err := RepairLateCaptures(ctx, db)
+	if err != nil || n != 2 {
+		t.Fatalf("repair = %d, %v", n, err)
+	}
+	for _, id := range []int64{capUSD, capBus} {
+		if _, err := store.GetTransaction(ctx, db, id); err == nil {
+			t.Errorf("capture %d still there", id)
+		}
+	}
+	u, _ := store.GetTransaction(ctx, db, rowUSD)
+	if u.Sources&store.SourceBOGSMS == 0 || u.CategoryID.Int64 != shopping || u.CategoryOrigin != "user" {
+		t.Errorf("USD row = %+v", u)
+	}
+	if b, _ := store.GetTransaction(ctx, db, rowBus); b.Sources&store.SourceBOGSMS == 0 {
+		t.Errorf("bus row = %+v", b)
+	}
+
+	// Statement first, the other way round: the row confirms the capture on
+	// GEL and moves it to the USD sub-account.
+	capLater := ins(store.Transaction{AccountID: gel, OccurredAt: "2026-12-05T10:00:00", AmountMinor: -1180, Currency: "USD",
+		Type: store.TypePurchase, MerchantRaw: "SHOP", Status: store.StatusPending, Sources: store.SourceBOGSMS})
+	row := store.Transaction{AccountID: usd, OccurredAt: "2026-12-05T00:16:00", AmountMinor: -1180, Currency: "USD",
+		Type: store.TypePurchase, MerchantRaw: "SHOP", Status: store.StatusConfirmed, Sources: store.SourceStatement}
+	id, err := findPendingMatch(ctx, db, &row, nil)
+	if err != nil || id != capLater {
+		t.Fatalf("match = %d, %v; want %d", id, err, capLater)
+	}
+	if err := confirmPending(ctx, db, id, &row); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := store.GetTransaction(ctx, db, id); c.AccountID != usd || c.Status != store.StatusConfirmed {
+		t.Errorf("confirmed capture = %+v", c)
+	}
+}
+
+func TestMerchantsCompatibleAcrossSpellings(t *testing.T) {
+	for _, c := range [][2]string{
+		{"McDonald's #99500074", "Mcdonalds.ge"},
+		{"Rustavi, BUS: N1", "რუსთავის ავტობუსი"},
+		{"NIKORA 123", "NIKORA TBILISI"},
+	} {
+		if !merchantsCompatible(categorize.Normalize(c[0]), categorize.Normalize(c[1])) {
+			t.Errorf("%q and %q should be compatible (%q, %q)", c[0], c[1], categorize.Normalize(c[0]), categorize.Normalize(c[1]))
+		}
+	}
+	if merchantsCompatible(categorize.Normalize("NIKORA"), categorize.Normalize("SPAR")) {
+		t.Error("NIKORA and SPAR are different shops")
 	}
 }
