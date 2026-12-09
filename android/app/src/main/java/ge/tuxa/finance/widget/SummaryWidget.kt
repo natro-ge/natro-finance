@@ -95,7 +95,7 @@ class SummaryWidget : GlanceAppWidget() {
                 .clickable(actionStartActivity<MainActivity>()),
         ) {
             if (!d.paired) {
-                Text("Finance", style = TextStyle(color = white, fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                Text("Natro Finance", style = TextStyle(color = white, fontSize = 16.sp, fontWeight = FontWeight.Bold))
                 Text("Open the app to pair it with the dashboard.", style = TextStyle(color = grey, fontSize = 13.sp))
                 return@Column
             }

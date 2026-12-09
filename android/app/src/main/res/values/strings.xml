@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Finance</string>
+    <string name="app_name">Natro Finance</string>
     <string name="listener_label">Finance: bank notifications</string>
     <string name="tile_label">Log cash</string>
     <string name="widget_label">Finance this month</string>

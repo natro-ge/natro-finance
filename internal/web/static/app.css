@@ -89,9 +89,10 @@ small { font-size: 0.8rem; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; font-family: var(--font-display);
   letter-spacing: -0.02em; font-size: 1.1rem; }
 @media (hover: hover) { .brand:hover { color: var(--text); } }
-.brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; font-size: 1.1rem; font-weight: 800;
-  color: #000; background: #fff; }
-.brand-mark.big { width: 52px; height: 52px; border-radius: 16px; font-size: 1.7rem; }
+.brand-mark { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; font-size: 1.1rem; font-weight: 800;
+  color: #fff; background: linear-gradient(135deg, #10820c, #0fb912); box-shadow: 0 0 14px rgba(15, 185, 18, 0.35); }
+.brand-parent { color: var(--muted); font-weight: 600; }
+.brand-mark.big { width: 52px; height: 52px; font-size: 1.7rem; }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-label { margin: 18px 12px 6px; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 .nav-label:first-child { margin-top: 0; }
@@ -740,7 +741,7 @@ h1.tag-head .ico, .tag-title .ico { color: var(--muted); }
     background: rgba(0, 0, 0, 0.55); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
     border-bottom: 1px solid var(--line); view-transition-name: appbar;
   }
-  .appbar .brand-mark { width: 28px; height: 28px; border-radius: 9px; font-size: 0.95rem; }
+  .appbar .brand-mark { width: 28px; height: 28px; font-size: 0.95rem; }
   main { padding: 18px 16px calc(110px + var(--safe-bottom)); gap: 14px; }
   .tabbar {
     position: fixed; left: 12px; right: 12px; bottom: calc(12px + var(--safe-bottom)); z-index: 30;

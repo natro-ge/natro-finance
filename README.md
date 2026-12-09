@@ -1,6 +1,6 @@
-# Finance
+# Natro Finance
 
-A personal finance tracker for TBC Bank and Bank of Georgia: statement imports,
+The money side of [Natro](https://github.com/natro-ge/natro), and an app of its own: a personal finance tracker for TBC Bank and Bank of Georgia: statement imports,
 automatic categorization, own-transfer detection, and a web dashboard. One Go
 binary with SQLite. See [PLAN.md](PLAN.md) for the full design and roadmap.
 

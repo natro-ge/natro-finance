@@ -402,7 +402,7 @@ fun LoadState(error: String, skeleton: Boolean = true, onRetry: () -> Unit) {
 @Composable
 private fun MoreScreen(nav: Nav, onCaptureSettings: () -> Unit, onLock: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = screenPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { PageHead("Finance", "More") }
+        item { PageHead("Natro Finance", "More") }
         item {
             Glass {
                 Eyebrow("Money")

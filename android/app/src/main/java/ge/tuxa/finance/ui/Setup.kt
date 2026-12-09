@@ -204,7 +204,7 @@ fun LockScreen(server: String, lock: Lock, revoked: Boolean, onUnlock: () -> Uni
     ) {
         AppMark(72.dp)
         Spacer(Modifier.height(20.dp))
-        Text("Finance", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Natro Finance", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Text(Uri.parse(server).host ?: server, color = Palette.text2, fontSize = 14.sp)
         Spacer(Modifier.height(28.dp))
         val failed = lock as? Lock.Failed

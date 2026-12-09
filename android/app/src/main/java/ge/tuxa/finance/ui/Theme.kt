@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -137,7 +136,7 @@ fun StatusDot(color: Color) {
     Box(Modifier.size(8.dp).clip(CircleShape).background(color))
 }
 
-/** The app's mark: the dashboard's three bars on a black tile. */
+/** The app's mark, as on the launcher: the dashboard's three bars on Natro's green dot, on a black tile. */
 @Composable
 fun AppMark(size: Dp = 64.dp) {
     Box(
@@ -145,8 +144,7 @@ fun AppMark(size: Dp = 64.dp) {
             .border(1.dp, Palette.edge, RoundedCornerShape(size * 0.22f)),
         contentAlignment = Alignment.Center,
     ) {
-        Image(painterResource(R.drawable.ic_launcher_bars), null, Modifier.size(size * 1.5f),
-            colorFilter = ColorFilter.tint(Color.White))
+        Image(painterResource(R.drawable.ic_launcher_mark), null, Modifier.size(size * 1.5f))
     }
 }
 

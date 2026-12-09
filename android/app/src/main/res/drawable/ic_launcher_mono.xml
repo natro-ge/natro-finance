@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The themed launcher icon: the dot with the bars cut out of it, in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M54,54m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0z M41,56.4h7.1v9.4h-7.1z M50.45,51.6h7.1v14.2h-7.1z M59.9,46.9h7.1v18.9h-7.1z" />
+</vector>

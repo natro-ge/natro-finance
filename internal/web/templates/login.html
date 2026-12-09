@@ -1,6 +1,6 @@
 {{define "content"}}
 <section class="card auth-card">
-  <div class="auth-brand"><span class="brand-mark big">₾</span><h1>Finance</h1></div>
+  <div class="auth-brand"><span class="brand-mark big">₾</span><h1><span class="brand-parent">Natro</span> Finance</h1></div>
   <p class="muted">Log in with your password and the 6-digit code from your authenticator app.</p>
   {{with .Error}}<div class="flash error" role="alert">{{icon "alert"}}<span>{{.}}</span></div>{{end}}
   <form class="stack" method="post" action="/login">

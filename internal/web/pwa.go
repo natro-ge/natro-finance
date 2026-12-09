@@ -17,7 +17,7 @@ import (
 func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/manifest+json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"name":             "Finance",
+		"name":             "Natro Finance",
 		"short_name":       "Finance",
 		"start_url":        "/",
 		"scope":            "/",
@@ -60,25 +60,36 @@ var (
 	icons    map[int][]byte
 )
 
-// appIcon draws the app icon: a black tile with three white chart bars.
+// appIcon draws the app icon, as static/icon.svg draws it on a 64 grid:
+// Natro's green dot with three white chart bars, on a black tile. Full
+// bleed, as it's also the maskable icon; the dot stays in its safe zone.
 func appIcon(size int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	black := color.RGBA{0, 0, 0, 0xff}
-	white := color.RGBA{0xff, 0xff, 0xff, 0xff}
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			img.Set(x, y, black)
-		}
-	}
-	// Bars inside the maskable safe zone (central 60%).
-	unit := size / 10
-	base := size - 3*unit
-	bars := []struct{ x, h int }{{3 * unit, 2 * unit}, {9 * unit / 2, 3 * unit}, {6 * unit, 4 * unit}}
-	for _, b := range bars {
-		for y := base - b.h; y < base; y++ {
-			for x := b.x; x < b.x+unit; x++ {
-				img.Set(x, y, white)
+	unit := float64(size) / 64
+	const samples = 4 // per side, for smooth edges
+	bars := [][4]float64{{21, 34, 27, 42}, {29, 30, 35, 42}, {37, 26, 43, 42}}
+	for py := 0; py < size; py++ {
+		for px := 0; px < size; px++ {
+			var r, g, b float64
+			for sy := 0; sy < samples; sy++ {
+				for sx := 0; sx < samples; sx++ {
+					x := (float64(px) + (float64(sx)+0.5)/samples) / unit
+					y := (float64(py) + (float64(sy)+0.5)/samples) / unit
+					cr, cg, cb := 0.0, 0.0, 0.0 // the black tile
+					if dx, dy := x-32, y-32; dx*dx+dy*dy <= 22*22 {
+						t := (x + y - 20) / 88 // along the diagonal, #10820c to #0fb912
+						cr, cg, cb = 0x10+t*(0x0f-0x10), 0x82+t*(0xb9-0x82), 0x0c+t*(0x12-0x0c)
+						for _, bar := range bars {
+							if x >= bar[0] && x < bar[2] && y >= bar[1] && y < bar[3] {
+								cr, cg, cb = 0xff, 0xff, 0xff
+							}
+						}
+					}
+					r, g, b = r+cr, g+cg, b+cb
+				}
 			}
+			n := float64(samples * samples)
+			img.Set(px, py, color.RGBA{uint8(r/n + 0.5), uint8(g/n + 0.5), uint8(b/n + 0.5), 0xff})
 		}
 	}
 	var buf bytes.Buffer
