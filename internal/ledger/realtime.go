@@ -159,9 +159,10 @@ func AddRealtime(ctx context.Context, db *store.DB, ev *parse.Event) (RealtimeRe
 		if t.Currency == "" {
 			t.Currency = "GEL"
 		}
-		// Foreign currency at the stored NBG rate of its day (fx.FillMissing
-		// fills it in later when there's none yet): totals leave out what has none.
-		if t.AmountGELMinor, t.FXRate, err = storedGEL(ctx, tx, t.Currency, store.FormatTime(ev.At)[:10], t.AmountMinor); err != nil {
+		// Foreign currency at the stored rate of its day, BoG's own for a BoG
+		// GEL card, else NBG's (fx.FillMissing fills it in later when there's
+		// none yet): totals leave out what has none.
+		if t.AmountGELMinor, t.FXRate, err = cardGEL(ctx, tx, accID, t.Currency, store.FormatTime(ev.At)[:10], t.AmountMinor); err != nil {
 			return err
 		}
 		// Its statement may already be in: then it's that statement's row.

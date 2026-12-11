@@ -115,6 +115,10 @@ func (c *Client) RunDaily(ctx context.Context) {
 	defer t.Stop()
 	for {
 		today := time.Now().In(store.Tbilisi).Format(store.DateLayout)
+		// BoG's own rates change during the day: keep today's current.
+		if err := c.RefreshBOG(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("fx: BoG rates: %v", err)
+		}
 		if _, err := c.Rate(ctx, today, "USD"); err != nil && ctx.Err() == nil {
 			log.Printf("fx: today's rates: %v", err)
 		} else if _, err := c.FillMissing(ctx); err != nil && ctx.Err() == nil {
@@ -135,17 +139,19 @@ func ToGEL(minor int64, rate float64) int64 {
 }
 
 // FillMissing sets amount_gel_minor on transactions that don't have it yet.
-// Rates are fetched at most once per day. It returns how many were converted;
-// a network failure stops early but keeps what was done. Currencies NBG
-// doesn't quote are skipped.
+// A foreign payment from a BoG GEL card converts at BoG's own rate when one
+// is stored (see BOGRate), the rest at NBG's. NBG rates are fetched at most
+// once per day. It returns how many were converted; a network failure stops
+// early but keeps what was done. Currencies NBG doesn't quote are skipped.
 func (c *Client) FillMissing(ctx context.Context) (int, error) {
-	rows, err := c.DB.QueryContext(ctx, `SELECT id, substr(occurred_at, 1, 10), currency, amount_minor FROM transactions
+	rows, err := c.DB.QueryContext(ctx, `SELECT id, account_id, substr(occurred_at, 1, 10), currency, amount_minor FROM transactions
 		WHERE amount_gel_minor IS NULL ORDER BY occurred_at`)
 	if err != nil {
 		return 0, err
 	}
 	type item struct {
 		id     int64
+		acc    int64
 		date   string
 		ccy    string
 		amount int64
@@ -153,7 +159,7 @@ func (c *Client) FillMissing(ctx context.Context) (int, error) {
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.id, &it.date, &it.ccy, &it.amount); err != nil {
+		if err := rows.Scan(&it.id, &it.acc, &it.date, &it.ccy, &it.amount); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -168,7 +174,7 @@ func (c *Client) FillMissing(ctx context.Context) (int, error) {
 		if date > today {
 			date = today
 		}
-		rate, err := c.Rate(ctx, date, it.ccy)
+		rate, err := c.cardRate(ctx, it.acc, date, today, it.ccy, it.amount)
 		if errors.Is(err, ErrNoRate) {
 			continue
 		}
@@ -182,4 +188,33 @@ func (c *Client) FillMissing(ctx context.Context) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// cardRate is the rate a transaction on the account converts at: BoG's for a
+// foreign payment from a BoG GEL card (fetching today's if it's today's and
+// none is stored), else NBG's. A failed BoG fetch falls back to NBG.
+func (c *Client) cardRate(ctx context.Context, acc int64, date, today, ccy string, minor int64) (float64, error) {
+	bog, err := ChargedAtBOG(ctx, c.DB, acc, ccy)
+	if err != nil {
+		return 0, err
+	}
+	if bog {
+		r, ok, err := BOGRate(ctx, c.DB, ccy, date, minor)
+		if err != nil {
+			return 0, err
+		}
+		if !ok && date == today {
+			if fetched, ferr := c.FetchBOG(ctx, ccy); ferr != nil {
+				log.Printf("fx: %v", ferr)
+			} else if fetched {
+				if r, ok, err = BOGRate(ctx, c.DB, ccy, date, minor); err != nil {
+					return 0, err
+				}
+			}
+		}
+		if ok {
+			return r, nil
+		}
+	}
+	return c.Rate(ctx, date, ccy)
 }

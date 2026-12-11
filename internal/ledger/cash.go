@@ -61,6 +61,26 @@ func storedGEL(ctx context.Context, q store.Querier, ccy, date string, minor int
 	return sql.NullInt64{Int64: fx.ToGEL(minor, rate), Valid: true}, sql.NullFloat64{Float64: rate, Valid: true}, nil
 }
 
+// cardGEL is storedGEL for a payment from a bank account: a foreign payment
+// from a BoG GEL card converts at BoG's own stored rate, which is what the
+// card is charged (the statement later books the exact amount).
+func cardGEL(ctx context.Context, q store.Querier, accID int64, ccy, date string, minor int64) (sql.NullInt64, sql.NullFloat64, error) {
+	bog, err := fx.ChargedAtBOG(ctx, q, accID, ccy)
+	if err != nil {
+		return sql.NullInt64{}, sql.NullFloat64{}, err
+	}
+	if bog {
+		rate, ok, err := fx.BOGRate(ctx, q, ccy, date, minor)
+		if err != nil {
+			return sql.NullInt64{}, sql.NullFloat64{}, err
+		}
+		if ok {
+			return sql.NullInt64{Int64: fx.ToGEL(minor, rate), Valid: true}, sql.NullFloat64{Float64: rate, Valid: true}, nil
+		}
+	}
+	return storedGEL(ctx, q, ccy, date, minor)
+}
+
 // insertCash books t on the cash account of its currency.
 func insertCash(ctx context.Context, q store.Querier, t *store.Transaction) error {
 	acc, err := cashAccount(ctx, q, t.Currency)
