@@ -45,7 +45,9 @@ func (a Amount) MarshalJSON() ([]byte, error) { return json.Marshal(money.Decima
 type Server struct {
 	DB    *store.DB
 	Token string
-	Now   func() time.Time
+	// WriteToken lets in the few writes (actions.go); "" keeps them off.
+	WriteToken string
+	Now        func() time.Time
 }
 
 // New returns a server that takes token as its bearer token.
@@ -80,8 +82,9 @@ func (r *request) param(name string) string { return strings.TrimSpace(r.http.UR
 
 type endpoint func(*request) (any, error)
 
-// Handler serves the contract. Every route is a GET: there's nothing here that
-// changes the ledger.
+// Handler serves the contract. Its reads are GETs with the token; the few
+// writes (actions.go) are POSTs with the write token, and nothing else changes
+// the ledger.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for path, answer := range map[string]endpoint{
@@ -98,7 +101,12 @@ func (s *Server) Handler() http.Handler {
 	} {
 		mux.HandleFunc("GET "+Prefix+path, s.serve(answer))
 	}
-	return s.guard(mux)
+	writes := http.NewServeMux()
+	s.actions(writes)
+	outer := http.NewServeMux()
+	outer.Handle(Prefix+"/actions/", writes)
+	outer.Handle("/", s.guard(mux))
+	return outer
 }
 
 // guard lets in only requests with the token: without one there's nothing here,

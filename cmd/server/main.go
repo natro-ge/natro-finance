@@ -302,7 +302,13 @@ func serve(ctx context.Context, args []string) error {
 	if token := os.Getenv("FINANCE_CONNECT_TOKEN"); *connectAddr != "" && token != "" {
 		go func() {
 			log.Printf("connector on %s (read-only, this server only)", *connectAddr)
-			if err := connect.New(db, token).Serve(ctx, *connectAddr); err != nil {
+			c := connect.New(db, token)
+			// The few writes (cash by voice first): a token of their own, off without it.
+			if write := os.Getenv("FINANCE_CONNECT_WRITE_TOKEN"); write != "" && len(write) >= 24 && write != token {
+				c.WriteToken = write
+				log.Printf("connector writes on (cash, categorize, note, undo)")
+			}
+			if err := c.Serve(ctx, *connectAddr); err != nil {
 				log.Printf("connector off: %v", err)
 			}
 		}()

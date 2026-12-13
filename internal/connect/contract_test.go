@@ -80,6 +80,19 @@ func TestContract(t *testing.T) {
 		}
 	}
 
+	// The writes' answers too (actions.go).
+	w.writer(now)
+	_, cash := w.post("cash", testWriteToken, `{"amount": "20", "what": "taxi"}`)
+	_, note := w.post("note", testWriteToken, fmt.Sprintf(`{"transaction_id": %d, "note": "x"}`, w.wolt200))
+	_, undone := w.post("undo", testWriteToken, fmt.Sprintf(`{"undo": %v}`, note["undo"]))
+	for name, answer := range map[string]any{"actions/cash": cash, "actions/note": note, "actions/undo": undone} {
+		found := map[string]bool{}
+		fields("", answer, found)
+		for path := range found {
+			have[name+": "+path] = true
+		}
+	}
+
 	written := map[string]bool{}
 	if text, err := os.ReadFile(fieldsFile); err == nil {
 		for _, line := range strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n") {
