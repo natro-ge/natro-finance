@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 		"/transactions/{id}": purchase,
 		"/review":            review,
 		"/section/{what}":    section,
+		"/events":            events,
 	} {
 		mux.HandleFunc("GET "+Prefix+path, s.serve(answer))
 	}

@@ -45,7 +45,9 @@ func fields(prefix string, v any, into map[string]bool) {
 
 func TestContract(t *testing.T) {
 	w := newWorld(t)
+	w.watch(now) // so /events has some
 	questions := map[string]string{
+		"events":        "/events?since=0",
 		"about":         "/about",
 		"position":      "/position",
 		"habits":        "/habits",

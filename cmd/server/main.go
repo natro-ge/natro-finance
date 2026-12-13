@@ -306,6 +306,10 @@ func serve(ctx context.Context, args []string) error {
 				log.Printf("connector off: %v", err)
 			}
 		}()
+		// What happened, for /events: the same summaries as the Telegram bot's, bot or no bot.
+		reports := &bot.Core{DB: db, Detail: envOr("TELEGRAM_DETAIL", "full"), PublicURL: strings.TrimSuffix(*publicURL, "/")}
+		watcher := &connect.Watcher{DB: db, Now: time.Now, Weekly: reports.WeeklyReport, Monthly: reports.MonthlyReport}
+		go watcher.Run(ctx)
 	} else {
 		log.Printf("connector off (set FINANCE_CONNECT_ADDR and FINANCE_CONNECT_TOKEN)")
 	}

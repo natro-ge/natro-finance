@@ -89,6 +89,14 @@ budgets: unbudgeted[].spent_gel
 categories: categories
 categories: categories[].kind
 categories: categories[].name
+events: cursor
+events: events
+events: events[].at
+events: events[].id
+events: events[].kind
+events: events[].line
+events: events[].text
+events: events[].transaction_ids
 goals: goals
 goals: goals[].currency
 goals: goals[].current

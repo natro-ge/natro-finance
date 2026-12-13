@@ -50,6 +50,7 @@ Periods: `period=` one of `7d 30d this-month last-month 3m 6m 12m 24m ytd last-y
 | `/transactions/{id}` | One payment with what it's judged against: the merchant's history, the category's month and budget, its share of the month, the rest of that day |
 | `/review?period=` | A stretch gone over: totals against a typical stretch that long, each category against its usual and budget, the biggest payments, those far above the usual at their merchant, merchants new in it, new regular charges |
 | `/section/{what}` | `budgets`, `subscriptions`, `goals`, `owed`, `networth`, `categories`, `tags` |
+| `/events?since=` | What happened after the cursor `since` (oldest first, at most 200), and the new `cursor`. Without `since`, no backlog: only the cursor to start from |
 
 ### What the sums mean
 
@@ -58,3 +59,20 @@ Periods: `period=` one of `7d 30d this-month last-month 3m 6m 12m 24m ytd last-y
 - **Everyday per day:** the typical month's spending less confirmed subscriptions and bills, over 30.44 days.
 - **Your salary:** the ledger's `salary` transactions over 6 months. Next expected: the usual day; up to 7 days past it with nothing received, it's marked `late`.
 - **Free at the next pay:** spendable, less the confirmed charges due by then and the everyday spending until then. It's an estimate, for judging with, not a promise. Suggested charges aren't counted, nor is a confirmed one more than 45 days late.
+
+### Events
+
+A watcher in the app looks once a minute and writes each of these once; a reader keeps its own cursor and can't change or acknowledge anything. `line` is one short sentence, `text` the summaries' full text, `transaction_ids` the payments it's about.
+
+| `kind` | When |
+|---|---|
+| `large_payment` | A payment in the last 3 days at least twice the usual at that merchant (and 20 or more) |
+| `new_merchant` | A merchant paid this month for the first time |
+| `new_recurring` | A regular charge found, or waiting for a yes |
+| `salary`, `salary_late` | The salary came; or it's past its usual day (as `/position` says) |
+| `budget_80`, `budget_100` | A budget reached 80% or went over, once a month each |
+| `due` | A confirmed bill or subscription due within 2 days |
+| `goal_reached` | A goal reached its target |
+| `statement_old` | A bank's last statement import is over 35 days old, once a week |
+| `weekly`, `monthly` | The Telegram bot's summaries, as text: Sunday 20:00, and the 1st at 09:00 for the month before |
+
