@@ -52,6 +52,8 @@ class MainActivity : FragmentActivity() {
     private var session by mutableStateOf<DashboardSession?>(null)
     /** A statement shared to the app, waiting for the dashboard to open Import with it. */
     private var sharedFile by mutableStateOf<Uri?>(null)
+    /** A screen a natrofinance:// link asked for, waiting for the dashboard (so for the unlock). */
+    private var linked by mutableStateOf<Linked?>(null)
 
     private var stoppedAt = 0L
     private var autoPrompted = false
@@ -78,6 +80,7 @@ class MainActivity : FragmentActivity() {
 
     private fun takeIntent(intent: Intent?) {
         PairLink.parse(intent?.data)?.let { pairLink = it }
+        Linked.parse(intent?.data)?.let { linked = it }
         if (intent?.action == Intent.ACTION_SEND) {
             IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { sharedFile = it }
         }
@@ -141,6 +144,8 @@ class MainActivity : FragmentActivity() {
                 s,
                 importFile = sharedFile,
                 onImportTaken = { sharedFile = null },
+                linked = linked,
+                onLinkTaken = { linked = null },
                 onCaptureSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
                 onLock = { lockNow() },
             )

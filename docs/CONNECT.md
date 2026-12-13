@@ -89,3 +89,7 @@ For what only a voice catches ("I paid 20 lari cash for a taxi"). Off until `FIN
 
 Nothing else: no deletes but an undone cash expense, no amounts of bank payments, nothing about accounts, devices or logins. A wrong category's answer lists them all in `choices`.
 
+## Links into the app
+
+A client may link to a screen of the Android app with `natrofinance://…` (ids only, never amounts; opened behind the app's lock): `transaction/{id}`, `merchant/{id}` (a payment's `merchant_id`), `overview`, `activity`, `budgets`, `goals`, `subscriptions`, `networth`, `owed`. Where the app isn't installed, the same pages on the web are `/transactions`, `/merchants/{id}`, `/`, `/transactions`, `/budgets`, `/goals`, `/subscriptions`, `/networth`, `/owed`.
+

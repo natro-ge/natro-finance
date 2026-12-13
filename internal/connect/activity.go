@@ -54,6 +54,7 @@ type TxOut struct {
 	Tags         []string `json:"tags"`
 	Note         string   `json:"note"`
 	OwnTransfer  bool     `json:"own_transfer"`
+	MerchantID   *int64   `json:"merchant_id"` // for a link to the merchant's page; null without one
 }
 
 // ownGEL is a payment as it counts for him: of one shared with someone, his part.
@@ -91,6 +92,10 @@ func txOut(t store.TxView) TxOut {
 	if own, ok := ownGEL(t); ok && t.SharedMinor != 0 {
 		part := Amount(own)
 		out.YourPart = &part
+	}
+	if t.MerchantID.Valid {
+		id := t.MerchantID.Int64
+		out.MerchantID = &id
 	}
 	for _, name := range t.SplitCats {
 		out.SplitInto = append(out.SplitInto, clean(name, 60))

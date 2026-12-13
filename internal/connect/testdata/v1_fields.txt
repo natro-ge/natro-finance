@@ -15,6 +15,7 @@ actions/cash: transaction.currency
 actions/cash: transaction.description
 actions/cash: transaction.gel
 actions/cash: transaction.id
+actions/cash: transaction.merchant_id
 actions/cash: transaction.note
 actions/cash: transaction.own_transfer
 actions/cash: transaction.payee
@@ -36,6 +37,7 @@ actions/note: transaction.currency
 actions/note: transaction.description
 actions/note: transaction.gel
 actions/note: transaction.id
+actions/note: transaction.merchant_id
 actions/note: transaction.note
 actions/note: transaction.own_transfer
 actions/note: transaction.payee
@@ -57,6 +59,7 @@ actions/undo: transaction.currency
 actions/undo: transaction.description
 actions/undo: transaction.gel
 actions/undo: transaction.id
+actions/undo: transaction.merchant_id
 actions/undo: transaction.note
 actions/undo: transaction.own_transfer
 actions/undo: transaction.payee
@@ -358,6 +361,7 @@ purchase: recent_at_same_merchant[].currency
 purchase: recent_at_same_merchant[].description
 purchase: recent_at_same_merchant[].gel
 purchase: recent_at_same_merchant[].id
+purchase: recent_at_same_merchant[].merchant_id
 purchase: recent_at_same_merchant[].note
 purchase: recent_at_same_merchant[].own_transfer
 purchase: recent_at_same_merchant[].payee
@@ -377,6 +381,7 @@ purchase: transaction.currency
 purchase: transaction.description
 purchase: transaction.gel
 purchase: transaction.id
+purchase: transaction.merchant_id
 purchase: transaction.note
 purchase: transaction.own_transfer
 purchase: transaction.payee
@@ -401,6 +406,7 @@ review: biggest[].currency
 review: biggest[].description
 review: biggest[].gel
 review: biggest[].id
+review: biggest[].merchant_id
 review: biggest[].note
 review: biggest[].own_transfer
 review: biggest[].payee
@@ -458,6 +464,7 @@ review: unusual[].currency
 review: unusual[].description
 review: unusual[].gel
 review: unusual[].id
+review: unusual[].merchant_id
 review: unusual[].note
 review: unusual[].own_transfer
 review: unusual[].payee
@@ -477,6 +484,7 @@ spending: biggest[].currency
 spending: biggest[].description
 spending: biggest[].gel
 spending: biggest[].id
+spending: biggest[].merchant_id
 spending: biggest[].note
 spending: biggest[].own_transfer
 spending: biggest[].payee
@@ -554,6 +562,7 @@ transactions: listed[].currency
 transactions: listed[].description
 transactions: listed[].gel
 transactions: listed[].id
+transactions: listed[].merchant_id
 transactions: listed[].note
 transactions: listed[].own_transfer
 transactions: listed[].payee

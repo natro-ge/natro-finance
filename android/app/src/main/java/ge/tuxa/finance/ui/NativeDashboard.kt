@@ -158,6 +158,31 @@ sealed interface Route {
     data object Settings : Route
 }
 
+/**
+ * Where a natrofinance:// link goes (Natro's money answers, docs/CONNECT.md): a tab, and maybe a screen over it.
+ * transaction/{id}, merchant/{id}, overview, activity, budgets, goals, subscriptions, networth, owed. Ids only.
+ */
+class Linked(val tab: Tab, val route: Route?) {
+    companion object {
+        fun parse(uri: Uri?): Linked? {
+            if (uri?.scheme != "natrofinance") return null
+            val id = uri.pathSegments.firstOrNull()?.toLongOrNull()
+            return when (uri.host) {
+                "transaction" -> id?.let { Linked(Tab.Overview, Route.Transaction(it)) }
+                "merchant" -> id?.let { Linked(Tab.Overview, Route.Merchant(it)) }
+                "overview" -> Linked(Tab.Overview, null)
+                "activity" -> Linked(Tab.Activity, null)
+                "budgets" -> Linked(Tab.Budgets, null)
+                "goals" -> Linked(Tab.Overview, Route.Goals)
+                "subscriptions" -> Linked(Tab.Overview, Route.Subscriptions)
+                "networth" -> Linked(Tab.Overview, Route.NetWorth)
+                "owed" -> Linked(Tab.Overview, Route.Owed)
+                else -> null
+            }
+        }
+    }
+}
+
 /** A screen on the stack; [id] tells two visits of the same page apart. */
 private data class Entry(val route: Route, val id: Long)
 
@@ -171,7 +196,10 @@ class Nav(val open: (Route) -> Unit, val back: () -> Unit, val activity: (TxQuer
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun NativeDashboard(session: DashboardSession, importFile: Uri?, onImportTaken: () -> Unit, onCaptureSettings: () -> Unit, onLock: () -> Unit) {
+fun NativeDashboard(
+    session: DashboardSession, importFile: Uri?, onImportTaken: () -> Unit, onCaptureSettings: () -> Unit, onLock: () -> Unit,
+    linked: Linked? = null, onLinkTaken: () -> Unit = {},
+) {
     var tab by remember { mutableStateOf(Tab.Overview) }
     val stack = remember { mutableStateListOf<Entry>() }
     var nextId by remember { mutableLongStateOf(1L) }
@@ -194,6 +222,13 @@ fun NativeDashboard(session: DashboardSession, importFile: Uri?, onImportTaken: 
             push(Route.Import(importFile))
             onImportTaken()
         }
+    }
+    LaunchedEffect(linked) {
+        val link = linked ?: return@LaunchedEffect
+        while (stack.isNotEmpty()) saved.removeState("screen-" + stack.removeAt(stack.lastIndex).id)
+        tab = link.tab
+        link.route?.let { push(it) }
+        onLinkTaken()
     }
     BackHandler(enabled = stack.isNotEmpty() || tab != Tab.Overview) {
         if (stack.isNotEmpty()) pop() else tab = Tab.Overview
